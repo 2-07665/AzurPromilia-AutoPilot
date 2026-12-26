@@ -37,6 +37,7 @@ internal static partial class Program
         MotionChecks();
         TerrainChecks();
         EggChecks();
+        CodexCardChecks();
         OverlayPins();
         OverlayStillnessChecks();
         SessionEditions();

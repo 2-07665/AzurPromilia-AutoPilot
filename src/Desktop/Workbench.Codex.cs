@@ -409,12 +409,15 @@ internal sealed partial class Workbench
             if (!await EnterCodexGridAsync(runId, dev, starTpl, headerTpl, ocr, locale, cancel).ConfigureAwait(false))
                 return;
 
-            int scanned = 0;
+            var cards = new CodexCards(LoadCodexCatalog().Select(c => c.Id));
+            int next = 0, stalled = 0;
+            int pageSize = CodexGridCols.Length * CodexGridRows.Length;
+            int maxPages = (LoadCodexCatalog().Count + pageSize - 1) / pageSize;
             var scannedIdsThisRun = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Mat? prevPageCardsThumb = null;
             try
             {
-            for (int page = 1; page <= 15 && !cancel.IsCancellationRequested; page++)
+            for (int page = 1; page <= maxPages; page++)
             {
                 if (!await WaitForCodexGridAsync(dev, headerTpl, ocr, locale, 3000, cancel).ConfigureAwait(false))
                 {
@@ -454,89 +457,37 @@ internal sealed partial class Workbench
                 }
 
                 CodexLog(string.Format(Program.Text("codex.message12"), page, slots.Count));
-                int pageNewScanned = 0;
-
-                foreach (var (_, _, cx, cy, isGold) in slots)
+                // The grid only provides an entry point. A failed read must never
+                // switch the rest of the scan to opening and closing every card.
+                if (slots.Count > 0)
                 {
-                    cancel.ThrowIfCancellationRequested();
-
-                    // Read "NO.x" label from the card's top-left on 图二 as a fallback ID only (never skip based on it!)
+                    var (_, _, cx, cy, isGold) = slots[stalled % slots.Count];
                     string? slotId = await ReadSlotIdFromGridAsync(gridFrame, cx, cy, ocr, locale, cancel).ConfigureAwait(false);
-
-                    // Step A: Click Kibo card and WAIT until detail page (图三) is confirmed.
-                    (string? Id, string Name, int? Count, int StarBondRemaining, string Note, string RawText)? detail = null;
-                    string lastDiag = "";
-                    for (int attempt = 1; attempt <= 2 && !detail.HasValue; attempt++)
-                    {
-                        SendCodexClick(runId, new Pixel(cx, cy));
-                        detail = await PollScreenAsync<(string? Id, string Name, int? Count, int StarBondRemaining, string Note, string RawText)>(
-                            dev,
-                            async (f, ct) =>
-                            {
-                                var parsed = await ParseCodexDetailAsync(f, ocr, locale, ct).ConfigureAwait(false);
-                                lastDiag = parsed.Note;
-                                return parsed.Count.HasValue ? parsed : null;
-                            },
-                            timeoutMs: 3500,
-                            intervalMs: 280,
-                            cancel).ConfigureAwait(false);
-                    }
-
-                    if (!detail.HasValue)
-                    {
-                        CodexLog(string.Format(Program.Text("codex.message13"), cx, cy, lastDiag));
-                        if (!await WaitForCodexGridAsync(dev, headerTpl, ocr, locale, 1200, cancel).ConfigureAwait(false))
-                            await ReturnToGridConfirmedAsync(runId, dev, headerTpl, ocr, locale, backTpl, cancel).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    var (rawKid, kname, count, starRem, note, rawText) = detail.Value;
-                    string? kid = ResolveCodexId(rawKid, slotId, kname, rawText);
-                    if (string.IsNullOrEmpty(kname) && kid != null)
-                        kname = FindCodexNameById(kid);
-
-                    if (kid != null && count.HasValue)
-                    {
-                        if (scannedIdsThisRun.Add(kid))
-                        {
-                            // Gold card badge guarantees all ecology/skill missions are 50/50 complete;
-                            // Star Bond is still taken from the detail page's Star Bond banner.
-                            int val = isGold ? CodexSkillGoalMax : Math.Clamp(count.Value, 0, CodexSkillGoalMax);
-                            bool isVariant = IsVariantId(kid);
-                            int rem = isVariant ? 0 : Math.Clamp(starRem, 0, CodexStarBondMax);
-                            lock (_codexLock)
-                            {
-                                var prog = LoadCodexProgress();
-                                prog[kid] = new CodexProgressItem(true, val, CodexSkillGoalMax, rem);
-                                SaveCodexProgress(prog);
-                            }
-                            scanned++;
-                            pageNewScanned++;
-                            string tag = val >= CodexSkillGoalMax ? Program.Text("codex.term14") : Program.Text("codex.term15");
-                            string starTag = rem == 0 ? Program.Text("codex.term16") : string.Format(Program.Text("codex.message17"), rem);
-                            string detailNote = isGold ? Program.Text("codex.term18") : note;
-                            CodexLog(string.Format(Program.Text("codex.message19"), tag, kid, kname, val, CodexSkillGoalMax, detailNote, starTag));
-                        }
-                    }
-                    else
-                    {
-                        string snippet = rawText.Length > 48 ? rawText[..48] : rawText;
-                        CodexLog(string.Format(Program.Text("codex.message20"), note, rawKid ?? "-", slotId ?? "-", kname, snippet));
-                    }
-
-                    // Step B: Return to 图二 and WAIT until 图二 is visually confirmed before clicking next Kibo!
+                    await ReadCodexCardAsync(runId, dev, new Pixel(cx, cy), slotId, isGold, false, scannedIdsThisRun,
+                        ocr, locale, cancel).ConfigureAwait(false);
+                    int resume = await ScanCodexPickerAsync(runId, dev, cards, next, scannedIdsThisRun, ocr, locale, cancel)
+                        .ConfigureAwait(false);
+                    stalled = resume == next ? stalled + 1 : 0;
+                    next = resume;
                     if (!await ReturnToGridConfirmedAsync(runId, dev, headerTpl, ocr, locale, backTpl, cancel).ConfigureAwait(false))
                     {
                         CodexLog(Program.Text("codex.message21"));
                         return;
                     }
+                    if (next >= cards.Count) break;
+                    if (stalled >= 3)
+                    {
+                        CodexLog(string.Format(Program.Text("codex.stripIncomplete"), cards[next], scannedIdsThisRun.Count));
+                        return;
+                    }
+                    CodexLog(string.Format(Program.Text("codex.pickerFallback"), cards[next]));
+                    // Leaving a detail may move the original grid to a different page.
+                    prevPageCardsThumb?.Dispose();
+                    prevPageCardsThumb = null;
+                    page = 0;
+                    continue;
                 }
-
-                if (pageNewScanned == 0)
-                {
-                    CodexLog(string.Format(Program.Text("codex.message22"), page));
-                    break;
-                }
+                if (page == maxPages) break;
 
                 // Step C: Turn to next page (图六 — strictly in right-middle strip x: 91%..100%, y: 38%..62%)
                 using var afterFrame = GrabCodexFrame(dev, cancel);
@@ -549,7 +500,7 @@ internal sealed partial class Workbench
                     ? new Pixel(rx + nextHit.Value.X, ry + nextHit.Value.Y)
                     : new Pixel((int)(rw * 0.964), (int)(rh * 0.505));
 
-                CodexLog(string.Format(Program.Text("codex.message23"), page, pageNewScanned, nextPos.X, nextPos.Y));
+                CodexLog(string.Format(Program.Text("codex.message23"), page));
                 bool turned = false;
                 for (int attempt = 1; attempt <= 2 && !turned; attempt++)
                 {
@@ -590,7 +541,7 @@ internal sealed partial class Workbench
             int reached = finalState.Entries.Count(e => e.Reached);
             int unreached = finalState.Entries.Count - reached;
             int needStar = finalState.Entries.Count(e => e.NeedsStarBond);
-            CodexLog(string.Format(Program.Text("codex.message25"), scanned, reached, unreached, needStar));
+            CodexLog(string.Format(Program.Text("codex.message25"), scannedIdsThisRun.Count, reached, unreached, needStar));
         }
         catch (OperationCanceledException)
         {
@@ -615,7 +566,7 @@ internal sealed partial class Workbench
             {
                 if (await IsCodexGridPageAsync(frame, headerTpl, ocr, locale, cancel).ConfigureAwait(false))
                     return true;
-                if (attempt == 1)
+                if (attempt == 2)
                 {
                     using var bgr = FrameToBgr(frame);
                     int bx = (int)(bgr.Cols * 0.90), bh = (int)(bgr.Rows * 0.15);
