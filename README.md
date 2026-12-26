@@ -16,13 +16,15 @@
   <a href="#第一次巡航">快速上手</a> ·
   <a href="docs/使用与验收.md">使用手册</a> ·
   <a href="docs/工坊与路线格式.md">创意工坊</a> ·
-  <a href="https://github.com/xeKapw/AzurPromilia-AutoPilot/issues">反馈问题</a>
+  <a href="https://github.com/xeKapw/AzurPromilia-AutoPilot/issues">反馈问题</a> ·
+  <a href="https://qm.qq.com/q/CRAQ5MlAXK">QQ 群 1126835067</a>
 </p>
 
 <p align="center">
   <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-2563ab">
   <img alt="内置航线 19 条" src="https://img.shields.io/badge/内置航线-19_条-257765">
   <img alt="客户端 简中 · 繁中 · 日服实验性" src="https://img.shields.io/badge/客户端-简中_·_繁中_·_日服实验性-7362ad">
+  <a href="https://qm.qq.com/q/CRAQ5MlAXK"><img alt="QQ群 1126835067" src="https://img.shields.io/badge/QQ%E7%BE%A4-1126835067-12B7F5?logo=qq&logoColor=white"></a>
 </p>
 
 > **按 <kbd>F10</kbd> 急停。** 本机模式下，游戏在前台时也能按；如果改过急停键，以「设置 → 按键与输入」为准。使用子会话时，先点一下主桌面的工作台，再按 <kbd>F10</kbd>。任务会停止，游戏和子会话保持运行。
