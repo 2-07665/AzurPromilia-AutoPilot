@@ -69,7 +69,11 @@ public readonly record struct InputAction(
     Pixel To = default,
     int Value = 0,
     long CaptureId = 0,
-    bool ForegroundOnly = false);
+    bool ForegroundOnly = false)
+{
+    // For inertial lists only. Keep the pointer still before releasing the drag.
+    public int DragEndHoldMs { get; init; }
+}
 
 /// <summary>BGRA8, top down, in physical client pixels. One reference per capture slot or reader.</summary>
 public sealed class Frame(

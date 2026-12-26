@@ -1,0 +1,71 @@
+using Apap.Core;
+using OpenCvSharp;
+
+namespace Apap.Games.AzurPromilia.Vision;
+
+public static class CodexPicker
+{
+    public static async ValueTask<IReadOnlyList<TextHit>> Labels(Frame frame, bool expanded,
+        ReadText read, string locale, CancellationToken cancel)
+    {
+        var top = CodexCards.At(frame.Width, frame.Height, 328, expanded ? 284 : 870);
+        var size = CodexCards.At(frame.Width, frame.Height, 1280, 55);
+        return await read(frame, new(top.X, top.Y, size.X, size.Y), locale, cancel).ConfigureAwait(false);
+    }
+
+    // Check the information tab, the circular picker button and the light area around it.
+    public static bool InDetail(Frame frame)
+    {
+        using var image = frame.View();
+        double Light(int x, int y, int w, int h)
+        {
+            var at = CodexCards.At(frame.Width, frame.Height, x, y);
+            var size = CodexCards.At(frame.Width, frame.Height, w, h);
+            using var region = image.Crop(new(at.X, at.Y, size.X, size.Y));
+            var mean = Cv2.Mean(region);
+            return (mean.Val0 + mean.Val1 + mean.Val2) / 3;
+        }
+        return Light(980, 40, 180, 34) + 55 < Light(750, 40, 170, 34) &&
+            Light(1651, 944, 26, 24) + 35 < Light(1696, 944, 26, 24);
+    }
+
+    // Both grid layouts use the same badge, with a tighter crop in the picker.
+    public static bool? Badge(Mat hsv, double threshold)
+    {
+        using var mask = new Mat();
+        Cv2.InRange(hsv, new Scalar(0, 80, 110), new Scalar(180, 255, 255), mask);
+        if (mask.CountNonZero() < hsv.Total() * threshold) return null;
+        Cv2.InRange(hsv, new Scalar(0, 80, 110), new Scalar(28, 255, 255), mask);
+        int gold = mask.CountNonZero();
+        Cv2.InRange(hsv, new Scalar(165, 80, 110), new Scalar(180, 255, 255), mask);
+        return gold + mask.CountNonZero() >= hsv.Total() * threshold;
+    }
+
+    // The rightmost card can be faded by the strip mask. Read only complete badges.
+    public static bool? StripBadge(Frame frame, double center)
+    {
+        var at = CodexCards.At(frame.Width, frame.Height, center + 37, 881);
+        var size = CodexCards.At(frame.Width, frame.Height, 28, 27);
+        using var image = frame.View();
+        using var badge = image.Crop(new(at.X, at.Y, size.X, size.Y));
+        using var hsv = new Mat();
+        Cv2.CvtColor(badge, hsv, ColorConversionCodes.BGR2HSV);
+        return Badge(hsv, .15);
+    }
+
+    public static IReadOnlyList<(int Slot, bool Gold)> Owned(Frame frame)
+    {
+        using var image = frame.View();
+        using var hsv = new Mat();
+        var results = new List<(int, bool)>();
+        for (int i = 0; i < CodexCards.PageSize; i++)
+        {
+            var at = CodexCards.At(frame.Width, frame.Height, 430 + i % CodexCards.Columns * 159, 295 + i / CodexCards.Columns * 172.5);
+            var size = CodexCards.At(frame.Width, frame.Height, 30, 27);
+            using var badge = image.Crop(new(at.X, at.Y, size.X, size.Y));
+            Cv2.CvtColor(badge, hsv, ColorConversionCodes.BGR2HSV);
+            if (Badge(hsv, .15) is bool gold) results.Add((i, gold));
+        }
+        return results;
+    }
+}
