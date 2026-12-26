@@ -1,0 +1,33 @@
+name: PR Target Branch Guard
+
+on:
+  pull_request:
+    branches:
+      - NEXT-main
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  check-target-branch:
+    name: Check PR target branch (use NEXT-dev)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify PR is allowed to target NEXT-main
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ "$HEAD_REPO" = "$BASE_REPO" ]; then
+            case "$HEAD_REF" in
+              NEXT-dev|release/*|hotfix/*|docs/*|ci/*)
+                echo "Allowed maintainer branch '$HEAD_REF' targeting NEXT-main."
+                exit 0
+                ;;
+            esac
+          fi
+
+          echo "::error::请将本 PR 的目标分支（base branch）修改为 NEXT-dev，不要直接提交到 NEXT-main（详见 CONTRIBUTING.md）。"
+          exit 1
