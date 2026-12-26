@@ -9,10 +9,13 @@ import { pin, symbol, useGroup } from './Drawing'
 import { bindPoint, type PointEvents } from './pointEvents'
 import { caughtShape } from './discoveryFilters'
 
+export const discoveryDiameter = 30
+
 // 标记、图层开关和详情都读取用户本地的图标。无素材时保留形状和可访问名称。
 export function discoverySymbol(kind: Category, batch = false) {
   const node = document.createElement('i')
   node.className = 'discovery-pin ' + kind
+  if (kind !== 'manual') node.classList.add('discovery-badge')
   if (kind !== 'manual' && kind !== 'suspect') {
     const image = document.createElement('img')
     image.alt = t('discovery.' + kind)
@@ -46,7 +49,7 @@ export function DiscoveryPins({ map, items, selected, events, passive }: {
       const shape = caughtShape(item)
       const node = shape ? symbol(shape) : discoverySymbol(kind, fromFarmShiny(item))
       const estimated = estimatedDiscovery(item)
-      if (!shape && estimated) node.classList.add('estimated')
+      if (!shape && estimated && kind !== 'suspect') node.classList.add('estimated')
       if (item.review === 'falsePositive') node.classList.add(item.review)
       const order = shape ? 700 : kind === 'special' ? 920 : 900
       const point = displayPoint(item)
@@ -56,7 +59,7 @@ export function DiscoveryPins({ map, items, selected, events, passive }: {
       const marker = pin(group, point, node, '', {
         zIndexOffset: order, autoPanOnFocus: false,
         interactive: !passive, keyboard: !passive, bubblingMouseEvents: false, riseOnHover: !passive && !shape,
-      }, shape ? 26 : kind === 'special' ? 32 : kind === 'egg' ? 26 : 20)
+      }, shape ? 26 : kind === 'manual' ? 20 : discoveryDiameter)
       toggle.current.set(item.id, focus => {
         marker.setZIndexOffset(focus && !shape ? 2400 : order)
         node.classList.toggle('focused', focus)

@@ -162,14 +162,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .measured-fov { transition: transform 160ms ease-out; }
 }
-.discovery-icon { width: 18px; height: 18px; object-fit: contain; flex: none; }
-.farm-discovery-icon {
-  position: relative; display: inline-grid; place-items: center; flex: none;
-  width: 19px; height: 19px; margin-right: 3px;
-}
-.farm-discovery-icon .farm-bolt {
-  position: absolute; top: -3px; right: -5px; filter: drop-shadow(0 0 1px white);
-}
 .discovery-filters {
   display: flex; align-items: center; height: 37px; padding: 3px; gap: 3px;
 }
@@ -209,19 +201,18 @@
 .map-surface :is(.taken-egg, .taken-special).focused { opacity: 1; filter: drop-shadow(0 0 2px #ed7700); }
 .map-surface :is(.taken-egg, .taken-special).focused::before { transform: scale(1.22); }
 .map-symbol .discovery-pin {
-  display: grid; place-items: center; position: relative; width: 100%; height: 100%;
-  border-radius: 50%; border: 2px solid #fb923c; background: #fed7aa; color: #823210;
-  box-shadow: 0 2px 6px #0005; font-weight: 800; transition: transform 150ms, box-shadow 150ms;
+  display: grid; place-items: center; position: absolute; inset: 0; line-height: 1;
+  border-radius: 50%; border-width: 2px; font-weight: 800;
+  box-shadow: 0 0 0 1px #ffffffe0, 0 2px 5px #14203352; transition: transform 150ms, box-shadow 150ms;
 }
-.discovery-pin:not(.illustrated)::before { content: '!'; }
-.map-symbol .discovery-pin.suspect { background: #fff4c2; border-color: #b45309; color: #85410a; }
-.discovery-pin.suspect::before { content: '?'; }
-.map-symbol .discovery-pin.estimated { outline: 2px dashed #f59e0b; outline-offset: 2px; }
+.discovery-pin.special:not(.illustrated)::before { content: '!'; }
+.discovery-pin.estimated::after {
+  content: ''; position: absolute; bottom: -2px; right: -2px; width: 9px; height: 9px;
+  border-radius: 50%; border: 1.5px solid white; background: #477aca;
+}
 .discovery-pin.egg:not(.illustrated)::before { content: '◇'; }
-.discovery-pin img { display: none; pointer-events: none; object-fit: contain; max-width: none; }
-.discovery-pin.illustrated img { display: block; width: 22px; height: 22px; }
-.discovery-pin.illustrated.egg img { width: 18px; height: 18px; }
-.map-symbol .discovery-pin.manual { border-color: white; background: #308bc7; }
+.discovery-pin:not(.illustrated) img { display: none; }
+.map-symbol .discovery-pin.manual { border: 2px solid white; background: #308bc7; box-shadow: 0 2px 6px #0005; }
 .discovery-pin.manual:not(.illustrated)::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: white; }
 .map-symbol:hover .discovery-pin { transform: scale(1.1); }
 .discovery-pin .pin-bolt { position: absolute; top: -7px; right: -9px; display: grid; place-items: center; width: 14px; height: 14px;
