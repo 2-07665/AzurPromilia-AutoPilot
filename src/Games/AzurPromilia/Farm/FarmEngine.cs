@@ -64,7 +64,8 @@ public sealed partial class FarmEngine : IDisposable
     }
 
     private Mode _mode;
-    private long _seen = -1;
+    private int _continuity;
+    private (long Capture, long Sequence) _seen = (-1, -1);
     private bool _located, _flying, _combo, _plateSeen;
     private WorldPoint _here;
     /// <summary>Lead the measured position for steering only. Arrival always uses the measured fix.</summary>
@@ -181,6 +182,11 @@ public sealed partial class FarmEngine : IDisposable
         int revivals = _game.Revivals;
         var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
             checkParty: Mixed && _mode is (Mode.Land or Mode.Exit)).ConfigureAwait(false);
+        if (_continuity != _game.Discontinuity)
+        {
+            _continuity = _game.Discontinuity;
+            BreakMotion();
+        }
         if (PartyResult(run, revivals) is { } recovery) return recovery;
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
         if (frame is null || scene is null)
@@ -203,10 +209,11 @@ public sealed partial class FarmEngine : IDisposable
         }
         _picture = frame;
         long now = run.NowMs;
-        if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land or Mode.Exit) return FarmStep.Running;
+        var picture = (frame.CaptureId, frame.Sequence);
+        if (picture == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land or Mode.Exit) return FarmStep.Running;
         if (_mode == Mode.Exit)
         {
-            _seen = frame.Sequence;
+            _seen = picture;
             if (_game.ReviewMixedLock(frame, scene, run, token, leaving: true))
                 return _game.BattleError is { } error ? Failed(run, error) : FarmStep.Running;
             // A knockback while unlocking can change the boundary decision. The
@@ -221,9 +228,9 @@ public sealed partial class FarmEngine : IDisposable
         }
         _content = frame.Content;
         bool watch = false;
-        if (frame.Sequence != _seen)
+        if (picture != _seen)
         {
-            _seen = frame.Sequence;
+            _seen = picture;
             _plateSeen = false;
             if (!Departed || scene.Page != "ap.world" || scene.Overlay != null || !_vision.Prepare(frame))
             {
@@ -376,12 +383,20 @@ public sealed partial class FarmEngine : IDisposable
             _lastTickAt = _lostTickAt = now;
             _stuck.RecoveryCompleted();
         }
-        _advancingBeforeLoss = false;
-        _lastFixAt = 0;
-        ResetSteering();
+        BreakMotion();
         _script.Clear();
         _keys.Forget();
         _vision.ResetConfirm();
+    }
+
+    private void BreakMotion()
+    {
+        _advancingBeforeLoss = _hasVelocity = _located = false;
+        _lastFixAt = _lastFixMs = 0;
+        _velocity = _lastFix = default;
+        _probe = 0;
+        _yaw = null;
+        ResetSteering();
     }
 
     private FarmStep Origin(RunContext run, Scene scene, long now)
@@ -397,6 +412,7 @@ public sealed partial class FarmEngine : IDisposable
         {
             _probed = true;
             (_probe, _probeYaw) = (1, yaw);
+            _game.CloudDelay?.Turn(run.NowMs, ProbePixels / _calibration.PixelsPerDegree);
             run.Send(new(InputKind.Turn, Value: ProbePixels));
             _script.Wait(320);
             run.Status("farmShiny.turnProbe");
@@ -420,6 +436,7 @@ public sealed partial class FarmEngine : IDisposable
             if (_probe == 1)
             {
                 (_probe, _probeYaw) = (2, yaw);
+                _game.CloudDelay?.Turn(run.NowMs, -ProbePixels / _calibration.PixelsPerDegree);
                 run.Send(new(InputKind.Turn, Value: -ProbePixels));
                 _script.Wait(320);
                 return FarmStep.Running;
@@ -491,7 +508,8 @@ public sealed partial class FarmEngine : IDisposable
         _previous = _here;
         // Pixels per degree are not assumed. Turns of one direction are summed until they pause, then
         // compared with the rotation the compass shows for them, once the camera has had time to follow.
-        if (_turnDx != 0 && now - _turnLastAt >= 200)
+        bool pending = _game.CloudDelay?.Pending(run.Live.PageMs) == true;
+        if (_turnDx != 0 && !pending && now - _turnLastAt >= 200)
         {
             if (!glitch && _yaw is { } turned && now - _turnLastAt <= 600 &&
                 _calibration.Observe(_turnDx, Geometry.Turn(_turnFrom, turned)) &&
@@ -503,12 +521,13 @@ public sealed partial class FarmEngine : IDisposable
         if (fused is { } smooth)
         {
             var command = _airborne
-                ? _steering.Fly(_steerHere, target, smooth, glitch ? null : _yaw, now, _calibration.PixelsPerDegree)
+                ? _steering.Fly(_steerHere, target, smooth, glitch ? null : _yaw, now, _calibration.PixelsPerDegree, pending)
                 : _steering.Compute(_steerHere, target, _smoother.Update(smooth), dt, _calibration.PixelsPerDegree);
             yawError = command.YawErrorDeg;
-            if (command.MouseDx != 0)
+            if (!pending && command.MouseDx != 0)
             {
                 _appliedDx = Math.Clamp(command.MouseDx, -420, 420);
+                _game.CloudDelay?.Turn(run.NowMs, glitch ? 0 : _appliedDx / _calibration.PixelsPerDegree);
                 run.Send(new(InputKind.Turn, Value: _appliedDx));
                 if (glitch || _yaw is null || (_turnDx != 0 && Math.Sign(_turnDx) != Math.Sign(_appliedDx)))
                     _turnDx = 0;

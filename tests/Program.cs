@@ -2,6 +2,7 @@ using Apap.Plugins.Home;
 using Apap.Core;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Vision;
+using System.Text.Json;
 
 namespace Apap.Algorithms;
 
@@ -19,7 +20,29 @@ internal static partial class Program
 
     public static void Main()
     {
+        PadChecks();
         CheckPageRecovery();
+        CheckCloudDelay();
+        CheckCloudMotion();
+        CheckCloudApproach();
+        var turnDelay = new CloudDelay(() => null);
+        var recovery = turnDelay.Decisions;
+        recovery.Read(1, 1);
+        recovery.Pivot(0, 75);
+        recovery.Pivot(120, -60);
+        recovery.Applied(320, .8);
+        Check(recovery.RecentStrength(430) == 80 && recovery.RecentStrength(600) == 0,
+            "cloud display expires a correction without new observations");
+        recovery.Pivot(500, 90);
+        recovery.Read(2, 1);
+        recovery.Pivot(550, 90);
+        turnDelay.KeepStraight();
+        var summary = recovery.Summary(turnDelay);
+        Check(turnDelay.Adjustments == 1 && summary.Contains("turns=0 bends=0 straight=1"),
+            "cancelled turn counts as a changed decision, not a dispatched turn");
+        Check(summary.Contains("pivotResume=1/4 avgResumeMs=200") &&
+            summary.Contains("redirected=1 interrupted=1 pending=1"),
+            "turn outcomes distinguish redirects, capture reset, pending and confirmed recovery");
         var local = new OcrReadiness("zh-CN", "onnx", false, true, false);
         var japanese = local with { Locale = "ja-JP" };
         Check(!japanese.Blocked && (japanese with { Windows = true, Model = false }).Blocked, "Japanese plugin requires local model");
@@ -333,7 +356,13 @@ internal static partial class Program
         Check(alarm.Visits.Length == 3, "dispatch alone must not lose unstarted buildings");
         alarm.Schedule(hatchRun, new("craft", 1, default, homeJob, false));
         var restored = new HomeAlarm();
-        restored.Restore(alarm.Visits);
+        var handover = JsonSerializer.SerializeToUtf8Bytes(index with { Visits = alarm.Visits }, JsonFile.Options);
+        var transferred = JsonSerializer.Deserialize<HomeIndex>(handover, JsonFile.Options)!;
+        restored.Restore(transferred.Visits!);
+        Check(restored.Due == now.AddMinutes(6) && transferred.SeedAdded == now &&
+            restored.DueGroup(now.AddHours(1), restored.Generation) is
+                [{ Building: 7, Home.Modules: ["craft"] }, { Building: 5, Home.Modules: ["mill"] }],
+            "session handover preserves timers and dispatches the overdue group without repeating startup");
         Check(restored.Visits.Select(v => v.Number).SequenceEqual([7, 5]), "restore unfinished group after closing during a visit");
         var selective = homeJob.Home! with { RepeatModules = ["mill", "hatch"] };
         Check(selective.Repeats("mill") && !selective.Repeats("craft") && !selective.Repeats("hatch"), "repeat only enabled and selected modules");

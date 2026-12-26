@@ -13,6 +13,7 @@ internal sealed partial class Workbench
     private void InvalidateControl()
     {
         Volatile.Write(ref _controlEpoch, ++_intent);
+        _ = _cloudStarting?.CancelAsync();
         EpochChanged?.Invoke();
     }
 
@@ -62,7 +63,14 @@ internal sealed partial class Workbench
                 _engine.Resume();
                 shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
-            else if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart") _intent++;
+            else if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "cloudDisconnect" ||
+                command == "codexScanStop" && _cloudCommand == "codexScanStart" ||
+                command == "codexFarmStop" && _cloudCommand == "codexFarmStart" ||
+                _cloudCommand == "homeVisit" && command is "settings" or "japaneseClient" or "cloudConnect")
+            {
+                _ = _cloudStarting?.CancelAsync();
+                _intent++;
+            }
             current = _intent;
         }
         if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");

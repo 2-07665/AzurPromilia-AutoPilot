@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import AboutPanel from './AboutPanel'
 import { receive, request, useActive, useSnapshot } from './bridge'
+import { cloudDefaults } from './cloudView'
 import { ThirdParty } from './Diagnostics'
 import { UpdatePanel } from './UpdatePanel'
-import type { Channel, CombatDisplay, Commands, DeviceOptions, Settings, WindowItem } from './model'
+import type { Channel, CloudSettings, CombatDisplay, Commands, DeviceOptions, Settings, WindowItem } from './model'
 import { t, time } from './text'
 import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
@@ -15,6 +16,7 @@ import './preferences.css'
 
 const tabs = [
   { key: 'device', title: t('settings.device'), icon: Monitor },
+  { key: 'cloud', title: t('settings.cloud'), icon: CloudIcon },
   { key: 'keys', title: t('settings.keys'), icon: Keyboard },
   { key: 'map', title: t('settings.map'), icon: Map },
   { key: 'storage', title: t('storage.title'), icon: HardDrive },
@@ -130,6 +132,24 @@ function Device({ settings, update }: SectionProps) {
       </div>
     </section>
   </>
+}
+
+function Cloud({ settings, update }: SectionProps) {
+  const { home, go, settingsEdits } = useWorkspace()
+  if (home?.sessionChild) return <section className="panel panel-section">{t('cloud.child')}</section>
+  const cloud = { ...cloudDefaults, ...settings.cloud }
+  const set = (fields: Partial<CloudSettings>) => update({ cloud: { ...cloud, ...fields } })
+  return <section className="panel panel-section stack">
+    <Caption>{t('settings.cloud')}</Caption>
+    <Switch label={t('settings.cloudEnabled')} help={t('settings.cloudEnabledHelp')} checked={cloud.enabled}
+      onChange={enabled => set({ enabled })} />
+    <Field label={t('settings.cloudProfile')} help={t('settings.cloudProfileHelp')}>
+      <input value={cloud.profileDirectory} placeholder={t('settings.cloudProfilePlaceholder')}
+        onChange={e => set({ profileDirectory: e.target.value })} />
+    </Field>
+    {settingsEdits ? <small>{t('cloud.draftPending')}</small> : cloud.enabled &&
+      <div><button className="button" onClick={() => go('cloud')}>{t('home.cloud.open')}</button></div>}
+  </section>
 }
 
 const codeMap: Record<string, string> = {
@@ -403,7 +423,8 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
-    <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })} />
+    <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })}
+      pads={!!settings.sessionPads} changePads={sessionPads => update({ sessionPads })} />
     <section className="panel panel-section stack">
       <Caption><span className="h-stack"><Languages size={17} />{t('settings.language')}</span></Caption>
       <div className="two">
@@ -686,7 +707,7 @@ export default function Preferences({ appearance }: { appearance: AppearanceProp
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
-  const Section = { device: Device, keys: Keys, map: Calibration, storage: Storage, general: General,
+  const Section = { device: Device, cloud: Cloud, keys: Keys, map: Calibration, storage: Storage, general: General,
     appearance: null, about: null }[tab]
   return <div className="page preferences">
     <div className="toolbar">

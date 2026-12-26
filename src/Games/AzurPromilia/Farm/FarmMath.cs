@@ -618,7 +618,7 @@ public sealed class FarmSteering(FarmSettings settings)
 
     // Flight responds with a delay. Let one correction settle before issuing another.
     public SteeringCommand Fly(WorldPoint position, WorldPoint target, double yaw, double? camera,
-        long now, double pixelsPerDegree)
+        long now, double pixelsPerDegree, bool pending = false)
     {
         double bearing = Geometry.Bearing(position, target);
         double error = Geometry.Turn(yaw, bearing);
@@ -630,7 +630,7 @@ public sealed class FarmSteering(FarmSettings settings)
             else if (Math.Abs(remaining) < Math.Abs(error)) correction = remaining;
         }
         int dx = 0;
-        if (Math.Abs(correction) >= settings.SteeringDeadbandDeg + 1 &&
+        if (!pending && Math.Abs(correction) >= settings.SteeringDeadbandDeg + 1 &&
             (_lastFlightTurn is not { } last || now - last >= 200))
         {
             dx = (int)Math.Round(Math.Clamp(0.45 * correction, -24, 24) * pixelsPerDegree);
