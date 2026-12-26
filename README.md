@@ -23,18 +23,35 @@
   <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-2563ab">
   <img alt="内置航线 19 条" src="https://img.shields.io/badge/内置航线-19_条-257765">
   <img alt="客户端 简中 · 繁中 · 日服实验性" src="https://img.shields.io/badge/客户端-简中_·_繁中_·_日服实验性-7362ad">
+  <img alt="许可证 AGPL-3.0" src="https://img.shields.io/badge/许可证-AGPL--3.0-0f6b3f">
 </p>
 
-> **按 <kbd>F10</kbd> 急停。** 本机模式下，游戏在前台时也能按；如果改过急停键，以「设置 → 按键与输入」为准。使用子会话时，先点一下主桌面的工作台，再按 <kbd>F10</kbd>。任务会停止，游戏和子会话保持运行。
+## 使用须知
+
+> 本项目是非官方的开源工具，与《蓝色星原：旅谣》的开发、运营方及其关联公司无关，也未获得其授权或认可。游戏名称、素材与商标归各自权利人所有。
 >
-> **遇到异常要反馈？** 按 <kbd>F11</kbd> 停止任务并保存诊断包。有游戏画面时会附上截图，分享前请检查内容。
+> 工作台只读取游戏窗口的画面（截图识别与 OCR），以模拟键鼠的方式操作；不读取或修改游戏内存，不向游戏进程注入代码，不修改游戏文件。模拟键鼠的自动化可能不符合游戏用户协议，账号可能因此被警告、限制或封禁。是否使用由你决定，后果由你承担。
+>
+> 仅供个人学习与技术交流，不要用于代练、收费分发等牟利活动。日志、截图与诊断包可能包含账号或个人信息，分享前请检查。
+
+## 下载与安装
+
+从 [NEXT 发布页](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases) 下载，认准文件名以 `APAP-NEXT-` 开头的附件。`AzurPromilia-AutoPilot-…` 是旧版经典线，页面底部的 `Source code` 是源码包。
+
+| 想怎么用 | 下载哪个 |
+| :--- | :--- |
+| 安装版 | `APAP-NEXT-…-win-x64-Setup.exe` |
+| 免安装 | 完整解压 `APAP-NEXT-…-win-x64.zip`，运行 `APAP-NEXT.exe` |
+
+- **运行环境**：发行包自带 .NET 桌面运行时。界面无法加载时检查 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)；提示缺少 MSVC 组件时安装 [Visual C++ x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)。
+- **个人数据**：默认保存在 `%LOCALAPPDATA%\APAP-NEXT`。可用 `--data "D:\APAP-Profile"` 指定独立目录。换电脑前请先退出工作台，再[备份个人数据](docs/使用与验收.md#数据与备份)。
+- **版本更新**：默认只检查正式版。要接收 Beta，请在「设置 → 通用设置 → 软件更新」勾选「允许下载预览版」后重新检查。下载时在 GitHub 和五条第三方镜像线路间自动优选，版本信息和 SHA-256 校验值始终来自 GitHub 官方。
 
 ## 第一次巡航
 
-1. **安装工作台。** 从 [NEXT 发布页](https://github.com/xeKapw/AzurPromilia-AutoPilot/releases) 选择 `APAP-NEXT-…-win-x64-Setup.exe`，或完整解压 `APAP-NEXT-…-win-x64.zip`，运行 `APAP-NEXT.exe`。不要下载页面底部的 `Source code` 源码包。
-2. **连接游戏。** 进入大世界，在「设置 → 窗口与采集」选中游戏窗口。首次建议用 1920 × 1080 窗口模式，保持游戏在前台。核对客户端语言和按键，保存设置。
-3. **选一条航线。** 在「插件管理」启用巡航，打开「巡航」，从地图左上角选择角色所在区域。下载或导入底图，核对传送点与地标是否对齐，再勾选一条内置航线试跑。
-4. **回看这一趟。** 在「上次巡航」查看进度和轨迹，在「发现」复核沿途记录。想绕开一处障碍？到「线路编辑」调整航点，把内置航线另存为个人副本。
+1. **连接游戏。** 进入大世界，在「设置 → 窗口与采集」选中游戏窗口。首次建议用 1920 × 1080 窗口模式，保持游戏在前台。核对客户端语言和按键，保存设置。
+2. **选一条航线。** 在「插件管理」启用巡航，打开「巡航」，从地图左上角选择角色所在区域。下载或导入底图，核对传送点与地标是否对齐，再勾选一条内置航线试跑。
+3. **回看这一趟。** 在「上次巡航」查看进度和轨迹，在「发现」复核沿途记录。想绕开一处障碍？到「线路编辑」调整航点，把内置航线另存为个人副本。
 
 > 想自己操作角色？打开地图右下角的机器人按钮，按需开启「常驻定位」或「常驻扫描」。启动其他任务时，常驻助手会自动关闭。[查看使用方法](docs/使用与验收.md#地图右下角的常驻助手)
 
@@ -63,12 +80,11 @@
 
 图标可以跟随主题，也可以单独选择。界面支持浅色、深色和跟随系统。
 
-## 安装、更新与数据
+## 急停与反馈
 
-- **运行环境**：发行包自带 .NET 桌面运行时。界面无法加载时检查 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)；提示缺少 MSVC 组件时安装 [Visual C++ x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)。
-- **个人数据**：默认保存在 `%LOCALAPPDATA%\APAP-NEXT`。可用 `--data "D:\APAP-Profile"` 指定独立目录。换电脑前请先退出工作台，再[备份个人数据](docs/使用与验收.md#数据与备份)。
-- **版本更新**：默认只检查正式版。要接收 Beta，请在「设置 → 通用设置 → 软件更新」勾选「允许下载预览版」后重新检查。
-- **更新失败**：查看数据目录下的 `logs/update.log`。旧版若提示 `Move` 目标文件已存在，可将新版 ZIP 解压到新的空目录，启动后沿用原数据目录。
+- **急停**：按 <kbd>F10</kbd>，任务停止，游戏和子会话保持运行。本机模式下，游戏在前台时也能按；改过急停键，以「设置 → 按键与输入」为准。使用子会话时，先点一下主桌面的工作台，再按 <kbd>F10</kbd>。
+- **留一张截图**：游戏中按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>，或点「日志 → 运行概览」下方的截图按钮，不用停任务。
+- **反馈异常**：工作台聚焦时按 <kbd>\\</kbd> 标记异常，按 <kbd>F11</kbd> 停止任务并保存诊断包，有游戏画面时会附上截图，分享前请检查内容。提交 [Issue](https://github.com/xeKapw/AzurPromilia-AutoPilot/issues) 时写明版本、运行模式、所在地图、操作步骤和实际结果。
 
 ### 常见问题
 
@@ -76,8 +92,7 @@
 | :--- | :--- |
 | 画面在动，角色不动 | 打开「运行诊断」，检查目标窗口和前台状态。游戏以管理员权限运行时，工作台也应使用对应权限。 |
 | 整条线路都偏移了 | 核对地图区域、底图版本和比例。用相距较远的两个传送点检查标定，先别逐个移动航点。 |
-| 只想留一张图，不想停任务 | 游戏中按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>，或点「日志 → 运行概览」下方的截图按钮。 |
-| 如何复现并反馈异常？ | 工作台聚焦时按 <kbd>\\</kbd> 标记异常，按 <kbd>F11</kbd> 急停并导出。提交 [Issue](https://github.com/xeKapw/AzurPromilia-AutoPilot/issues) 时请写明版本、运行模式、所在地图、操作步骤和实际结果。 |
+| 更新失败 | 查看数据目录下的 `logs/update.log`。旧版若提示 `Move` 目标文件已存在，可将新版 ZIP 解压到新的空目录，启动后沿用原数据目录。 |
 
 <details>
 <summary>客户端语言：简体中文、繁體中文与实验性日服</summary>
@@ -115,13 +130,11 @@
 
 本仓库的 `NEXT-main` 是主线，`NEXT-dev` 用于日常开发。提交功能或修复时，请以 `NEXT-dev` 为目标分支。旧版 APAP 的历史代码保留在 [`past/*` 分支](https://github.com/xeKapw/AzurPromilia-AutoPilot/branches/all?query=past%2F)。
 
-**致谢**
+用编码代理参与开发时，合入前可按 [apap-review](.agents/skills/apap-review/SKILL.md) 技能逐项核查。
 
-感谢提供线路、标定数据、适配资料和实测反馈的玩家。
+### 从源码运行
 
-- 感谢 [星原档案室／普罗米利亚星图](https://promilia.wiki/map) 整理地图点位。点位按 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) 使用，项目对点位做了分类筛选、去重和坐标转换。
-- 感谢 [BWIKI - 蓝色星原：旅谣](https://wiki.biligame.com/ap) 的编辑们整理和分享游戏资料。
-- 感谢群友 **@柚子乌** 和 **@悠米** 为 APAP NEXT 制作图标。
+开发环境、构建与打包步骤如下。
 
 <details>
 <summary>从源码启动、检查与打包</summary>
@@ -159,3 +172,17 @@ pwsh -File .\tools\build.ps1 -Installer
 打包前在 `Directory.Build.props` 设置三段 `Version` 和 `ReleaseStage`（`alpha`、`beta`、`rc` 或 `stable`）。发布标签必须与包内 `release-tag.txt` 一致，如 `alpha-v0.1.1` 或 `v0.1.1`。发布时上传原名 `APAP-NEXT-0.1.1-win-x64.zip` 和对应的 `.zip.sha256`。客户端优先使用 Release 资产的 SHA-256 摘要，缺失时读取同名校验文件。
 
 </details>
+
+## 致谢
+
+感谢提供线路、标定数据、适配资料和实测反馈的玩家。
+
+- 感谢 [星原档案室／普罗米利亚星图](https://promilia.wiki/map) 整理地图点位。点位按 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) 使用，项目对点位做了分类筛选、去重和坐标转换。
+- 感谢 [BWIKI - 蓝色星原：旅谣](https://wiki.biligame.com/ap) 的编辑们整理和分享游戏资料。
+- 感谢群友 **@柚子乌** 和 **@悠米** 为 APAP NEXT 制作图标。
+
+## 开源许可
+
+源码以 [GNU Affero General Public License v3.0（AGPL-3.0-only）](LICENSE) 发布，版权归 APAP 贡献者所有。任何人都可以使用、修改和再分发，修改版与再分发版必须以同一许可开放完整源码；修改后通过网络提供服务的版本同样适用。
+
+第三方组件保留各自的许可，出处见[第三方组件](docs/第三方组件.md)与发布包内的 `notices/`。地图点位按 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) 使用；游戏相关的名称、素材与商标归其权利人所有，不在本许可的授权范围内。
