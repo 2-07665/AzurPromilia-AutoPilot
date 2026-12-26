@@ -439,7 +439,8 @@ internal sealed class InputLoop : IDisposable
                 int hoverMs = drag ? 45 : 90;
                 if (button == PointerButton.Middle || press) hoverMs = 0;
                 else _native.Move(_client, channel, start);
-                _mouse = new MouseHold(channel, button, press, start, end, Now + hoverMs, ms);
+                _mouse = new MouseHold(channel, button, press, start, end, Now + hoverMs, ms,
+                    drag ? Math.Clamp(action.DragEndHoldMs, 0, MaxHoldMs - ms) : 0);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -477,7 +478,9 @@ internal sealed class InputLoop : IDisposable
             _native.Move(_client, button.Channel, position, (uint)button.Button);
             button.Position = position;
         }
-        if (t >= 1) ReleasePointer();
+        if (t < 1) return;
+        button.ReleaseAt ??= now + button.EndHoldMs;
+        if (now >= button.ReleaseAt) ReleasePointer();
     }
 
     private void ReleaseKey(int key)
@@ -522,7 +525,7 @@ internal sealed class InputLoop : IDisposable
     }
 
     // Still marks a press: the cursor is neither placed nor dragged, only the button changes.
-    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end, long pressAt, int duration)
+    private sealed class MouseHold(InputChannel channel, PointerButton button, bool still, Pixel start, Pixel end, long pressAt, int duration, int endHoldMs)
     {
         public readonly InputChannel Channel = channel;
         public readonly PointerButton Button = button;
@@ -531,6 +534,8 @@ internal sealed class InputLoop : IDisposable
         public readonly Pixel End = end;
         public readonly long PressAt = pressAt;
         public readonly int Duration = duration;
+        public readonly int EndHoldMs = endHoldMs;
+        public long? ReleaseAt;
         public bool Pressed;
         public Pixel Position = start;
     }

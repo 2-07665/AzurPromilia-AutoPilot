@@ -16,7 +16,8 @@
   <a href="#第一次巡航">快速上手</a> ·
   <a href="docs/使用与验收.md">使用手册</a> ·
   <a href="docs/工坊与路线格式.md">创意工坊</a> ·
-  <a href="https://github.com/xeKapw/AzurPromilia-AutoPilot/issues">反馈问题</a>
+  <a href="https://github.com/xeKapw/AzurPromilia-AutoPilot/issues">反馈问题</a> ·
+  <a href="https://qm.qq.com/q/CRAQ5MlAXK">QQ 群 1126835067</a>
 </p>
 
 <p align="center">
@@ -24,6 +25,7 @@
   <img alt="内置航线 19 条" src="https://img.shields.io/badge/内置航线-19_条-257765">
   <img alt="客户端 简中 · 繁中 · 日服实验性" src="https://img.shields.io/badge/客户端-简中_·_繁中_·_日服实验性-7362ad">
   <img alt="许可证 AGPL-3.0" src="https://img.shields.io/badge/许可证-AGPL--3.0-0f6b3f">
+  <a href="https://qm.qq.com/q/CRAQ5MlAXK"><img alt="QQ群 1126835067" src="https://img.shields.io/badge/QQ%E7%BE%A4-1126835067-12B7F5?logo=qq&logoColor=white"></a>
 </p>
 
 ## 使用须知

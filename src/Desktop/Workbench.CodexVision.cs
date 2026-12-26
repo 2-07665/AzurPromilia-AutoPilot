@@ -69,25 +69,7 @@ internal sealed partial class Workbench
                 int by1 = Math.Clamp((int)((ry - 0.105) * h), 0, h - 1);
                 int by2 = Math.Clamp((int)((ry - 0.045) * h), by1 + 1, h);
                 using var patch = new Mat(hsv, new Rect(bx1, by1, bx2 - bx1, by2 - by1));
-                double area = patch.Rows * patch.Cols;
-
-                // Any owned Kibo card has a vibrant top-right badge (cyan/blue/purple/red-gold);
-                // unowned silhouettes and empty trailing slots have pale gray/white paper (ratio ~0.01).
-                using var satMask = new Mat();
-                Cv2.InRange(patch, new Scalar(0, 80, 110), new Scalar(180, 255, 255), satMask);
-                double satRatio = Cv2.CountNonZero(satMask) / area;
-                if (satRatio < 0.08)
-                    continue;
-
-                // Gold/red-orange max-tier badge (e.g. NO.171): H in [0..28] or [165..180]
-                using var goldLow = new Mat();
-                using var goldHigh = new Mat();
-                using var goldMask = new Mat();
-                Cv2.InRange(patch, new Scalar(0, 80, 110), new Scalar(28, 255, 255), goldLow);
-                Cv2.InRange(patch, new Scalar(165, 80, 110), new Scalar(180, 255, 255), goldHigh);
-                Cv2.BitwiseOr(goldLow, goldHigh, goldMask);
-                bool isGold = (Cv2.CountNonZero(goldMask) / area) >= 0.08;
-
+                if (CodexPicker.Badge(patch, .08) is not bool isGold) continue;
                 result.Add((r, c, (int)(cx * w), (int)(ry * h), isGold));
             }
         }
@@ -205,10 +187,7 @@ internal sealed partial class Workbench
         var hits = await ocr(gridFrame, new PixelRect(x1, y1, rw, rh), locale, cancel).ConfigureAwait(false);
         foreach (var hit in hits)
         {
-            string txt = CompactText(hit.Text);
-            var m = Regex.Match(txt, @"N[O0]\.?(\d+[A-Za-z]?)", RegexOptions.IgnoreCase);
-            if (m.Success)
-                return NormalizeCodexId("NO." + m.Groups[1].Value);
+            if (CodexCards.Label(hit.Text) is { } id) return id;
         }
         return null;
     }
@@ -232,7 +211,7 @@ internal sealed partial class Workbench
     }
 
     private static async Task<(string? Id, string Name, int? Count, int StarBondRemaining, string Note, string RawText)> ParseCodexDetailAsync(
-        Frame frame, ReadText ocr, string locale, CancellationToken cancel)
+        Frame frame, ReadText ocr, string locale, CancellationToken cancel, string? expectedName)
     {
         int w = frame.Width, h = frame.Height;
         var hdrRect = new PixelRect((int)(w * 0.02), (int)(h * 0.16), (int)(w * 0.30), (int)(h * 0.16));
@@ -260,17 +239,16 @@ internal sealed partial class Workbench
 
         string rawText = string.Join(" ", hdrHits.Select(x => CompactText(x.Text)).Concat(misHits.Select(x => x.Text)));
 
-        // Fallback: extract Kibo name directly from mission text ("累计释放小芽狐主动..." or "将小芽狐的等级...")
-        if (string.IsNullOrEmpty(kiboName))
+        // A fast card change can update the heading before the mission panel.
+        string joinedMis = string.Concat(misHits.Select(x => x.Text));
+        var mission = Regex.Match(joinedMis, Program.Text("codex.message42"));
+        if (!mission.Success) mission = Regex.Match(joinedMis, Program.Text("codex.message43"));
+        if (mission.Success)
         {
-            string joinedMis = string.Concat(misHits.Select(x => x.Text));
-            var m1 = Regex.Match(joinedMis, Program.Text("codex.message42"));
-            if (m1.Success) kiboName = m1.Groups[1].Value.Trim();
-            else
-            {
-                var m2 = Regex.Match(joinedMis, Program.Text("codex.message43"));
-                if (m2.Success) kiboName = m2.Groups[1].Value.Trim();
-            }
+            string missionName = mission.Groups[1].Value.Trim();
+            if (string.IsNullOrEmpty(kiboName)) kiboName = missionName;
+            if (expectedName != null && NormalizeKiboName(missionName) != NormalizeKiboName(expectedName))
+                return (kiboId, kiboName, null, CodexStarBondMax, "", rawText);
         }
 
         bool hasEco = misHits.Any(t => t.Text.Contains(Program.Text("codex.term44"), StringComparison.Ordinal)
@@ -379,7 +357,7 @@ internal sealed partial class Workbench
                 if (byOcr != null) return byOcr.Id;
                 var bySlot = matches.FirstOrDefault(e => string.Equals(e.Id, normSlot, StringComparison.OrdinalIgnoreCase));
                 if (bySlot != null) return bySlot.Id;
-                return matches[0].Id;
+                return null;
             }
 
             if (!string.IsNullOrWhiteSpace(kiboName))

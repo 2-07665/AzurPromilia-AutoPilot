@@ -296,7 +296,7 @@ internal sealed partial class Workbench
     private async Task WaitForScreenStableAsync(
         DeviceOptions dev, CancellationToken cancel,
         double rx = 0.05, double ry = 0.12, double rw = 0.90, double rh = 0.78,
-        int minDelayMs = 450, int maxWaitMs = 3000, double diffThreshold = 1.6)
+        int minDelayMs = 450, int maxWaitMs = 3000, double diffThreshold = 1.6, int sampleMs = 220)
     {
         if (minDelayMs > 0)
             await Task.Delay(minDelayMs, cancel).ConfigureAwait(false);
@@ -346,7 +346,7 @@ internal sealed partial class Workbench
                 {
                     prev = curr;
                 }
-                await Task.Delay(220, cancel).ConfigureAwait(false);
+                await Task.Delay(sampleMs, cancel).ConfigureAwait(false);
             }
         }
         finally

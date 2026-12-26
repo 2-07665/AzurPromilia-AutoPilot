@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 下载最新 APAP NEXT 版本
+    url: https://github.com/xeKapw/AzurPromilia-AutoPilot/releases
+    about: 提 Issue 前请先确认是否已更新到最新 APAP NEXT 版本
+  - name: 查看项目文档与开发指南
+    url: https://github.com/xeKapw/AzurPromilia-AutoPilot/blob/NEXT-main/CONTRIBUTING.md
+    about: 分支规则、本地开发与参与贡献说明

@@ -1,0 +1,66 @@
+name: Bug 反馈（APAP NEXT）
+description: 反馈 APAP NEXT 运行异常、识别错误、路径卡点或界面问题
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！旧版经典 APAP 已停止维护，请确认你正在使用最新的 **APAP NEXT** 版本。
+  - type: input
+    id: version
+    attributes:
+      label: APAP NEXT 版本号
+      description: 请填写界面或安装包上的版本号（或本地构建的 Commit 哈希）
+      placeholder: 例如：beta-v0.2.4
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 运行模式
+      options:
+        - 本机桌面模式
+        - 子会话模式
+        - 云游戏模式
+        - 其他
+    validations:
+      required: true
+  - type: dropdown
+    id: region
+    attributes:
+      label: 游戏区服
+      options:
+        - 国服
+        - 日服（实验性）
+    validations:
+      required: true
+  - type: input
+    id: module
+    attributes:
+      label: 涉及功能与地图
+      placeholder: 例如：新芽山谷 / 巡航刷闪 / 偷蛋 / 线路编辑 / 地图增强
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 请描述触发该问题的操作步骤
+      placeholder: |
+        1. 启动工作台并进入...
+        2. 选择线路或开启功能...
+        3. 观察到异常...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 期望结果与实际结果
+      description: 预期应该如何运行，实际发生了什么？
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 截图、日志或补充环境信息
+      description: 可直接粘贴截图、异常日志片段，或补充系统/分辨率/显卡信息
