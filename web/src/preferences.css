@@ -1,5 +1,12 @@
 .page.preferences { padding-inline: max(var(--section), (100% - 1240px) / 2); }
 .preferences > .toolbar .segments { flex-wrap: wrap; }
+.special-alert .alert-controls, .special-alert .alert-count {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.special-alert .alert-count { margin-right: 10px; font-size: 13px; }
+.special-alert .alert-count select { width: 84px; }
+.special-alert .alert-file { min-width: 100px; max-width: 300px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--sub); font-size: 13px; }
+.special-alert .alert-controls + small { margin-top: -8px; }
 .about-row, .about-brand, .about-links, .about-panel h1, .about-community h2 {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
 }

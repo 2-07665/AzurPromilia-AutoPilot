@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import AboutPanel from './AboutPanel'
+import SpecialAlertSettings from './SpecialAlertSettings'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { cloudDefaults } from './cloudView'
 import { ThirdParty } from './Diagnostics'
@@ -423,6 +424,7 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
+    <SpecialAlertSettings />
     <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })}
       pads={!!settings.sessionPads} changePads={sessionPads => update({ sessionPads })} />
     <section className="panel panel-section stack">
