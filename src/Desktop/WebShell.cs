@@ -269,6 +269,7 @@ internal sealed partial class Shell
                     var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage, prior == null);
                     return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
                 }, cancel);
+                _specialAlert.Observe(_remote?.SpecialAlertAt ?? _workspace!.SpecialAlertAt);
                 if (!string.IsNullOrEmpty(payload) && payload != prior && !cancel.IsCancellationRequested &&
                     _ready && generation == _pageGeneration && _web?.CoreWebView2 is { } core)
                 {
@@ -313,6 +314,7 @@ internal sealed partial class Shell
         {
             "chooseMap" => new OpenFileDialog { Title = T("dialog.map"), Filter = T("filter.image") },
             "chooseExe" => new OpenFileDialog { Title = T("dialog.client"), Filter = T("filter.exe") },
+            "chooseAlertSound" => new OpenFileDialog { Title = T("alert.choose"), Filter = T("alert.filter") },
             "chooseLauncher" => new OpenFileDialog { Title = T("dialog.launcher"), Filter = T("filter.exe") },
             "exportWorkflow" => new SaveFileDialog
             {
@@ -460,6 +462,11 @@ internal sealed partial class Shell
                         DispatcherPriority.Normal);
                 }
                 reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
+            }
+            else if (command is "alertSound" or "chooseAlertSound" or "setAlertSound" or "previewAlertSound" or "stopAlertSound")
+            {
+                var data = await _specialAlert.CommandAsync(command, body, file, cancel);
+                reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }
             else if (command == "desktopShortcut")
             {

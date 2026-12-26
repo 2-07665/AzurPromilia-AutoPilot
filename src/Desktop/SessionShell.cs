@@ -43,6 +43,7 @@ internal sealed partial class Shell
             _workspace?.RecordSession($"exit.disable {Apap.Core.RecentLog.ExceptionDetail(error)}", true);
         }
         _workspace?.BeginShutdown();
+        _specialAlert.Dispose();
         try { _closing.Cancel(); }
         catch (AggregateException error) { System.Diagnostics.Trace.TraceError("Cancel shell: {0}", error); }
         StopWeb();

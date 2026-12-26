@@ -187,6 +187,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _cloud = CreateCloud(_settings);
         ConfigureLocalDevice();
         _log.OnAdded = OnLogAdded;
+        _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
         _chestViewWriter = Task.Run(WriteChestViewsAsync);
         LoadOverlay();

@@ -246,7 +246,9 @@ internal sealed partial class SessionRpc
                 await output.WaitAsync(token);
                 try
                 {
-                    await Write(pipe, new Header(request.Id, result.Bytes.Length, result.Type, error), token);
+                    // A minimized client still polls ticks without requesting a snapshot.
+                    await Write(pipe, new Header(request.Id, result.Bytes.Length, result.Type, error,
+                        request.Op == "tick" ? w.SpecialAlertAt : 0), token);
                     if (result.Bytes.Length != 0) await pipe.WriteAsync(result.Bytes, token);
                 }
                 finally { output.Release(); }

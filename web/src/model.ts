@@ -496,7 +496,14 @@ export interface CodexState {
   logs: string[]
 }
 
+export type AlertSound = { enabled: boolean; count: number; name?: string }
+
 export interface Commands {
+  alertSound: [void, AlertSound]
+  chooseAlertSound: [void, AlertSound]
+  setAlertSound: [{ enabled?: boolean; count?: number; reset?: boolean }, AlertSound]
+  previewAlertSound: [void, AlertSound]
+  stopAlertSound: [void, AlertSound]
   codexList: [void, CodexState]
   codexSetSkill: [{ id: string; skillCount: number; owned: boolean; starBondRemaining?: number }, CodexState]
   codexScanStart: [void, CodexState]
