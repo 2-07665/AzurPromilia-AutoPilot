@@ -591,6 +591,7 @@ export interface Commands {
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny'; combined?: boolean }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, { plans: SavedPlan[]; missing: boolean } | null]
+  reviewPatrolDiscoveries: [{ id: number }, { samples: number; continuations: number; separated: number }]
   history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
