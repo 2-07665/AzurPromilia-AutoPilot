@@ -205,7 +205,7 @@ internal sealed partial class Workbench
         ToolOperation? operation)
     {
         if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "setUpdateProxy" or "downloadUpdate"
-            or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "installOcr" or "downloadRuntime")
+            or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "openAboutLink" or "installOcr" or "downloadRuntime")
             throw new DataError("session.guard.install");
         if (command is "history" or "flowLogs" or "batches" or "track" or "dailyChestsPlan" or "patrolEstimates")
         {
@@ -269,8 +269,17 @@ internal sealed partial class Workbench
             case "cancelUpdate": _update.Cancel(); return true;
             case "updateStatus": return _update.Status();
             case "openReleases":
-                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                    AppUpdate.Repository + "/releases") { UseShellExecute = true })) return true;
+            case "openAboutLink":
+                var url = command == "openReleases" ? AppUpdate.Repository + "/releases" : ReadString(body, "target") switch
+                {
+                    "project" => AppUpdate.Repository,
+                    "issues" => AppUpdate.Repository + "/issues",
+                    "group" => "https://qm.qq.com/q/CRAQ5MlAXK",
+                    "license" => AppUpdate.Repository + "/blob/NEXT-main/LICENSE",
+                    _ => throw new DataError("error.command")
+                };
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)
+                    { UseShellExecute = true })) return true;
             case "wikiSpecies": return SpeciesNames();
             case "updateWiki":
                 await UpdateWiki(cancel).ConfigureAwait(false);

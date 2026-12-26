@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import AboutPanel from './AboutPanel'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { cloudDefaults } from './cloudView'
 import { ThirdParty } from './Diagnostics'
@@ -21,6 +22,7 @@ const tabs = [
   { key: 'storage', title: t('storage.title'), icon: HardDrive },
   { key: 'appearance', title: t('settings.appearance'), icon: Palette },
   { key: 'general', title: t('settings.general'), icon: Settings2 },
+  { key: 'about', title: t('settings.about'), icon: Info },
 ] as const
 type SectionProps = { settings: Settings; update: (fields: Partial<Settings>) => void }
 
@@ -705,12 +707,14 @@ export default function Preferences({ appearance }: { appearance: AppearanceProp
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
-  const Section = tab === 'appearance' ? null : { device: Device, cloud: Cloud, keys: Keys, map: Calibration, storage: Storage, general: General }[tab]
+  const Section = { device: Device, cloud: Cloud, keys: Keys, map: Calibration, storage: Storage, general: General,
+    appearance: null, about: null }[tab]
   return <div className="page preferences">
     <div className="toolbar">
       <Segments label={t('settings.tabs')} items={tabs} value={tab} onChange={setTab} />
     </div>
-    {!Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
+    {tab === 'about' ? <AboutPanel appearance={appearance.value} /> :
+      !Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
         {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}
         <Section settings={draft} update={changed => setSettingsEdits(current => ({ ...current, ...changed }))} />

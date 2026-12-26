@@ -1,7 +1,7 @@
 import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Cloud as CloudIcon, Compass, Download, Ellipsis, House, ListOrdered, Activity, MapPin,
+  Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, ClipboardCheck, Cloud as CloudIcon, Compass, Download, Ellipsis, House, ListOrdered, Activity, MapPin,
   Egg, LayoutGrid, Monitor, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings, Square, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, syncDialogTheme, useActive, useRunningPlugin, useRunningMap, useSnapshot } from './bridge'
@@ -93,7 +93,7 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
         {item('history', 'discover', MapPin, 'discoveries')}
-        {item('history', 'runs', BookMarked, 'history')}
+        {item('history', 'runs', ClipboardCheck, 'history')}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
         {item('editor', 'lines', Waypoints)}
