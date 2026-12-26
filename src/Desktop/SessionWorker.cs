@@ -10,20 +10,28 @@ internal sealed partial class Workbench
     internal void RecordSession(string detail, bool failure = false) => _log.Add("session.event", detail, failure);
     internal void RecordExit(string source) => _log.Add("session.stop." + source, "Worker.shutdown");
     internal (string Game, string Launcher) SessionPaths => (_settings.GameExe, _settings.LauncherExe);
+    internal bool IsolatePads => _settings.SessionPads;
     private int _loginPending = 1;
     private bool _interactive;
     internal volatile bool PreviewRequested;
 
-    private bool SessionIdle => !_closed && !_updating && !_installingOcr && _homeAlarm.Due == null &&
+    private bool SessionIdle => !_closed && !_updating && !_installingOcr &&
         !Automating && _engine.WhenStopped().IsCompleted;
 
-    internal bool CanSwitch
+    internal bool TrySessionIdle(bool switching)
     {
-        get
+        lock (_control)
         {
-            lock (_control)
-                return !_maintaining && _commands == 0 && _changes.CurrentCount != 0 && SessionIdle;
+            if (_maintaining || _commands != 0 || _changes.CurrentCount == 0 || !SessionIdle) return false;
+            // Reserve under the same lock as TryHomeVisit, before the confirmation dialog.
+            if (switching) _homeSuspended = true;
+            return true;
         }
+    }
+
+    internal void CancelSessionSwitch()
+    {
+        lock (_control) _homeSuspended = false;
     }
 
     internal async Task MaintainAsync(CancellationToken token)
@@ -79,9 +87,14 @@ internal sealed partial class Workbench
     {
         lock (_control)
         {
-            if (!interactive) { _interactive = false; return; }
+            if (!interactive)
+            {
+                _interactive = _homeSuspended = false;
+                _nextHomeProbe = 0;
+                return;
+            }
             if (_interactive) return;
-            if (_homeAlarm.Due != null || _closed) throw new DataError("session.guard.busy");
+            if (_closed) throw new DataError("session.guard.busy");
             _intent++; // Also invalidate a start still resolving its resources.
             _engine.Pause();
             _interactive = true;
@@ -242,6 +255,7 @@ internal sealed partial class SessionRpc
             catch { lifetime.Cancel(); throw; }
         }
 
+        Workbench.CoverageSnapshot? sentCoverage = null;
         async Task Dispatch(Request r, int intent, string? rejection)
         {
             var value = r.Value;
@@ -272,7 +286,16 @@ internal sealed partial class SessionRpc
                         break;
                     case "tick":
                         if (value.GetProperty("paint").GetBoolean())
-                            result = new(JsonSerializer.SerializeToUtf8Bytes(new { @event = "tick", data = w.Snapshot(true, null, out _, value.GetProperty("fullLogs").GetBoolean()) }, JsonFile.Options));
+                        {
+                            // A timed-out dispatch can finish late. Only the exact tick accepted by the page is reusable.
+                            bool full = value.GetProperty("fullLogs").GetBoolean();
+                            var prior = Volatile.Read(ref sentCoverage);
+                            if (full || prior?.Tick != value.GetProperty("coverageAck").GetInt64()) prior = null;
+                            var snapshot = w.Snapshot(true, prior, out var coverage, full, r.Id);
+                            long? coverageTick = coverage?.Tick == r.Id ? r.Id : null;
+                            result = new(JsonSerializer.SerializeToUtf8Bytes(new { @event = "tick", data = snapshot, coverageTick }, JsonFile.Options));
+                            Volatile.Write(ref sentCoverage, coverage);
+                        }
                         break;
                     case "invoke":
                         string command = value.GetProperty("command").GetString()!;

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -21,11 +20,13 @@ public sealed partial class CloudDevice : IGameDevice
     private static double Now => Stopwatch.GetTimestamp() * TicksToSeconds;
 
     private volatile ICloudBrowser? _browser;
-    private readonly Channel<InputAction> _queue = Channel.CreateUnbounded<InputAction>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly record struct PendingInput(InputAction Action, long Owner, long Generation, long CaptureId);
+    // 生命周期也会读走待派发动作。满时 TryWrite 立即失败，由 Send 清积压并释放持键。
+    private readonly Channel<PendingInput> _queue = Channel.CreateBounded<PendingInput>(
+        new BoundedChannelOptions(32) { SingleReader = false, FullMode = BoundedChannelFullMode.Wait });
     private readonly CancellationTokenSource _life = new();
     private readonly Task _pump;
-    private readonly Action<string, string>? _log;
-    private readonly Func<CancellationToken, Task<ICloudBrowser>>? _start;
+    private readonly Func<CancellationToken, Task<ICloudBrowser>> _start;
     private long _owner;
     private long _captureId;
     private long _captureBindings;
@@ -33,6 +34,10 @@ public sealed partial class CloudDevice : IGameDevice
     private long _errors;
     private int _staleReported;
     private int _surfaceReady;
+    private volatile int _networkDelayMs = -1;
+    private long _delayObservedAt;
+    private long _nextDelayProbeAt;
+    private int _refreshing;
     private long _fpsBits;
     private volatile bool _closing;
     private int _disposed;
@@ -40,30 +45,25 @@ public sealed partial class CloudDevice : IGameDevice
     public event Action<string, string>? CaptureLog;
 
     public string ProfileDirectory { get; }
-    public string? BrowserPath { get; }
     public CloudPhase Phase { get; private set; } = CloudPhase.Unknown;
     public bool Connected => _browser is { IsOpen: true };
+
+    // 前端通常每 5 秒轮询；隐藏时由捕获循环补采，连续探测失败后旧值仍会过期。
+    private const int DelayProbeIntervalMs = 6000;
+    public bool SampleNetworkDelay { get; set; }
+    public int? NetworkDelayMs => SampleNetworkDelay && Connected && Phase == CloudPhase.Play &&
+        Environment.TickCount64 - Interlocked.Read(ref _delayObservedAt) < 10_000 &&
+        _networkDelayMs is >= 0 and var delay ? delay : null;
 
     public bool Ready => Connected && Phase == CloudPhase.Play && Volatile.Read(ref _surfaceReady) != 0 &&
         Volatile.Read(ref _captureId) != 0 && Environment.TickCount64 - Interlocked.Read(ref _lastFrameAt) <= IdleIntervalMs + 500;
 
-    public CloudDevice(string profileDirectory, string? browserPath = null, Action<string, string>? log = null,
-        Func<CancellationToken, Task<ICloudBrowser>>? start = null)
+    public CloudDevice(string profileDirectory, Func<CancellationToken, Task<ICloudBrowser>> start)
     {
         if (string.IsNullOrWhiteSpace(profileDirectory)) throw new ArgumentException("profileDirectory", nameof(profileDirectory));
         ProfileDirectory = profileDirectory;
-        BrowserPath = browserPath;
-        _log = log;
-        _start = start;
+        _start = start ?? throw new ArgumentNullException(nameof(start));
         _pump = Task.Run(PumpAsync);
-    }
-
-    // 已经起好的浏览器（探针与测试用）。State 由 phase 决定，构造时不预设 device.live。
-    public CloudDevice(CloudBrowser browser, Action<string, string>? log = null)
-        : this(browser.ProfileDirectory, browser.ExecutablePath, log)
-    {
-        ArgumentNullException.ThrowIfNull(browser);
-        AttachBrowser(browser);
     }
 
     private ICloudBrowser Require => _browser ?? throw new DataError("cloud.notConnected");
@@ -75,9 +75,7 @@ public sealed partial class CloudDevice : IGameDevice
         if (_browser is not { IsOpen: true })
         {
             if (_browser is not null) await DisconnectAsync().ConfigureAwait(false);
-            var browser = _start is { } start
-                ? await start(cancel).ConfigureAwait(false)
-                : await CloudBrowser.StartAsync(ProfileDirectory, BrowserPath, null, cancel).ConfigureAwait(false);
+            var browser = await _start(cancel).ConfigureAwait(false);
             AttachBrowser(browser);
         }
     }
@@ -190,6 +188,7 @@ public sealed partial class CloudDevice : IGameDevice
         InterruptInput(clearOwner: true, closeInput: false);
         try { await WaitForReleaseAsync(CancellationToken.None).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
+        RetirePressSession();
         var browser = _browser;
         _browser = null;
         CancellationTokenSource? capture;
@@ -198,6 +197,7 @@ public sealed partial class CloudDevice : IGameDevice
         await WaitCaptureAsync().ConfigureAwait(false);
         if (browser is not null) browser.InputFocusLost -= OnInputFocusLost;
         Phase = CloudPhase.Unknown;
+        _networkDelayMs = -1;
         _loadingSize = null;
         _lastProbe = null;
         SurfaceIssue = "";
@@ -211,6 +211,7 @@ public sealed partial class CloudDevice : IGameDevice
 
     private void RecordProbe(CloudPhase phase, string issue, string detail)
     {
+        if (phase != CloudPhase.Play) _networkDelayMs = -1;
         SurfaceIssue = issue;
         string state = $"phase={phase} issue={issue}";
         if (Interlocked.Exchange(ref _lastProbe, state) != state)
@@ -220,10 +221,12 @@ public sealed partial class CloudDevice : IGameDevice
     public async Task<CloudPhase> ProbeAsync(CancellationToken cancel = default)
     {
         var browser = Require;
+        Interlocked.Exchange(ref _nextDelayProbeAt, Environment.TickCount64 + DelayProbeIntervalMs);
         JsonElement? value;
         try
         {
             value = await browser.Page.EvaluateAsync(
+                SampleNetworkDelay ? "window.__apapCloudState?.({ action: 'inspect', delay: true })" :
                 "window.__apapCloudState?.({ action: 'inspect' })", 4000, cancel).ConfigureAwait(false);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -239,26 +242,43 @@ public sealed partial class CloudDevice : IGameDevice
         }
         string Field(string key) => item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString() ?? "" : "";
-        int Dimension(string key) => item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number &&
-            v.TryGetInt32(out var n) ? n : 0;
+        int Number(string key, int fallback = 0) => item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number &&
+            v.TryGetInt32(out var n) ? n : fallback;
         var phase = CloudBrowser.Parse(Field("phase"));
+        if (phase == CloudPhase.Play)
+        {
+            _networkDelayMs = Number("networkDelayMs", -1);
+            Interlocked.Exchange(ref _delayObservedAt, Environment.TickCount64);
+        }
         var reason = Field("reason");
         string issue = reason is "size" or "aspect" or "outside" or "sourceAspect" or "occluded" or "element"
             or "source" or "paused" or "settling" or "guard" ? reason : "";
-        int sourceWidth = Dimension("sourceW"), sourceHeight = Dimension("sourceH");
+        int sourceWidth = Number("sourceW"), sourceHeight = Number("sourceH");
         _loadingSize = phase == CloudPhase.Loading && sourceWidth > 0 && sourceHeight > 0
             ? new(sourceWidth, sourceHeight) : null;
         RecordProbe(phase, issue, phase == CloudPhase.Loading ?
-            $"viewport={Dimension("width")}x{Dimension("height")} view={Dimension("viewW")}x{Dimension("viewH")} " +
+            $"viewport={Number("width")}x{Number("height")} view={Number("viewW")}x{Number("viewH")} " +
             $"stream={sourceWidth}x{sourceHeight}" : "");
         return phase;
+    }
+
+    // Don't wait on the page from the capture loop or stop capture on a transient loading state.
+    private async Task RefreshDelayAsync(CancellationToken cancel)
+    {
+        if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0) return;
+        try { await ProbeAsync(cancel).ConfigureAwait(false); }
+        catch (Exception error) when (error is not OutOfMemoryException) { /* ProbeAsync records failures. */ }
+        finally { Volatile.Write(ref _refreshing, 0); }
     }
 
     // A status refresh must never navigate, reload or press a button.
     public async Task<CloudPhase> RefreshPhaseAsync(CancellationToken cancel)
     {
         var browser = _browser;
-        var phase = await ProbeAsync(cancel).ConfigureAwait(false);
+        if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0) return Phase;
+        CloudPhase phase;
+        try { phase = await ProbeAsync(cancel).ConfigureAwait(false); }
+        finally { Volatile.Write(ref _refreshing, 0); }
         if (browser == null || browser != _browser || cancel.IsCancellationRequested) return Phase;
         if (phase == CloudPhase.Play)
         {
@@ -311,8 +331,6 @@ public sealed partial class CloudDevice : IGameDevice
 
     private void Report(string key, string detail = "")
     {
-        try { _log?.Invoke(key, detail); }
-        catch (Exception error) { Debug.WriteLine(error); }
         try { CaptureLog?.Invoke(key, detail); }
         catch (Exception error) { Debug.WriteLine(error); }
     }
@@ -362,16 +380,26 @@ public sealed partial class CloudDevice : IGameDevice
     // (the same contract as GameDevice.Publish).
     internal void BindCapture(long captureId)
     {
-        if (Interlocked.Exchange(ref _captureId, captureId) == captureId) return;
-        if (captureId != 0) Interlocked.Exchange(ref _staleReported, 0);
+        // 捕获方持有 _slot；输入侧不得在 _lifecycle 内反向获取 _slot。
+        lock (_lifecycle)
+        {
+            if (_captureId == captureId) return;
+            if (_captureId != 0) Invalidate();
+            Volatile.Write(ref _captureId, captureId);
+            _pointer = null;
+            _staleReported = 0;
+        }
     }
 
     public void Claim(long runId)
     {
-        if (_closing || Volatile.Read(ref _inputClosed) != 0 || runId <= 0) return;
-        Volatile.Write(ref _owner, runId);
+        lock (_lifecycle)
+        {
+            if (_closing || _inputClosed != 0 || runId <= 0) return;
+            Invalidate();
+            Volatile.Write(ref _owner, runId);
+        }
         WakeCapture();
-        Invalidate();
     }
 
     public void Revoke(long runId)
@@ -381,29 +409,39 @@ public sealed partial class CloudDevice : IGameDevice
 
     public void Send(long runId, InputAction action)
     {
-        if (_closing || Volatile.Read(ref _inputClosed) != 0 || runId == 0 ||
-            Interlocked.Read(ref _owner) != runId) return;
-        if (action.Kind == InputKind.ReleaseAll) { Invalidate(); return; }
-        // 上一帧画面识别出的动作不能驱动新画面；只有释放动作跨过这道边界。
-        long bound = Volatile.Read(ref _captureId);
-        if (action.Kind != InputKind.Release && (bound == 0 || action.CaptureId != bound))
+        string reason;
+        lock (_lifecycle)
         {
-            // A dropped action used to be silent, which hid a whole run of lost input. Report the first
-            // one of each binding with both ids so a mismatch is visible in the log.
-            if (Interlocked.Exchange(ref _staleReported, 1) == 0)
-                Report("cloud.sendRefused", $"{action.Kind} {action.Key} captureId={action.CaptureId} bound={bound}");
-            return;
+            if (_closing || _inputClosed != 0 || runId == 0 || _owner != runId) return;
+            if (action.Kind == InputKind.ReleaseAll) { Invalidate(); return; }
+            if (action.Kind != InputKind.Release && (_captureId == 0 || action.CaptureId != _captureId))
+            {
+                if (_staleReported != 0) return;
+                _staleReported = 1;
+                reason = $"captureId={action.CaptureId} bound={_captureId}";
+            }
+            else
+            {
+                if (_queue.Writer.TryWrite(new(action, runId, _generation, _captureId))) return;
+                Invalidate();
+                Interlocked.Increment(ref _errors);
+                reason = "queueFull";
+            }
         }
-        _queue.Writer.TryWrite(action);
+        Report("cloud.sendRefused", $"{action.Kind} {action.Key} {reason}");
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _closing = true;
-        Interlocked.Increment(ref _generation);
-        long revision = Interlocked.Increment(ref _revision);
-        _queue.Writer.TryComplete();
+        long revision;
+        lock (_lifecycle)
+        {
+            _closing = true;
+            Interlocked.Increment(ref _generation);
+            revision = Interlocked.Increment(ref _revision);
+            _queue.Writer.TryComplete();
+        }
         try { _pump.Wait(TimeSpan.FromSeconds(ReleaseTimeoutSeconds)); }
         catch (AggregateException) { }
         try { ReleaseAllAsync(closing: true, revision).GetAwaiter().GetResult(); }
@@ -436,21 +474,25 @@ public sealed partial class CloudDevice : IGameDevice
                     Report("cloud.sendError", $"pump {error.GetType().Name}");
                     continue;
                 }
-                while (reader.TryRead(out var action))
+                while (reader.TryRead(out var pending))
                 {
-                    long generation = Interlocked.Read(ref _generation);
+                    var action = pending.Action;
+                    if (pending.Owner != Volatile.Read(ref _owner) || pending.CaptureId != Volatile.Read(ref _captureId)) continue;
                     try
                     {
-                        var delivery = await DispatchAsync(action, generation).ConfigureAwait(false);
+                        var delivery = await DispatchAsync(action, pending.Generation).ConfigureAwait(false);
                         if (delivery is CloudDelivery.Refused or CloudDelivery.Ambiguous)
+                        {
+                            AbortPending(pending.Generation);
                             Report("cloud.sendRefused", $"{action.Kind} {action.Key} {delivery}");
+                        }
                     }
                     catch (OperationCanceledException) when (_life.IsCancellationRequested) { return; }
                     catch (Exception error)
                     {
                         // CDP 层还会抛 InvalidDataException / InvalidOperationException / ObjectDisposedException；
                         // 漏掉任何一种都会让这个泵静默停掉，而队列照旧收活，所以这里不按类型挑。
-                        Interlocked.Increment(ref _errors);
+                        AbortPending(pending.Generation);
                         Report("cloud.sendError", $"{action.Kind} {error.GetType().Name}");
                     }
                 }
@@ -465,6 +507,16 @@ public sealed partial class CloudDevice : IGameDevice
             }
             catch (Exception error) { Debug.WriteLine(error); }
             Report("cloud.pumpStopped", _closing ? "closing" : "unexpected");
+        }
+    }
+
+    private void AbortPending(long generation)
+    {
+        lock (_lifecycle)
+        {
+            if (!Current(generation)) return;
+            Interlocked.Increment(ref _errors);
+            Invalidate();
         }
     }
 
@@ -492,7 +544,6 @@ public sealed partial class CloudDevice : IGameDevice
     {
         if (!CloudKeys.TryResolve(action.Key, out var key))
         {
-            Interlocked.Increment(ref _errors);
             Report("cloud.keyUnsupported", action.Key);
             return CloudDelivery.Refused;
         }
@@ -501,13 +552,19 @@ public sealed partial class CloudDevice : IGameDevice
         double deadline = Now + duration / 1000.0;
         var press = await PressAsync(id, isKey: true, button: "", key: key, x: 0, y: 0,
             untilEpochMs: EpochMs(deadline), generation).ConfigureAwait(false);
-        if (press is null) return CloudDelivery.Skipped;
-        if (!hold)
-        {
-            await Task.Delay(duration).ConfigureAwait(false);
-            await ReleaseAsync(press, closing: false).ConfigureAwait(false);
-        }
-        return CloudDelivery.Delivered;
+        if (press is null) return PressFailed(generation);
+        if (hold) return Current(generation) ? CloudDelivery.Delivered : CloudDelivery.Skipped;
+        return await PulseAsync(press, duration, generation).ConfigureAwait(false);
+    }
+
+    private CloudDelivery PressFailed(long generation) =>
+        Current(generation) ? CloudDelivery.Refused : CloudDelivery.Skipped;
+
+    private async Task<CloudDelivery> PulseAsync(Press press, int duration, long generation)
+    {
+        if (Current(generation)) await Task.Delay(duration).ConfigureAwait(false);
+        if (!await ReleaseAsync(press, closing: false).ConfigureAwait(false)) return CloudDelivery.Ambiguous;
+        return Current(generation) ? CloudDelivery.Delivered : CloudDelivery.Skipped;
     }
 
     private async Task<CloudDelivery> KeyReleaseAsync(InputAction action)
@@ -542,17 +599,15 @@ public sealed partial class CloudDevice : IGameDevice
         if (move)
         {
             var moved = await MoveAsync(x, y, null, generation).ConfigureAwait(false);
-            if (moved is null or CloudDelivery.Skipped or CloudDelivery.Refused) return moved ?? CloudDelivery.Refused;
+            if (moved != CloudDelivery.Delivered) return moved;
             await Task.Delay(90, _life.Token).ConfigureAwait(false);
             if (!Current(generation)) return CloudDelivery.Skipped;
         }
         int hold = Duration(action, action.Kind == InputKind.Press ? 55 : 80, MaxHoldMs);
         var press = await PressAsync("mouse:" + button, isKey: false, button: button, key: default, x: x, y: y,
             untilEpochMs: EpochMs(Now + MaxHoldMs / 1000.0), generation).ConfigureAwait(false);
-        if (press is null) return CloudDelivery.Skipped;
-        await Task.Delay(hold).ConfigureAwait(false);
-        await ReleaseAsync(press, closing: false).ConfigureAwait(false);
-        return CloudDelivery.Delivered;
+        if (press is null) return PressFailed(generation);
+        return await PulseAsync(press, hold, generation).ConfigureAwait(false);
     }
 
     private async Task<CloudDelivery> MouseDragAsync(InputAction action, long generation)
@@ -562,10 +617,12 @@ public sealed partial class CloudDevice : IGameDevice
         int x1 = Clamp(action.To.X, GameWidth), y1 = Clamp(action.To.Y, GameHeight);
         if (x0 < 0 || y0 < 0 || x1 < 0 || y1 < 0) return CloudDelivery.Refused;
         var start = await MoveAsync(x0, y0, null, generation).ConfigureAwait(false);
-        if (start is null or CloudDelivery.Skipped or CloudDelivery.Refused) return CloudDelivery.Refused;
+        if (start != CloudDelivery.Delivered) return start;
         var press = await PressAsync("mouse:" + button, isKey: false, button: button, key: default, x: x0, y: y0,
             untilEpochMs: EpochMs(Now + MaxHoldMs / 1000.0), generation).ConfigureAwait(false);
-        if (press is null) return CloudDelivery.Refused;
+        if (press is null) return PressFailed(generation);
+        var delivery = CloudDelivery.Delivered;
+        bool released;
         try
         {
             int ms = Duration(action, 280, MaxHoldMs);
@@ -577,12 +634,13 @@ public sealed partial class CloudDevice : IGameDevice
                 int x = x0 + (int)Math.Round((x1 - x0) * t), y = y0 + (int)Math.Round((y1 - y0) * t);
                 int wait = (int)(ms * t - watch.ElapsedMilliseconds);
                 if (wait > 0) await Task.Delay(wait).ConfigureAwait(false);
-                if (!Current(generation)) break;
-                await MoveAsync(x, y, button, generation).ConfigureAwait(false);
+                delivery = await MoveAsync(x, y, press, generation).ConfigureAwait(false);
+                if (delivery != CloudDelivery.Delivered) break;
             }
         }
-        finally { await ReleaseAsync(press, closing: false).ConfigureAwait(false); }
-        return CloudDelivery.Delivered;
+        finally { released = await ReleaseAsync(press, closing: false).ConfigureAwait(false); }
+        if (!released) return CloudDelivery.Ambiguous;
+        return Current(generation) ? delivery : CloudDelivery.Skipped;
     }
 
     private async Task<CloudDelivery> MouseScrollAsync(InputAction action, long generation)
@@ -590,34 +648,18 @@ public sealed partial class CloudDevice : IGameDevice
         if (action.Value == 0) return CloudDelivery.Delivered;
         int x = Clamp(action.From.X, GameWidth), y = Clamp(action.From.Y, GameHeight);
         if (x < 0 || y < 0) { x = _pointer?.X ?? GameWidth / 2; y = _pointer?.Y ?? GameHeight / 2; }
-        CloudDelivery? moved = null;
-        try { moved = await MoveAsync(x, y, null, generation).ConfigureAwait(false); }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            Interlocked.Increment(ref _errors);
-            Report("cloud.sendError", $"Scroll move {error.GetType().Name}");
-        }
-        if (moved == CloudDelivery.Skipped) return CloudDelivery.Skipped;
-        if (moved != CloudDelivery.Delivered) Report("cloud.sendRefused", $"Scroll move {moved?.ToString() ?? "null"}");
+        var moved = await MoveAsync(x, y, null, generation).ConfigureAwait(false);
+        if (moved != CloudDelivery.Delivered) return moved;
         // APAP 的 Value 是滚轮增量（±120 = 1 格），不是格子数；此处换算成格子数循环。
         int ticks = Math.Max(1, (int)Math.Round(Math.Abs(action.Value) / 120.0));
         int step = action.Value > 0 ? -120 : 120;
         for (int i = 0; i < ticks; i++)
         {
-            if (!Current(generation) || !Connected) break;
-            try
-            {
-                var delivery = await WheelAsync(x, y, step, generation).ConfigureAwait(false);
-                if (delivery != CloudDelivery.Delivered)
-                    Report("cloud.sendRefused", $"Scroll {delivery}");
-            }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                Interlocked.Increment(ref _errors);
-                Report("cloud.sendError", $"Scroll {error.GetType().Name}");
-            }
+            if (!Connected) return CloudDelivery.Skipped;
+            var delivery = await SendMouseAsync(x, y, step, null, generation).ConfigureAwait(false);
+            if (delivery != CloudDelivery.Delivered) return delivery;
             await Task.Delay((int)(WheelTickSeconds * 1000)).ConfigureAwait(false);
         }
-        return CloudDelivery.Delivered;
+        return Current(generation) ? CloudDelivery.Delivered : CloudDelivery.Skipped;
     }
 }

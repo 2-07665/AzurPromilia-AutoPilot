@@ -15,6 +15,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private const long CloudProgressWindowMs = 6000;
 
     internal MapLocator? Locator { get; init; }
+    internal CloudDelay? Delay { get; init; }
+    private CloudMotion? _cloudMotion;
+    private CloudBraking? _braking;
+    private long _brakeEpoch;
+    private bool _preturned;
+    private double? _stopAxis;
+    private double _beyond;
+    private long _nextMotionLog, _nextSkipLog;
     private long _nextBearingLog;
     private readonly MouseCourse _course = new();
     private PathCursor? _path;
@@ -35,7 +43,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private long _lastAt;
     private long _pulseUntil;
     private long _turnUntil;
-    private long _lastProgress;
+    private long _lastProgress, _progressCapture;
     private double _speed = settings.MoveMetersPerSecond;
     private double? _beforeTurn;
     private int _turnsWithoutMotion;
@@ -70,6 +78,11 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     public void Reset(bool newTarget = false, bool keepMotion = false, bool keepBearing = false)
     {
+        if (!keepMotion) { _cloudMotion?.Reset(); Delay?.Decisions.BreakTrack(); }
+        if (!newTarget) _braking?.Cancel();
+        if (newTarget) _preturned = false;
+        _stopAxis = null;
+        _beyond = 0;
         _path = null;
         _groundExit = null;
         _bypass = false;
@@ -152,6 +165,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         if (measured.DistanceTo(target.Position) <= target.Radius + clearance ||
             Math.Abs(Geometry.Turn(camera, bearing)) > 12 || Math.Abs(Geometry.Turn(heading, bearing)) > 12 ||
             !planner.Clear(measured, Geometry.Offset(measured, camera, clearance))) return;
+        _braking?.Cancel();
         _nudged = true;
         _nextNudge = run.NowMs + 15000;
         game.Act(run, scene, new(InputKind.Hold, game.Settings.Bindings["forward"], 400), 600);
@@ -166,8 +180,16 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
 
-    public void Halt(RunContext run, bool worldVisible, bool releaseAll = false)
+    internal void FreezePrediction(long at, bool turning = false, string reason = "noFix")
     {
+        _cloudMotion?.Freeze(at, turning);
+        Delay?.Decisions.Freeze(turning ? "turning" : reason);
+    }
+
+    public void Halt(RunContext run, bool worldVisible, bool releaseAll = false, bool turning = false, bool early = false)
+    {
+        FreezePrediction(_lastAt, turning, "halt");
+        if (releaseAll || turning) _braking?.Cancel();
         if (_moving || _script.Busy || releaseAll)
         {
             OnRelease?.Invoke(run.NowMs);
@@ -180,7 +202,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             if (worldVisible && (run.Live.Mounted || run.Live.Flying))
             {
                 // Cancel mount inertia without turning the character around. Walking stops on release.
-                run.Send(new(InputKind.Tap, settings.Bindings["forward"], 55));
+                if (!early || _pulseUntil - run.NowMs >= 55)
+                    run.Send(new(InputKind.Tap, settings.Bindings["forward"], 55));
                 _brakeUntil = run.NowMs + MouseCourse.BrakeMs;
             }
             if (worldVisible) run.Update(run.Live with { Status = "nav.stopping", Prediction = null });
@@ -242,10 +265,27 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     }
 
     public DriveResult Advance(Frame frame, Scene scene, Waypoint target, WorldPoint p, bool canContinue,
-        RunContext run, CancellationToken token, bool checkDirection = false)
+        RunContext run, CancellationToken token, bool checkDirection = false, WorldPoint? nextPass = null)
     {
         long now = run.NowMs;
         var goal = target.Position;
+        int mode = scene.Flying ? 2 : scene.Mounted ? 1 : 0;
+        bool measuredCloud = Delay != null && frame.Source == CaptureMode.Cloud && now - frame.CapturedMs is >= 0 and <= 250 &&
+            run.Live.PoseCapture == frame.CaptureId && run.Live.PoseMs == frame.CapturedMs && run.Live.Pose == p &&
+            Delay.Decisions.Fix(frame.CaptureId, frame.Sequence);
+        double poseWeight = measuredCloud ? Delay!.Decisions.Position(frame.CapturedMs, run.Live.Confidence, mode, _cloudMotion) : 0;
+        if (Delay != null && !measuredCloud) FreezePrediction(frame.CapturedMs);
+        if (measuredCloud && target.Kind == WaypointKind.Stop && !Returning && !_bypass)
+        {
+            if (_moving && _stopAxis == null && p.DistanceTo(goal) <= target.Radius + Math.Max(2, _speed * .5))
+                _stopAxis = _travelHeading;
+            if (_stopAxis is double axis) _beyond = Math.Max(_beyond, CloudDecisions.Beyond(p, goal, axis));
+        }
+        if (_braking != null)
+        {
+            if (!measuredCloud || Delay!.Epoch != _brakeEpoch || _moving || _script.Busy || Returning) _braking.Cancel();
+            else _braking.Observe(p, frame.CapturedMs, mode);
+        }
         SprintReady = false;
         bool excluded = target.Travel == Travel.Ground && planner.Excluded(p);
         if (excluded != (_groundExit == "zone"))
@@ -322,9 +362,11 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         if (reached || _passed)
         {
             bool needRest = _moving || (!_passed && (old == null || delta > .85));
+            if (measuredCloud && reached && target.Kind == WaypointKind.Stop) LearnBrake(p, frame, mode, run.NowMs);
             Halt(run, true);
             run.Status(needRest ? "nav.stopping" : "nav.arrived");
             if (needRest) return DriveResult.Moving;
+            if (measuredCloud && _stopAxis.HasValue) Delay!.Decisions.Stop(_beyond);
             return DriveResult.Arrived;
         }
         if (now < _recoveryUntil) return DriveResult.Moving;
@@ -400,7 +442,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 return drift == StuckSeverity.Mild ? DriveResult.OffCourse : DriveResult.Reanchor;
             }
             double moved = since.DistanceTo(p);
-            double sample = moved * 1000d / Math.Max(1, now - _lastProgress);
+            double sample = moved * 1000d / Math.Max(1, frame.CapturedMs - _progressCapture);
+            _progressCapture = frame.CapturedMs;
             if (sample is > .5 and < 60) _speed = .65 * _speed + .35 * sample;
             _travelHeading = Geometry.Bearing(since, p);
             _turnsWithoutMotion = 0;
@@ -428,7 +471,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             return DriveResult.Moving;
         }
 
-        if (frame.CapturedMs < _turnUntil) return DriveResult.Moving;
+        if (frame.CapturedMs < _turnUntil || Delay?.Pending(frame.CapturedMs) == true) return DriveResult.Moving;
         var visual = ReadCamera(frame, scene, p, run, out var cameraScore);
         // While holding forward, the character catches up with the camera. Braking reverses the arrow.
         double? settled = _moving && now - _forwardSince > 950 && now - _turnUntil > 500 &&
@@ -449,6 +492,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _beforeTurn = null;
         if (facing == null)
         {
+            FreezePrediction(frame.CapturedMs, reason: "heading");
             if (_unorientedAt == 0) _unorientedAt = now;
             if (now - _unorientedAt < 350) return DriveResult.Moving;
             Halt(run, true);
@@ -467,21 +511,105 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 $"arrow={scene.HeadingDeg:F1} initial={_course.InitialArrow} travel={_travelHeading:F1} turns={_turnsWithoutMotion} recheck={recheck} turnCreditMs={_course.TurnCreditMs}");
         }
         // Defer new input only. A disputed observation doesn't invalidate the current pulse or climb.
-        if (recheck) return DriveResult.Moving;
+        if (recheck)
+        {
+            FreezePrediction(frame.CapturedMs, reason: "recheck");
+            return DriveResult.Moving;
+        }
         double direction = Geometry.Bearing(p, aim);
         double yaw = Geometry.Turn(facing.Value, direction);
-        bool aimed = precise && aim.DistanceTo(goal) < .01 &&
-            Geometry.InCorridor(distance, yaw, target.Radius);
-        if (!aimed && Math.Abs(yaw) > (precise ? 6 : 12))
+        bool final = aim.DistanceTo(goal) < .01;
+        double lead = 0, sprintLead = 0, steering = 0, ppd = calibration.PixelsPerDegree;
+        bool bend = false;
+        int baseline = CloudApproach.TurnCommand(yaw, precise ? 6 : 12, precise && final, distance, target.Radius, ppd);
+        int command = baseline;
+        if (measuredCloud && Delay is { Enabled: true } delay &&
+            Cruising(frame.CapturedMs) && frame.CapturedMs >= _forwardSince && Cruising(now) && !_bypass && _groundExit == null &&
+            (!planned || canContinue) && !Returning)
+        {
+            var motion = _cloudMotion ??= new();
+            double authority = delay.MotionWeight * poseWeight;
+            sprintLead = lead = motion.Observe(p, frame.CapturedMs, delay.Epoch, delay.FeedbackMs, direction) * authority;
+            bool pass = target.Kind == WaypointKind.Pass;
+            bool steer = pass && Math.Abs(yaw) < 38 && _course.Visual;
+            bool approach = final && !pass && Math.Abs(yaw) <= 6;
+            if (steer || approach)
+            {
+                delay.Decision(lead > 0);
+                if (lead <= 0) delay.Decisions.Skip(delay.MotionWeight == 0 ? "confidence" : motion.Reason);
+            }
+            else { lead = 0; delay.Decisions.Skip("alignment"); }
+            delay.Decisions.Applied(frame.CapturedMs, lead > 0 ? authority * motion.Weight : 0);
+            if (motion.Comparison is { } scored)
+            {
+                delay.Compared();
+                delay.Decisions.Compare(scored.Raw, scored.Predicted);
+            }
+            if (motion.Comparison is { } check && now >= _nextMotionLog)
+            {
+                _nextMotionLog = now + 5000;
+                run.Log.Add("nav.cloudMotion", $"horizonMs={check.HorizonMs} elapsedMs={check.ElapsedMs} rawError={check.Raw:F2} predictedError={check.Predicted:F2} lead={lead:F2} check={check.Reason} decisions={delay.Participated}/{delay.Eligible} adjusted={delay.Adjustments}");
+            }
+            if (steer && lead > 0)
+            {
+                steering = CloudApproach.Correct(p, aim, motion.Heading, lead);
+                double zone = CloudApproach.Deadzone(precise ? 6 : 12, _speed, lead, p.DistanceTo(aim), target.Radius);
+                if (final && canContinue && !_preturned && nextPass is { } next)
+                {
+                    double offset = CloudApproach.Bend(p, goal, next, target.Radius, lead, steering, _speed);
+                    if (Math.Abs(offset) >= 2 && Math.Abs(yaw + offset) >= 3)
+                    {
+                        steering = offset;
+                        bend = true;
+                    }
+                }
+                command = CloudApproach.TurnCommand(yaw + steering, zone, precise && final, distance, target.Radius, ppd, bend);
+                double actual = command / ppd - yaw;
+                // Suppressing a turn also changes the path: check the current bearing for zero pixels.
+                if (command != baseline && (bend && !Geometry.InCorridor(distance, actual, target.Radius) ||
+                    !ClearPreview(p, facing.Value + command / ppd, p.DistanceTo(aim) + lead, scene.Flying)))
+                {
+                    delay.Decisions.Skip("clearance");
+                    command = baseline;
+                    bend = false;
+                    steering = 0;
+                }
+                if (command != 0) yaw += steering;
+                else if (baseline != 0) delay.KeepStraight();
+            }
+            else if (approach && lead > 0)
+            {
+                double inertia = delay.Braking.Extra(mode, _speed) * authority * motion.Weight;
+                lead = Math.Min(2, lead + inertia);
+                long leftMs = _pulseUntil - run.NowMs;
+                bool brake = CloudMotion.Brake(distance, target.Radius, lead, yaw);
+                if (brake || mode != 0 && precise && CloudApproach.ReleaseTail(distance, target.Radius, lead, _speed, leftMs))
+                {
+                    LearnBrake(p, frame, mode, run.NowMs);
+                    Halt(run, true, early: true);
+                    delay.Adjusted();
+                    delay.Decisions.Brake();
+                    run.Log.Add("nav.cloudMotion", $"brakeLead={lead:F2} inertia={inertia:F2} remaining={distance - target.Radius:F2} release={(brake ? "brake" : "tail")} leftMs={leftMs}");
+                    return DriveResult.Moving;
+                }
+            }
+        }
+        else
+        {
+            if (_bypass || Returning || _groundExit != null) _cloudMotion?.Reset();
+            if (measuredCloud) FreezePrediction(frame.CapturedMs, reason: !Delay!.Enabled ? "timing" : "notCruising");
+            Delay?.Decisions.Skip(!measuredCloud ? "noFix" : !Delay.Enabled ? "timing" : "notCruising");
+        }
+        if (command != 0)
         {
             if (_moving && ((!walking && precise && target.Kind != WaypointKind.Pass) || Math.Abs(yaw) > 42))
             {
                 if (flight != null && Math.Abs(yaw) > 42 && (run.Live.Mounted || run.Live.Flying))
                     _course.BrakeForTurn(frame.CapturedMs);
-                Halt(run, true);
+                Halt(run, true, turning: true);
                 return DriveResult.Moving;
             }
-            _lastTurn = Geometry.TurnPixels(yaw, calibration.PixelsPerDegree);
+            _lastTurn = command;
             int turnLimit = MouseCourse.TurnLimit(calibration.PixelsPerDegree);
             if (++_turnsWithoutMotion > turnLimit)
             {
@@ -491,11 +619,22 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 return DriveResult.Reanchor;
             }
             _beforeTurn = _course.Visual ? facing : null;
+            _braking?.Cancel();
+            FreezePrediction(frame.CapturedMs, true);
+            Delay?.Decisions.Pivot(run.NowMs, yaw);
+            Delay?.Turn(run.NowMs, _lastTurn / calibration.PixelsPerDegree);
             run.Send(new(InputKind.Turn, Value: _lastTurn));
+            if (command != baseline)
+            {
+                _preturned |= bend;
+                Delay?.Adjusted();
+                Delay?.Decisions.Turn(bend);
+                run.Log.Add("nav.cloudMotion", $"steerDeg={steering:F2} lead={lead:F2} bend={bend}");
+            }
             _course.Turn(_lastTurn, calibration.PixelsPerDegree, flight: flight != null,
                 inPlaceAt: !_moving ? frame.CapturedMs : null);
             Publish(frame, run, _course.Angle);
-            _turnUntil = now + (cloudFlight ? 320 : 190);
+            _turnUntil = now + (cloudFlight ? Delay?.FlightSettleMs ?? 320 : 190);
             run.Status("nav.turn");
             return DriveResult.Moving;
         }
@@ -506,17 +645,43 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             Math.Abs(yaw) <= 6 && Math.Abs(Geometry.Turn(heading, direction)) <= 10)
         {
             double room = Math.Max(scene.Flying ? 28 : 15, Speed * 2.5);
-            SprintReady = distance - target.Radius >= room && p.DistanceTo(_path.Path[_path.Segment + 1]) >= room;
+            double space = Math.Min(distance - target.Radius, p.DistanceTo(_path.Path[_path.Segment + 1]));
+            SprintReady = CloudApproach.SprintSafe(space, room, sprintLead);
+            if (!SprintReady && space >= room)
+            {
+                Delay?.Decisions.VetoSprint();
+                Delay?.Adjusted();
+            }
         }
 
         // Inside the approach band, let the bounded pulse run until a measured arrival or expiry.
         if (now < _pulseUntil - (precise ? walking ? 100 : 0 : 450)) return DriveResult.Moving;
-        double duration = Geometry.PulseSeconds(walking, distance, aim.DistanceTo(p), aim.DistanceTo(goal) < .01, target.Radius, _speed);
+        double toAim = aim.DistanceTo(p);
+        double duration = Geometry.PulseSeconds(walking, distance, toAim, final, target.Radius, _speed);
+        int savedMs = 0;
+        if (lead > 0)
+        {
+            string? reason = !final || target.Kind == WaypointKind.Pass ? "passing" : Math.Abs(yaw) > 6 ? "heading" : null;
+            if (reason == null)
+            {
+                double trim = Math.Min(lead, Math.Min(_speed * .2, distance * .2));
+                double adjusted = Geometry.PulseSeconds(walking, distance - trim, toAim - trim, final, target.Radius, _speed);
+                savedMs = (int)(duration * 1000) - (int)(adjusted * 1000);
+                duration = adjusted;
+            }
+            if (savedMs == 0 && now >= _nextSkipLog)
+            {
+                _nextSkipLog = now + 5000;
+                run.Log.Add("nav.cloudMotion", $"skip={reason ?? "clamped"} lead={lead:F2}");
+            }
+        }
         if (_groundExit != null) duration = Math.Min(.3, duration);
         if (!_moving)
         {
             if (_stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None)
                 return Recover(p, aim, target, run, token, "pulses");
+            _braking?.Cancel();
+            _progressCapture = frame.CapturedMs;
             _forwardSince = _lastProgress = now;
             _lastForward = p;
             if (checkDirection) _drift.Aim(aim);
@@ -527,9 +692,30 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _moving = true;
         _pulseUntil = now + (int)(duration * 1000);
         run.Send(new(InputKind.Hold, settings.Bindings["forward"], (int)(duration * 1000)));
+        if (savedMs > 0)
+        {
+            Delay?.Adjusted();
+            Delay?.Decisions.Trim();
+            run.Log.Add("nav.cloudMotion", $"appliedMs={savedMs} distance={savedMs * _speed / 1000:F2} holdMs={(int)(duration * 1000)}");
+        }
         var prediction = Geometry.Offset(p, direction, Math.Min(duration * _speed, p.DistanceTo(aim)));
         run.Update(run.Live with { Status = "nav.forward", Prediction = [p, prediction] });
         return DriveResult.Moving;
+    }
+
+    private void LearnBrake(WorldPoint p, Frame frame, int mode, long now)
+    {
+        if (Delay is not { MotionWeight: > 0, FeedbackMs: int feedback } delay || !SustainedFlight(frame.CapturedMs) || !Cruising(now) ||
+            _travelHeading is not double heading || _bypass || _groundExit != null || Returning) return;
+        _brakeEpoch = delay.Epoch;
+        (_braking = delay.Braking).Begin(p, frame.CapturedMs, heading, _speed, feedback, mode, now - frame.CapturedMs);
+    }
+
+    private bool ClearPreview(WorldPoint p, double bearing, double reach, bool flying)
+    {
+        var end = Geometry.Offset(p, bearing, reach);
+        return flying ? Terrain != null && FlightZ.HasValue && ClearFlightBend(p, end) :
+            planner.Clear(p, end) && planner.Layers?.CanAim(p, end) != false;
     }
 
     private bool ClearFlightBend(WorldPoint from, WorldPoint to) =>
@@ -541,6 +727,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     {
         var goal = target.Position;
         bool flying = target.Travel == Travel.Air;
+        _braking?.Cancel();
+        _cloudMotion?.Reset();
         Halt(run, false);
         _drift.Reset(false);
         _stuck.RecoveryCompleted();

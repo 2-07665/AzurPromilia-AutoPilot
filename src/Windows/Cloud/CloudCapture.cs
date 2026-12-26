@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Apap.Core;
 
 namespace Apap.Windows;
@@ -34,6 +36,7 @@ public sealed partial class CloudDevice
     private const int DarkLumaLimit = 8;
     private const int DarkSampleStep = 8192;
     private const int SurfaceRetryMs = 1000;
+    private const int VideoStallMs = 2000;
     private const int ReusableFrameMs = 300;
     private const double RateWindowSeconds = 10.0;
     private static readonly double TimestampToSeconds = 1.0 / Stopwatch.Frequency;
@@ -99,8 +102,7 @@ public sealed partial class CloudDevice
 
     internal Task WaitCaptureAsync() { lock (_slot) return _captureLoop; }
 
-    // A single shot takes the freshest published frame when it is still current; otherwise it pays
-    // one round trip of its own and never touches the published slot or the bound capture id.
+    // A single shot can invalidate a lost source, but never publishes or issues a binding.
     // Failure is reported to the caller as device.noFrame, the same key the local device uses.
     internal Frame CaptureSingle(DeviceOptions options, CancellationToken cancel)
     {
@@ -112,7 +114,8 @@ public sealed partial class CloudDevice
         }
         var browser = _browser;
         if (_closing || browser is not { IsOpen: true }) throw new DataError("device.noFrame");
-        return CaptureSerializedAsync(browser, cancel).GetAwaiter().GetResult().Frame;
+        return CaptureSerializedAsync(browser, cancel, single: true).GetAwaiter().GetResult().Frame
+            ?? throw new DataError("device.noFrame");
     }
 
     // Stop is synchronous and never waits for a CDP round trip: shutdown calls it inline. The frame
@@ -203,7 +206,8 @@ public sealed partial class CloudDevice
                     frame?.Dispose();
                     break;
                 }
-                if (frame is null)
+                // A repeated presentation is a normal tick: keep the binding and the original frame age.
+                if (problem is not null)
                 {
                     failures++;
                     MarkSurface(false);
@@ -211,7 +215,7 @@ public sealed partial class CloudDevice
                     if (failures == 1 || failures % NoFrameLogEvery == 0)
                         Report(ProblemKey(problem), $"failures={failures} {ProblemDetail(problem)}");
                 }
-                else
+                else if (frame is not null)
                 {
                     if (failures > 0) Report("device.captureRecovered", $"after={failures}");
                     failures = 0;
@@ -255,7 +259,9 @@ public sealed partial class CloudDevice
                     }
                 }
 
-                int interval = frame == null ? SurfaceRetryMs :
+                if (SampleNetworkDelay && Environment.TickCount64 >= Interlocked.Read(ref _nextDelayProbeAt))
+                    _ = RefreshDelayAsync(token);
+                int interval = problem != null || dark >= BlackLogAfter ? SurfaceRetryMs :
                     Volatile.Read(ref _owner) != 0 || Environment.TickCount64 < Interlocked.Read(ref _prepareUntil)
                         ? FrameIntervalMs : _previewVisible ? 140 : IdleIntervalMs;
                 int spent = (int)watch.ElapsedMilliseconds;
@@ -276,65 +282,117 @@ public sealed partial class CloudDevice
         }
     }
 
-    private async Task<(Frame Frame, byte[] Jpeg)> CaptureSerializedAsync(ICloudBrowser browser, CancellationToken token)
+    private async Task<(Frame? Frame, byte[] Jpeg)> CaptureSerializedAsync(ICloudBrowser browser, CancellationToken token, bool single = false)
     {
         await _captureGate.WaitAsync(token).ConfigureAwait(false);
-        try { return await CaptureFrameAsync(browser, token).ConfigureAwait(false); }
+        try { return await CaptureFrameAsync(browser, token, single).ConfigureAwait(false); }
         finally { _captureGate.Release(); }
     }
 
-    private async Task<(Frame Frame, byte[] Jpeg)> CaptureFrameAsync(ICloudBrowser browser, CancellationToken token)
+    // Owned by _captureGate, not the publication slot: retries must remember a stalled source
+    // even after DropLatest clears the binding. A new element gets a new guard stamp.
+    private CloudSurface? _videoSample;
+    private long _videoProgressAt;
+
+    private bool VideoRepeated(CloudSurface surface, long now, bool single)
+    {
+        var last = _videoSample;
+        var dropped = surface.DroppedVideoFrames;
+        if (surface.TotalVideoFrames is not long total || total <= 0 || dropped is < 0 || dropped >= total)
+        {
+            if (!single) _videoSample = null;
+            return false;
+        }
+        // A manual shot must not consume the loop's next presentation.
+        if (!single) _videoSample = surface;
+        if (last is null || !last.Matches(surface) || last.DroppedVideoFrames.HasValue != dropped.HasValue ||
+            total < last.TotalVideoFrames || dropped < last.DroppedVideoFrames ||
+            last.TotalVideoFrames - (last.DroppedVideoFrames ?? 0) != total - (dropped ?? 0))
+        {
+            if (!single) _videoProgressAt = now;
+            return false;
+        }
+        if (now - _videoProgressAt >= VideoStallMs)
+        {
+            DropLatest();
+            throw new DataError("device.noFrame", new InvalidDataException(
+                $"video stalled total={total} dropped={dropped}"));
+        }
+        // Total alone can detect a dead stream, but cannot identify a presented frame.
+        return !single && dropped.HasValue;
+    }
+
+    private async Task<(Frame? Frame, byte[] Jpeg)> CaptureFrameAsync(ICloudBrowser browser, CancellationToken token, bool single)
     {
         var before = await browser.SurfaceAsync(token).ConfigureAwait(false)
             ?? throw new DataError("device.noFrame");
-        double previousStamp;
-        lock (_slot) previousStamp = _surfaceStamp;
-        if (previousStamp != 0 && previousStamp != before.Stamp) DropLatest();
+        bool published, changed;
+        lock (_slot)
+        {
+            changed = _surfaceStamp != 0 && _lastSurface != null && !_lastSurface.Matches(before);
+            published = _latest != null && !changed;
+        }
+        if (changed) DropLatest();
         long capturedMs = Environment.TickCount64;
+        if (VideoRepeated(before, capturedMs, single) && published) return (null, []);
         string data = await browser.Page.CaptureScreenshotAsync(JpegQuality, ShotTimeoutMs, before, token).ConfigureAwait(false);
         var after = await browser.SurfaceAsync(token).ConfigureAwait(false);
         if (after is null || !before.Matches(after))
+        {
+            DropLatest();
             throw new DataError("device.noFrame", new InvalidDataException("surface changed during capture"));
+        }
+        token.ThrowIfCancellationRequested();
+        // The video may have advanced while the screenshot was in flight.
+        if (!single) VideoRepeated(after, Environment.TickCount64, single: false);
         byte[] jpeg = Convert.FromBase64String(data);
-        var image = await DecodeAsync(jpeg, GameWidth, GameHeight).WaitAsync(DecodeTimeout, token).ConfigureAwait(false);
-        if (image.Width != GameWidth || image.Height != GameHeight || image.Pixels.Length != FrameBytes)
-            throw new DataError("device.noFrame",
-                new InvalidDataException($"decoded {image.Width}x{image.Height} bytes={image.Pixels.Length}"));
+        var decode = DecodeAsync(jpeg);
+        byte[] pixels;
+        try { pixels = await decode.WaitAsync(DecodeTimeout, token).ConfigureAwait(false); }
+        catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+        {
+            // WaitAsync can abandon a still-running decoder. Only return its buffer after it finishes.
+            _ = decode.ContinueWith(static done => ArrayPool<byte>.Shared.Return(done.Result),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
         lock (_slot) { _surfaceStamp = after.Stamp; _lastSurface = after; }
         return (new Frame(0, Interlocked.Increment(ref _sequence), capturedMs,
-            GameWidth, GameHeight, Stride, image.Pixels, new PixelRect(0, 0, GameWidth, GameHeight), CaptureMode.Cloud, pooled: false), jpeg);
+            GameWidth, GameHeight, Stride, pixels, new PixelRect(0, 0, GameWidth, GameHeight), CaptureMode.Cloud, pooled: true), jpeg);
     }
 
-    // WinRT is fully qualified on purpose: inside Apap.Windows a bare Windows.Graphics.* would be
-    // resolved relative to this namespace. DataWriter is the only writer of IBuffer here, because
-    // byte[].AsBuffer() no longer exists; DetachPixelData hands back the decoded BGRA8 bytes.
-    private static async Task<(int Width, int Height, byte[] Pixels)> DecodeAsync(byte[] jpeg, int width, int height)
+    // Copy once from the native bitmap into Frame's rental, without an intermediate managed BGRA array.
+    private static async Task<byte[]> DecodeAsync(byte[] jpeg)
     {
         using var stream = new global::Windows.Storage.Streams.InMemoryRandomAccessStream();
-        using (var writer = new global::Windows.Storage.Streams.DataWriter(stream))
-        {
-            writer.WriteBytes(jpeg);
-            await writer.StoreAsync();
-            await writer.FlushAsync();
-            writer.DetachStream();
-        }
+        if (await stream.WriteAsync(jpeg.AsBuffer()) != jpeg.Length)
+            throw new DataError("device.noFrame", new InvalidDataException("incomplete JPEG write"));
         stream.Seek(0);
         var decoder = await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
         var transform = new global::Windows.Graphics.Imaging.BitmapTransform
         {
-            ScaledWidth = (uint)width,
-            ScaledHeight = (uint)height,
+            ScaledWidth = GameWidth,
+            ScaledHeight = GameHeight,
         };
-        var pixels = await decoder.GetPixelDataAsync(
+        using var bitmap = await decoder.GetSoftwareBitmapAsync(
             global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
             global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
             transform,
             global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,
             global::Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
-        byte[] data = pixels.DetachPixelData();
-        if (data.Length != width * height * 4)
-            throw new DataError("device.noFrame", new InvalidDataException($"scaled bytes={data.Length}"));
-        return (width, height, data);
+        if (bitmap.PixelWidth != GameWidth || bitmap.PixelHeight != GameHeight)
+            throw new DataError("device.noFrame", new InvalidDataException($"decoded {bitmap.PixelWidth}x{bitmap.PixelHeight}"));
+        var pixels = ArrayPool<byte>.Shared.Rent(FrameBytes);
+        try
+        {
+            bitmap.CopyToBuffer(pixels.AsBuffer(0, FrameBytes));
+            return pixels;
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(pixels);
+            throw;
+        }
     }
 
     // The single publication point. A binding is issued one capture id when its first frame arrives and

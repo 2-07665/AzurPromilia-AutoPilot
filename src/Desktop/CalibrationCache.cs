@@ -10,6 +10,10 @@ internal sealed class CalibrationCache
 {
     private const string TurnName = "turn-calibration.json";
     private const string SpeedName = "flight-speed.json";
+    private const string DelayName = "cloud-delay.json";
+    private CloudEstimate? _savedDelay;
+    private long _nextDelaySave;
+    internal CloudHistory? History { get; private init; }
     private TurnEstimate _savedTurn;
     private FlightEstimate? _savedFlight;
     private long _nextTurnSave;
@@ -33,7 +37,7 @@ internal sealed class CalibrationCache
         _savedFlight = Speed.Estimate;
     }
 
-    internal static CalibrationCache Load(string folder, TurnProfile profile, Action<Exception> fault)
+    internal static CalibrationCache Load(string folder, TurnProfile profile, Action<Exception> fault, bool cloud = false)
     {
         T? Read<T>(string name) where T : class
         {
@@ -45,7 +49,9 @@ internal sealed class CalibrationCache
                 return null;
             }
         }
-        return new(folder, profile, Read<TurnEstimate>(TurnName), Read<FlightEstimate>(SpeedName));
+        var delay = cloud ? Read<CloudEstimate>(DelayName) : null;
+        return new(folder, profile, Read<TurnEstimate>(TurnName), Read<FlightEstimate>(SpeedName))
+            { History = cloud ? new(delay) : null, _savedDelay = delay };
     }
 
     internal void ResetTurn(TurnProfile profile) => _turn = new(profile);
@@ -53,6 +59,19 @@ internal sealed class CalibrationCache
     // The workbench serializes saves, resets and profile changes under the same lock.
     internal void Save(bool flush, Action<string, Exception> fault)
     {
+        if (History is { } history && history.Estimate is var estimate && estimate != _savedDelay &&
+            (flush || Environment.TickCount64 >= _nextDelaySave))
+        {
+            _nextDelaySave = Environment.TickCount64 + 30000;
+            try
+            {
+                string path = Path.Combine(Folder, DelayName);
+                if (estimate == null) File.Delete(path);
+                else JsonFile.Save(path, estimate);
+                _savedDelay = estimate;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { fault("cloudDelay", ex); }
+        }
         if (Speed.Estimate is { } speed && speed != _savedFlight)
         {
             try { JsonFile.Save(Path.Combine(Folder, SpeedName), speed); _savedFlight = speed; }

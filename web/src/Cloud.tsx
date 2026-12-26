@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Cloud, LoaderCircle, Lock, LockOpen, LogOut, Volume2, VolumeX } from 'lucide-react'
-import { request, useActive } from './bridge'
-import { cloudDisplay, hidden, viewBounds } from './cloudView'
+import { request, useActive, useSnapshot } from './bridge'
+import { cloudDefaults, cloudDisplay, hidden, viewBounds } from './cloudView'
 import { t } from './text'
 import { report, useAction } from './ui'
 import { useWorkspace } from './workspace'
@@ -11,11 +11,11 @@ function useCloudMode() {
   const active = useActive()
   const { busy, run } = useAction()
   const locked = active || starting || switchingMap || savingSettings || busy || !!cloudPending
-  async function change(enabled: boolean) {
+  async function change(enabled: boolean, delayCompensation = home?.settings.cloud?.delayCompensation ?? false) {
     if (!home || home.sessionChild) return
     if (settingsEdits) throw new Error('cloud.saveFirst')
     await saveSettings({ ...home.settings, cloud: {
-      browserPath: '', profileDirectory: '', ...home.settings.cloud, enabled,
+      ...cloudDefaults, ...home.settings.cloud, enabled, delayCompensation,
     } })
     go(enabled ? 'cloud' : 'home')
   }
@@ -144,9 +144,26 @@ function CloudPreview() {
   </>
 }
 
+function CloudDelay() {
+  const delay = useSnapshot()?.cloudDelay
+  if (!delay) return <small>{t('cloud.delay.wait')}</small>
+  const strength = delay.motionPercent ?? 0
+  return <small>{[
+    delay.networkMs != null && t('cloud.delay.network', { ms: Math.round(delay.networkMs) }),
+    delay.feedbackMs != null && t('cloud.delay.feedback', { ms: Math.round(delay.feedbackMs) }),
+    !!delay.confidence && t('cloud.delay.confidence', { value: delay.confidence }),
+    !!delay.eligible && t('cloud.delay.rate', { value: Math.round(100 * (delay.participated ?? 0) / delay.eligible) }),
+    !!delay.checks && t('cloud.delay.actions', { checks: delay.checks, count: delay.adjustments ?? 0 }),
+    !delay.tracking ? t('cloud.delay.wait') : !delay.active ? t('cloud.delay.learning') : !delay.eligible ? t('cloud.delay.timing') :
+      t(strength >= 80 ? 'cloud.delay.stable' : strength >= 40 ? 'cloud.delay.reduced' :
+        strength > 0 ? 'cloud.delay.cautious' : 'cloud.delay.frozen', { value: strength }),
+  ].filter(Boolean).join(' · ')}</small>
+}
+
 export function CloudWindow() {
-  const { cloud, cloudConnect, cloudDisconnect, cloudError, cloudPending, starting } = useWorkspace()
+  const { home, cloud, cloudConnect, cloudDisconnect, cloudError, cloudPending, starting } = useWorkspace()
   const { locked, change, run } = useCloudMode()
+  const prediction = home?.settings.cloud?.delayCompensation === true
   const active = useActive() || starting
   const [scale, setScale] = useState(() => Math.max(50, Math.min(100, Number(sessionStorage.getItem('apap.cloud.scale')) || 100)))
   const [manual, setManual] = useState(false)
@@ -163,6 +180,13 @@ export function CloudWindow() {
         {cloudPending && <LoaderCircle className="spin" size={14} />}{t(status)}
         {cloud.connected && ' · ' + t(interactive ? 'cloud.control' : 'cloud.readOnly')}
       </span>
+      <label className="check" title={t(active ? 'cloud.running' : 'cloud.delay.help')}>
+        <input type="checkbox" checked={prediction} disabled={locked || !home?.settings.cloud?.enabled}
+          onChange={event => {
+            const checked = event.currentTarget.checked
+            void run(() => change(true, checked))
+          }} />{t('cloud.delay.enable')}
+      </label>
       {cloud.connected && <button className="button" aria-pressed={muted} onClick={() => {
         setMuted(!muted)
         sessionStorage.setItem('apap.cloud.muted', muted ? '0' : '1')
@@ -189,6 +213,7 @@ export function CloudWindow() {
     </div></div>
     <div className="session-scale"><label htmlFor="cloud-scale">{t('cloud.scale')}</label>
       <input id="cloud-scale" type="range" min={50} max={100} step={1} value={scale}
+        style={{ '--fill': `${(scale - 50) * 2}%` } as React.CSSProperties}
         onChange={event => {
           setScale(event.currentTarget.valueAsNumber)
           sessionStorage.setItem('apap.cloud.scale', event.currentTarget.value)
@@ -197,6 +222,7 @@ export function CloudWindow() {
       <button type="button" className="button" disabled={scale === 100}
         onClick={() => { setScale(100); sessionStorage.removeItem('apap.cloud.scale') }}>{t('cloud.fit')}</button>
     </div>
+    {cloud.ready && prediction && <CloudDelay />}
     <small>{t(active ? 'cloud.running' : interactive ? 'cloud.active' : cloud.connected ? 'cloud.managed' : 'cloud.empty')}</small>
   </section>
 }

@@ -25,6 +25,7 @@ public sealed partial class GameSession : IDisposable
     private int _escapeStep;
     private long _lastWindow;
     private long _captureId;
+    private long _delayFrame = -1;
     private bool _lostFocus;
     private string? _previousPage;
     private string? _block;
@@ -34,6 +35,17 @@ public sealed partial class GameSession : IDisposable
 
     public Settings Settings { get; }
     internal TurnCalibration Calibration { get; }
+    public CloudDelay? CloudDelay { get; init; }
+    private RecentLog? _travelLog;
+
+    // Keep the existing bounded lease until another capture arrives. A replay is not a lost frame.
+    internal bool ReusedTravelFrame(Frame? frame, RunContext run)
+    {
+        if (CloudDelay is not { } delay || frame is not { Source: CaptureMode.Cloud }) return false;
+        _travelLog = run.Log;
+        if (delay.Decisions.Due(run.NowMs)) run.Log.Add("nav.cloudDecisions", delay.Decisions.Summary(delay));
+        return !delay.Decisions.Read(frame.CaptureId, frame.Sequence) && IsCurrent(frame);
+    }
     internal FlightSpeed Speed { get; }
     public double? EffectiveFlightSpeed(long at) => Speed.Estimate == null ? null : Speed.Effective(at);
     public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
@@ -210,6 +222,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        CloudDelay?.Reset();
+        _delayFrame = -1;
         Spatial.Reset();
         _mapFrame = -1;
         _mapResult = CurrentMap = null;
@@ -262,6 +276,8 @@ public sealed partial class GameSession : IDisposable
     {
         double scale = Calibration.PixelsPerDegree;
         int pixels = Geometry.TurnPixels(yaw, scale);
+        CloudDelay?.Turn(run.NowMs, pixels / scale);
+        if (CloudDelay?.FeedbackMs is int ms) settleMs = Math.Max(settleMs, ms);
         Act(run, scene, new(InputKind.Turn, Value: pixels), settleMs);
         course?.Turn(pixels, scale);
     }
@@ -286,7 +302,7 @@ public sealed partial class GameSession : IDisposable
         return true;
     }
 
-    private void Interrupt(RunContext run, string reason)
+    private void Interrupt(RunContext run, string reason, bool frozen = false)
     {
         _card.Reset();
         if (reason != "farm.fighting")
@@ -303,6 +319,8 @@ public sealed partial class GameSession : IDisposable
             Discontinuity++;
             _disengaged = true;
         }
+        // A hard interruption can follow a brief unknown page while already disengaged.
+        if (!frozen) CloudDelay?.Reset();
         run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
             Confidence = 0, Prediction = null, Rejoin = null, Steering = null });
     }
@@ -364,7 +382,7 @@ public sealed partial class GameSession : IDisposable
         }
         if (_lostFocus || _lastWindow != frame.WindowId || _captureId != frame.CaptureId || _missingSince != 0)
         {
-            bool resumed = _missingSince != 0 || _lastWindow != 0;
+            bool resumed = _missingSince != 0 || _lastWindow != 0 || _captureId != 0;
             Reset();
             _lastWindow = frame.WindowId;
             _captureId = frame.CaptureId;
@@ -434,6 +452,27 @@ public sealed partial class GameSession : IDisposable
         if (!IsCurrent(frame)) return null;
         if ((waitingPin || readingPin && now - _waitUntil < 1050) && scene is { Page: "ap.unknown", Overlay: null }) return null;
         _previousPage = scene.Page;
+        bool briefUnknown = CloudDelay != null && frame.Source == CaptureMode.Cloud && position?.Teleport == null && !fighting &&
+            scene is { Page: "ap.unknown", Overlay: null, InCombat: false, Transition: false } && !scene.Hits.ContainsKey("danger");
+        if (CloudDelay is { } delay)
+        {
+            var previous = delay.FeedbackMs;
+            if (frame.Source == CaptureMode.Cloud && !inTransit && !scene.Hits.ContainsKey("danger") &&
+                scene is { Page: "ap.world", Overlay: null, InCombat: false, Transition: false })
+            {
+                // Keep session safety checks live on replays without aging a turn on its own picture.
+                if (scene.MiniMap == null) delay.Freeze(run.NowMs);
+                else if (frame.Sequence > _delayFrame)
+                {
+                    _delayFrame = frame.Sequence;
+                    delay.Observe(frame.CapturedMs, run.NowMs, scene.CameraDeg);
+                }
+            }
+            else if (briefUnknown) delay.Freeze(run.NowMs);
+            else delay.Reset();
+            if (previous == null && delay.FeedbackMs is int feedback)
+                run.Log.Add("nav.cloudDelay", $"feedbackMs={feedback} confidence={delay.Confidence}");
+        }
         if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             PageCapture = frame.CaptureId, PageMs = frame.CapturedMs, PageSource = frame.Source,
@@ -595,7 +634,7 @@ public sealed partial class GameSession : IDisposable
                 _waitUntil = now + 280;
                 return null;
             }
-            Obstruction(scene, run, frame);
+            Obstruction(scene, run, frame, briefUnknown);
             return null;
         }
         _block = null;
@@ -605,12 +644,13 @@ public sealed partial class GameSession : IDisposable
         return scene;
     }
 
-    private void Obstruction(Scene scene, RunContext run, Frame frame)
+    private void Obstruction(Scene scene, RunContext run, Frame frame, bool briefUnknown)
     {
         string top = scene.Overlay ?? scene.Page;
         bool unknown = scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger");
         bool black = unknown && PageRecovery.Black(frame);
-        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured");
+        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured",
+            frozen: briefUnknown && !black);
         if (_block != top)
         {
             if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
@@ -675,6 +715,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Dispose()
     {
+        if (_travelLog != null && CloudDelay is { } delay)
+            _travelLog.Add("nav.cloudDecisions", delay.Decisions.Summary(delay));
         _watch?.Dispose();
         _farmView?.Dispose();
         try { Spatial.Attach(null); }

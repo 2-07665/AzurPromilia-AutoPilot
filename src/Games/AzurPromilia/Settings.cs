@@ -14,7 +14,7 @@ public sealed record Settings(
     string OcrEngine = "onnx", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
     bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false, bool HealBetweenBosses = false,
-    bool SessionClean = true, CloudSettings? Cloud = null)
+    bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
@@ -59,14 +59,13 @@ public sealed record Settings(
     }
 }
 
-public sealed record CloudSettings(bool Enabled = false, string BrowserPath = "", string ProfileDirectory = "")
+public sealed record CloudSettings(bool Enabled = false, string ProfileDirectory = "", bool DelayCompensation = false)
 {
     public static string DefaultProfile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "APAP-NEXT", "cloud-browser");
 
     public CloudSettings Normalize() => this with
     {
-        BrowserPath = (BrowserPath ?? "").Trim(),
         ProfileDirectory = string.IsNullOrWhiteSpace(ProfileDirectory) ? DefaultProfile : ProfileDirectory.Trim(),
     };
 }

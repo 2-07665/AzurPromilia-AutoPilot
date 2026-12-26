@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
+import { cloudDefaults } from './cloudView'
 import { ThirdParty } from './Diagnostics'
 import { UpdatePanel } from './UpdatePanel'
 import type { Channel, CloudSettings, CombatDisplay, Commands, DeviceOptions, Settings, WindowItem } from './model'
@@ -134,11 +135,7 @@ function Device({ settings, update }: SectionProps) {
 function Cloud({ settings, update }: SectionProps) {
   const { home, go, settingsEdits } = useWorkspace()
   if (home?.sessionChild) return <section className="panel panel-section">{t('cloud.child')}</section>
-  const cloud: CloudSettings = {
-    enabled: !!settings.cloud?.enabled,
-    browserPath: settings.cloud?.browserPath ?? '',
-    profileDirectory: settings.cloud?.profileDirectory ?? '',
-  }
+  const cloud = { ...cloudDefaults, ...settings.cloud }
   const set = (fields: Partial<CloudSettings>) => update({ cloud: { ...cloud, ...fields } })
   return <section className="panel panel-section stack">
     <Caption>{t('settings.cloud')}</Caption>
@@ -424,7 +421,8 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
-    <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })} />
+    <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })}
+      pads={!!settings.sessionPads} changePads={sessionPads => update({ sessionPads })} />
     <section className="panel panel-section stack">
       <Caption><span className="h-stack"><Languages size={17} />{t('settings.language')}</span></Caption>
       <div className="two">

@@ -21,7 +21,7 @@ test('cloud input mode can change without a resize and a collapsed slot cannot t
 })
 
 test('cloud readiness requires live playback and a current binding even after a mode switch', () => {
-  const settings = { enabled: true, browserPath: '', profileDirectory: '' }
+  const settings = { enabled: true, profileDirectory: '' }
   const state = { enabled: true, connected: true, phase: 'Play', captureId: 1, ready: true }
   assert.equal(cloudView(settings, undefined, 'connect').state, 'connecting')
   assert.equal(cloudView(settings, state, '').ready, true)

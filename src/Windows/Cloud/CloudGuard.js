@@ -84,15 +84,12 @@
     const s = surface();
     if (!s) return null;
     if (!lastSurface || s.el !== lastSurface.el || s.host !== lastSurface.host) {
-      // 画面元素替换后旧授权立即失效，但原按下记录保留到 C# 补发受信抬起。
+      // 旧画面的按下和抬起授权都不能带入新画面。
       if (lastSurface) {
         stamp = freshStamp();
         grants.clear();
-        for (const press of pressed.values()) {
-          clearTimer(press);
-          press.detached = true;
-          press.expired = true;
-        }
+        for (const press of pressed.values()) clearTimer(press);
+        pressed.clear();
       }
       focusLost = true;
       readyAt = now() + 1500;
@@ -167,11 +164,14 @@
     if (id.startsWith('key:')) return id;
     return 'mouse';          // move / wheel / 鼠标按下共用鼠标槽位
   };
+  function revoke(g) {
+    const key = slot(g.action, g.id);
+    if (grants.get(key) === g) grants.delete(key);
+  }
   const modifiersOf = (add, remove) => {
     let mask = 0;
     for (const id of [...pressed.keys(), add]) {
       if (!id || id === remove) continue;
-      if (pressed.get(id)?.detached) continue;
       if (/^key:Control(Left|Right)$/.test(id)) mask |= 2;
       if (/^key:Alt(Left|Right)$/.test(id)) mask |= 1;
       if (/^key:Shift(Left|Right)$/.test(id)) mask |= 8;
@@ -181,7 +181,7 @@
   const buttonsOf = (add, remove) => {
     let mask = 0;
     for (const [id, bit] of [['mouse:left', 1], ['mouse:right', 2], ['mouse:middle', 4]])
-      if (id !== remove && (id === add || (pressed.has(id) && !pressed.get(id).detached))) mask |= bit;
+      if (id !== remove && (id === add || pressed.has(id))) mask |= bit;
     return mask;
   };
 
@@ -189,8 +189,6 @@
   // 只有时间戳匹配该令牌且来源、修饰键、坐标都对得上的那一个事件才放行。
   function grant(action, id, extra, pageX, pageY) {
     const token = ++sequence;
-    // ...extra 里带着被「抬起」的那条按下记录（含它自己的 token），放在前面，否则会把本次授权令牌覆盖掉，
-    // 页面回执 received('up', id, token) 就会永远对不上而返回 null。
     const rec = { ...extra, token, action, id, result: null, notify: null };
     grants.set(slot(action, id), rec);
     const add = action === 'down' ? id : null, remove = action === 'up' ? id : null;
@@ -247,9 +245,9 @@
         videoHeight: s.el.tagName === 'VIDEO' ? s.el.videoHeight : s.el.height };
     },
 
-    arm(action, id, px, py, untilMs) {
+    arm(action, id, px, py, untilMs, expectedStamp) {
       const s = currentSurface();
-      if (!s || now() < readyAt) return null;
+      if (!s || stamp !== expectedStamp || now() < readyAt) return null;
       const key = id.startsWith('key:');
       const focus = key && action === 'down' ? keyboardFocus(s) : document.activeElement;
       const [x, y] = project(s, px, py);
@@ -266,7 +264,7 @@
       const g = pressed.get(id);
       const at = Date.now();
       if (!g || !id.startsWith('key:') || g.token !== owner || stamp !== surfaceStamp ||
-          grants.get(slot('down', id)) !== g || g.expired || g.detached || !g.timer ||
+          grants.get(slot('down', id)) !== g || g.expired || !g.timer ||
           !(g.until > at) || !Number.isFinite(until) || until <= at || until > at + 2000 ||
           !sameSurface(g) || !focusSafe(g) || !currentSurface()) return false;
       scheduleExpiry(g, until);
@@ -274,32 +272,22 @@
     },
 
     releaseState(id, surfaceStamp, owner, px, py) {
-      const current = currentSurface();
+      const s = currentSurface();
+      if (stamp !== surfaceStamp) return 'stale';
       const pending = grants.get(slot('down', id));
       const g = pressed.get(id);
-      if (pending && pending.id === id && pending.action === 'down' && (pending.token === owner || (g && g.token === owner)))
-        grants.delete(slot('down', id));
-      const owns = !!g && g.token === owner;
-      const key = id.startsWith('key:');
-      const live = owns && !g.detached && sameSurface(g);
-      const s = live ? { el: g.el, host: g.host } : current;
-      if (!key) {
-        const el = s?.el || (owns && g.target.isConnected ? g.el : null);
-        const r = el && measure(el);
-        if (!r) return 'wait';
-        const [x, y] = project(r, px, py);
-        return grant('up', id, {
-          ...(owns ? g : {}), owner, force: true, px, py,
-          releaseEl: el, releaseHost: s?.host || (owns ? g.host : null),
-          releaseTarget: owns && g.target && s?.host?.contains(g.target) ? g.target : el,
-        }, x, y);
+      if (g && g.token !== owner) return 'stale';
+      if (pending?.id === id && pending.action === 'down') {
+        if (pending.token !== owner) return 'stale';
+        revoke(pending);
       }
-      return grant('up', id, {
-        ...(owns ? g : {}), owner, force: true, px: 0, py: 0,
-        releaseEl: s?.el || (owns ? g.el : null),
-        releaseHost: s?.host || (owns ? g.host : null),
-        releaseTarget: owns ? g.focus || g.target : document.activeElement,
-      }, 0, 0);
+      if (g && !sameSurface(g)) return 'wait';
+      if (!g && !s) return 'wait';
+      const { el, host } = g || s;
+      const extra = { el, host, path: location.pathname, owner, px, py, target: g?.target || el };
+      if (id.startsWith('key:')) return grant('up', id, extra, 0, 0);
+      const rect = s || measure(el);
+      return rect ? grant('up', id, extra, ...project(rect, px, py)) : 'wait';
     },
 
     cancelGrant(token) {
@@ -319,7 +307,7 @@
       if (g.result !== null) return Promise.resolve(g.result);
       return new Promise(resolve => {
         const timer = setTimeout(() => {
-          if (g.result === null && grants.get(slot(action, id)) === g) grants.delete(slot(action, id));
+          if (g.result === null) revoke(g);
           resolve(g.result);
         }, 450);
         g.notify = () => { clearTimeout(timer); resolve(g.result); };
@@ -344,7 +332,8 @@
   function expiryRelease(g) {
     if (pressed.get(g.id) !== g) return;
     g.expired = true;
-    grants.delete(slot('down', g.id));
+    revoke(g);
+    if (!sameSurface(g)) return;
     const target = g.focus || g.target || g.el;
     if (!target) return;
     if (g.id.startsWith('key:')) {
@@ -404,16 +393,10 @@
     let allowed = false;
     if (g) {
       if (g.action === 'up') {
-        const releaseEl = g.releaseEl || g.el;
-        if (key) allowed = g.id === 'key:' + e.code && (g.force || sameSurface(g));
-        else allowed = atPoint(measure(releaseEl), g, e) && (g.force || sameSurface(g)) &&
-          (!g.releaseHost || g.releaseHost.contains(e.target)) &&
-          (!g.releaseTarget || g.releaseTarget === e.target ||
-            !!(g.releaseTarget.contains && g.releaseTarget.contains(e.target)));
         const currentPress = pressed.get(g.id);
-        if (e.type === 'keyup' || e.type === 'pointerup' || e.type === 'mouseup')
-          allowed = allowed && (!currentPress ? !!g.force :
-            currentPress.token === g.owner || (g.releaseStarted && currentPress.token === g.owner));
+        allowed = (!currentPress || currentPress.token === g.owner) && sameSurface(g) && (key
+          ? g.id === 'key:' + e.code
+          : atPoint(s || measure(g.el), g, e) && g.host.contains(e.target) && g.target.contains(e.target));
       } else {
         allowed = !!s && s.el === g.el && e.composedPath().includes(g.target) && (key
           ? g.id === 'key:' + e.code && g.focus === document.activeElement && insideGame(s.host, e.target)
@@ -431,7 +414,6 @@
         allowed = allowed && e.buttons === buttonsOf(add, remove);
       if (allowed && g.action === 'down') rememberDown(g, e);
       if (allowed && g.action === 'up' && (e.type === 'keyup' || e.type === 'pointerup' || e.type === 'mouseup')) {
-        g.releaseStarted = true;
         if (e.type !== 'pointerup') {
           clearTimer(pressed.get(g.id));
           pressed.delete(g.id);
@@ -444,13 +426,9 @@
           }, 300);
         }
         g.result = true;
-        setTimeout(() => grants.delete(slot('up', g.id)), 500);
+        setTimeout(() => revoke(g), 500);
       }
       if (PRIMARY[g.action].includes(e.type)) {
-        if (allowed && g.action === 'up') {
-          clearTimer(pressed.get(g.id));
-          pressed.delete(g.id);
-        }
         g.result = !!allowed;
         if (g.notify) g.notify();
       }

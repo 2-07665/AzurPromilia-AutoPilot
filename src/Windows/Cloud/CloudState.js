@@ -1,6 +1,5 @@
-﻿// 官网大厅/串流页的状态探针。由 CloudBrowser 注入，C# 侧通过 __apapCloudState({action, phase}) 调用：
+﻿// 官网大厅/串流页的状态探针。由 CloudWebHost 注入，C# 侧通过 __apapCloudState({action, phase}) 调用：
 //   action 为空或 "probe"          → 只返回当前阶段，不改页面
-//   action "lobby"  + phase 匹配   → 在串流页遇到 ended/error 时回大厅（/cloudgame）
 //   action "reload" + phase 匹配   → 刷新（登录/排队阶段不刷）
 //   action "enter"  + phase 匹配   → 点击「继续游戏」/「开始游戏」
 // 阶段取值：play | lobby | resume | start | login | queue | error | ended | outside
@@ -39,7 +38,9 @@
       Math.abs(s.width / s.height - 16 / 9) <= 0.025;
   }
 
-  function probe() {
+  let nextDelayAt = 0, networkDelayMs = null;
+
+  function probe(inspect) {
     if (window !== top || location.origin !== ORIGIN) return { phase: 'outside' };
     const path = location.pathname.replace(/\/$/, '');
     if (path !== '/cloudgame' && path !== '/cloudgame/play') return { phase: 'outside' };
@@ -47,7 +48,26 @@
     const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
     const nodes = [...document.querySelectorAll('button,[role=button],a,span,p,div,h1,h2,h3,label')]
       .filter(el => el.childElementCount < 2 && !el.closest('[contenteditable=true]') && visible(el) && !el.disabled);
-    const texts = nodes.map(el => (el.innerText || '').trim());
+    // 复用阶段探针的文本读取，只对带毫秒单位的候选检查顶部位置。
+    const now = performance.now();
+    const sample = inspect && path === '/cloudgame/play' && now >= nextDelayAt;
+    let delay = null, conflict = false;
+    const texts = nodes.map(el => {
+      const text = (el.innerText || '').trim();
+      if (!sample || text.length > 24) return text;
+      const match = /^(?:(?:网络延迟|延迟|ping)\s*[:：]?\s*)?(\d+)\s*ms$/i.exec(text);
+      if (!match) return text;
+      const r = el.getBoundingClientRect();
+      if (r.top < 0 || r.top >= innerHeight * 0.1 || r.right <= 0 || r.left >= innerWidth) return text;
+      const value = Number(match[1]);
+      if (delay !== null && delay !== value) conflict = true;
+      delay = value;
+      return text;
+    });
+    if (sample) {
+      nextDelayAt = now + 1000;
+      networkDelayMs = conflict ? null : delay;
+    }
     const control = name => nodes[texts.indexOf(name)];
 
     const loginForm = [...document.querySelectorAll('input[type=password],input[type=tel],input[autocomplete=one-time-code]')]
@@ -70,9 +90,11 @@
   }
 
   Object.defineProperty(window, '__apapCloudState', { value: request => {
-    const found = probe();
+    const found = probe(request?.action === 'inspect' && request.delay === true);
     const phase = found.phase;
+    if (phase !== 'play' || (request?.action === 'inspect' && !request.delay)) networkDelayMs = null;
     if (request?.action === 'inspect') {
+      if (phase === 'play') return { phase, networkDelayMs };
       if (phase !== 'loading') return { phase };
       return { phase, ...(window.__apapCloud?.surfaceIssue?.() ?? { reason: 'guard' }) };
     }
@@ -83,11 +105,7 @@
       window.dispatchEvent(new Event('resize'));
       return phase;
     }
-    if (request.action === 'lobby' && found.path === '/cloudgame/play' && (phase === 'ended' || phase === 'error')) {
-      location.assign('/cloudgame');
-      return 'navigating';
-    }
-    if (request.action === 'reload' && phase !== 'login' && phase !== 'queue' && phase !== 'loading') {
+    if (request.action === 'reload' && phase === 'lobby') {
       location.reload();
       return 'reloading';
     }

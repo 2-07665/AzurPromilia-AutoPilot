@@ -1,5 +1,7 @@
 import type { CloudSettings, CloudStatus } from './model'
 
+export const cloudDefaults: CloudSettings = { enabled: false, profileDirectory: '', delayCompensation: false }
+
 export type CloudState = 'off' | 'loading' | 'connecting' | 'login' | 'queue' | 'entering' | 'ready' | 'error'
 export type CloudPending = '' | 'connect' | 'disconnect'
 export type CloudView = {

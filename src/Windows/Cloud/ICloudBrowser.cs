@@ -2,7 +2,19 @@ using System.Text.Json;
 
 namespace Apap.Windows;
 
-// 云游戏页面（外置 Edge 或 APAP 内嵌 WebView2）暴露给设备/取帧层的最小契约。
+// CDP 协议级错误（响应里的 error 对象），或本客户端判定的协议异常。
+public sealed class CloudCdpException : Exception
+{
+    public int Code { get; }
+    public string? Detail { get; }
+
+    public CloudCdpException(int code, string message, string? detail = null) : base($"CDP {code}: {message}")
+    {
+        Code = code;
+        Detail = detail;
+    }
+}
+
 public interface ICloudPage
 {
     bool IsOpen { get; }

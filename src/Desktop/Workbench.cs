@@ -131,6 +131,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     public Workbench(string root, string content, Func<string, string> text, bool child = false, string? logSession = null)
     {
         _child = child;
+        _homeSuspended = child; // The first viewer handoff releases the startup reservation.
         _root = Directory.CreateDirectory(root).FullName;
         _update = child ? new AppUpdate() : new AppUpdate(_root);
         if (child) _update.SetAutoCheck(false);
@@ -178,7 +179,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _local = new GameDevice(CloudEmergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
+        _local = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
         _local.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
         _engine = new(_journal, _log, () => _device.Acquire(), id => _device.Claim(id),
@@ -214,6 +215,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private void Emergency(bool export, string? source = null)
     {
+        _cloud?.EmergencyRelease();
         var now = DateTimeOffset.Now;
         if (_device == null || _engine == null) return;
         var device = _device.Status;
@@ -283,7 +285,10 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview) => Snapshot(withPreview, null, out _);
 
-    public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage, bool fullLogs = false)
+    internal sealed record CoverageSnapshot(long RunId, WorldPoint[] Points, long Tick);
+
+    public object Snapshot(bool withPreview, CoverageSnapshot? priorCoverage, out CoverageSnapshot? coverage,
+        bool fullLogs = false, long tick = 0)
     {
         DateTimeOffset? hatchVisit;
         HomeVisit[] visits;
@@ -296,7 +301,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
             ? _exploration : null;
         var options = exploration?.Options;
-        coverage = options?.Scan == true ? exploration!.Coverage() : null;
+        var points = options?.Scan == true ? exploration!.Coverage() : null;
+        bool reuse = priorCoverage?.RunId == state.RunId && priorCoverage.Points == points;
+        coverage = points == null ? null : reuse ? priorCoverage : new CoverageSnapshot(state.RunId, points, tick);
         var live = state.Live;
         var settings = _settings;
         using var frame = _device.Acquire();
@@ -343,7 +350,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
-            Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
+            Explore = options, Coverage = reuse ? null : points,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
             PageCurrent = state.State == RunState.Running && live.PageCurrent(device, Environment.TickCount64, state.PageAfterMs),
@@ -362,6 +369,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 device.Width > 0 && device.Height > 0 ? new GameDisplaySize(device.Width, device.Height) : null,
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Cloud = _cloud is null ? null : CloudStatus(),
+            CloudDelay = DelayStatus(state),
             Logs = logs?.Lines, LogIssues = logs?.Issues, LogSession = logs?.Session, LogFocus = logs?.Focus, Preview = settings.ShowPreview && frame != null ? preview : ""
         };
     }
@@ -396,7 +404,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (_closed || _maintaining) return;
-            _previewRequested = preview && _settings.ShowPreview;
+            _previewRequested = preview && _settings.ShowPreview || _cloud is null && HomeVisitDue;
             if (_previewRequested && !Automating)
             {
                 if (_cloud is null) _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
@@ -425,7 +433,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         ProfileFile(_root, settings.GameLocale == JapaneseClient.Locale, ""), _child, settings.Cloud?.Enabled == true);
 
     private CalibrationCache LoadCalibration(Settings settings) =>
-        CalibrationCache.Load(CalibrationFolder(settings), settings.TurnProfile(), ex => NoteFault(ex));
+        CalibrationCache.Load(CalibrationFolder(settings), settings.TurnProfile(), ex => NoteFault(ex), !_child && settings.Cloud?.Enabled == true);
 
     private void SaveTurn(bool flush = false)
     {
@@ -624,7 +632,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, startClient, true,
                     calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation)
-                    { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
+                    { CloudDelay = NewCloudDelay(), OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
                     cooldowns, (at, until) => SpotCleared(at, map, until));
@@ -639,7 +647,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: cache.Speed, sprint: sprint,
                 fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg,
-                navigation: navigation) { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
+                navigation: navigation) { CloudDelay = patrol || dailyChests || egg ? NewCloudDelay() : null,
+                    OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
             try
             {
                 if (egg) return StartEggs(job, session, target);
@@ -686,6 +695,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (_interactive) throw new DataError("session.hideFirst");
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
             if (revisit && _engine.Active) throw new DataError("settings.running");
+            if (revisit && _cloud is { Ready: false }) throw new DataError("cloud.notConnected");
             if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
                 throw new DataError("settings.running");
             _engine.Stop();
@@ -702,7 +712,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             {
                 lock (_control)
                 {
-                    if (_closed || Environment.TickCount64 < _nextHomeProbe) return [];
+                    if (_closed || _homeSuspended || _interactive || Environment.TickCount64 < _nextHomeProbe) return [];
                     var due = _homeAlarm.DueGroup(DateTimeOffset.UtcNow, generation);
                     if (due.Length > 0) _nextHomeProbe = Environment.TickCount64 + 15000;
                     return due;

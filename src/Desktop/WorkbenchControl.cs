@@ -63,7 +63,10 @@ internal sealed partial class Workbench
                 _engine.Resume();
                 shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
-            else if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart")
+            else if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "cloudDisconnect" ||
+                command == "codexScanStop" && _cloudCommand == "codexScanStart" ||
+                command == "codexFarmStop" && _cloudCommand == "codexFarmStart" ||
+                _cloudCommand == "homeVisit" && command is "settings" or "japaneseClient" or "cloudConnect")
             {
                 _ = _cloudStarting?.CancelAsync();
                 _intent++;

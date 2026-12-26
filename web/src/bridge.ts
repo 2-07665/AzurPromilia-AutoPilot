@@ -122,8 +122,11 @@ function handleMessage({ data }: MessageEvent) {
     window.dispatchEvent(new CustomEvent('apap-hub', { detail: data.value }))
   } else if (data.event === 'controlEpoch') {
     if (Number.isInteger(data.epoch) && (controlEpoch === undefined || data.epoch > controlEpoch)) controlEpoch = data.epoch
-  } else if (data.event === 'tick') receive(data.data)
-  else pending.get(data.id)?.(data)
+  } else if (data.event === 'tick') {
+    receive(data.data)
+    if (data.coverageTick && data.data.coverage && last?.coverage === data.data.coverage)
+      bridge?.postMessage({ coverageAck: data.coverageTick })
+  } else pending.get(data.id)?.(data)
 }
 bridge?.addEventListener('message', handleMessage)
 // Subscribe first on every document load, including reloads before the first tick.

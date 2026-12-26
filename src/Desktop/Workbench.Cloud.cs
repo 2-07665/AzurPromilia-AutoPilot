@@ -21,12 +21,29 @@ internal sealed partial class Workbench
     private const int CloudEnterClickMaxMs = 2500;
     private const int CloudEnterClickPollMs = 50;
     private volatile CloudDevice? _cloud;
+    private volatile CloudDelay? _cloudDelay;
+
+    private CloudDelay? NewCloudDelay() => _cloudDelay =
+        _cloud is { } device && _settings.Cloud is { Enabled: true, DelayCompensation: true } && !_child
+            ? new CloudDelay(() => device.NetworkDelayMs, _calibration.History, device.ProfileDirectory) : null;
+
+    private object? DelayStatus(RunView state)
+    {
+        if (_cloud is not { } device || _settings.Cloud?.DelayCompensation != true) return null;
+        bool tracking = device.Ready && state.State == RunState.Running &&
+            state.Plugin is "patrol" or "farm" or "farm_shiny" or "egg" or "daily-chests";
+        var delay = tracking ? _cloudDelay : null;
+        int? feedbackMs = delay?.Recent == true ? delay.FeedbackMs : null;
+        return new { NetworkMs = device.NetworkDelayMs, Tracking = tracking, FeedbackMs = feedbackMs, Active = feedbackMs.HasValue,
+            Confidence = delay?.Confidence, Eligible = delay?.Eligible, Participated = delay?.Participated,
+            Checks = delay?.Checks, Adjustments = delay?.Adjustments, MotionPercent = delay?.MotionPercent };
+    }
     private int _cloudStatusProbing;
-    private volatile CancellationTokenSource? _cloudStarting;
+    private CancellationTokenSource? _cloudStarting;
+    private string? _cloudCommand;
     private volatile CloudWebHost? _cloudWeb;
     private System.Windows.Controls.Canvas? _cloudLayer;
     private CloudViewPlacement _cloudView;
-    private readonly Lock _cloudViewGate = new();
 
     internal void AttachCloudLayer(System.Windows.Controls.Canvas? layer)
     {
@@ -47,7 +64,8 @@ internal sealed partial class Workbench
     private CloudDevice? CreateCloud(Settings settings)
     {
         if (_child || settings.Cloud is not { Enabled: true } options) return null;
-        var cloud = new CloudDevice(options.ProfileDirectory, start: cancel => StartCloudBrowserAsync(options.ProfileDirectory, cancel));
+        var cloud = new CloudDevice(options.ProfileDirectory, start: cancel => StartCloudBrowserAsync(options.ProfileDirectory, cancel))
+            { SampleNetworkDelay = options.DelayCompensation };
         cloud.CaptureLog += (key, detail) => _log.Add(key, detail);
         return cloud;
     }
@@ -69,6 +87,7 @@ internal sealed partial class Workbench
     // Serialized with start/stop transitions by the settings command's _changes gate.
     private async Task UpdateCloudAsync()
     {
+        _cloudDelay = null;
         var old = _cloud;
         var options = _child ? null : _settings.Cloud;
         if ((old != null) != (options?.Enabled == true) ||
@@ -92,9 +111,12 @@ internal sealed partial class Workbench
             {
                 _deviceBound = false;
                 _sample = null;
-                _homeAlarm.Cancel();
+                // 仅作废旧设备回调，保留已登记的回访。
+                _homeAlarm.NewRun();
+                _cloudView = _cloudView with { Interactive = false };
             }
         }
+        if (_cloud is { } current) current.SampleNetworkDelay = options?.DelayCompensation == true;
         ConfigureLocalDevice();
         if (_cloud is null)
             _local.ConfigureShortcuts(_overlayOptions.ActiveShortcuts, OverlayShortcut);
@@ -111,7 +133,7 @@ internal sealed partial class Workbench
             await host.AttachAsync(() =>
             {
                 _cloudWeb = host;
-                lock (_cloudViewGate) return _cloudView;
+                lock (_control) return _cloudView;
             }, cancel).ConfigureAwait(false);
         }
         catch
@@ -123,12 +145,6 @@ internal sealed partial class Workbench
         if (previous is not null && !ReferenceEquals(previous, host))
             await previous.DisposeAsync().ConfigureAwait(false);
         return host;
-    }
-
-    private void CloudEmergency()
-    {
-        _cloud?.EmergencyRelease();
-        Emergency();
     }
 
     internal object CloudStatus() => CloudStatusSnapshot(null, acquireFrame: false);
@@ -186,15 +202,7 @@ internal sealed partial class Workbench
             PhaseKey = CloudBrowser.Key(phase),
             WaitKey = phase is CloudPhase.Loading or CloudPhase.Unknown ? CloudWaitKey(cloud) : "",
             Profile = cloud?.ProfileDirectory ?? _settings.Cloud?.ProfileDirectory ?? CloudSettings.DefaultProfile,
-            Browser = cloud?.BrowserPath ?? "",
         };
-    }
-
-    internal async Task<object> CloudConnectAsync(CancellationToken cancel)
-    {
-        if (_cloud is null) throw new DataError("cloud.notEnabled");
-        await _cloud.OpenAsync(cancel).ConfigureAwait(false);
-        return await CloudStatusAsync(cancel).ConfigureAwait(false);
     }
 
     internal async Task<object> CloudDisconnectAsync()
@@ -202,6 +210,7 @@ internal sealed partial class Workbench
         if (_cloud is null) return CloudStatus();
         await _cloud.DisconnectAsync().ConfigureAwait(false);
         _cloudWeb = null;
+        lock (_control) _cloudView = _cloudView with { Interactive = false };
         return CloudStatus();
     }
 
@@ -210,24 +219,60 @@ internal sealed partial class Workbench
     internal Task CloudViewAsync(int x, int y, int width, int height, bool interactive, bool muted, bool preview)
     {
         bool mirror = preview && !interactive && width > 0 && height > 0;
-        var placement = mirror
-            ? new CloudViewPlacement(0, 0, 0, 0, false, muted)
-            : new CloudViewPlacement(x, y, width, height, interactive && !Automating && _cloudStarting is null, muted);
+        CloudViewPlacement placement;
+        lock (_control)
+        {
+            interactive = interactive && !Automating && !_closed && _cloud is { Connected: true };
+            if (interactive != _cloudView.Interactive)
+            {
+                if (interactive) InvalidateControl();
+                _cloud?.EmergencyRelease();
+            }
+            _cloudView = placement = mirror
+                ? new CloudViewPlacement(0, 0, 0, 0, false, muted)
+                : new CloudViewPlacement(x, y, width, height, interactive, muted);
+        }
         _cloud?.SetPreview(mirror);
-        lock (_cloudViewGate) _cloudView = placement;
         if (_cloudWeb is { } host) host.Place(placement);
         return Task.CompletedTask;
     }
 
-    private async Task PrepareCloudAsync(int intent, CancellationToken cancel)
+    private async Task PrepareCloudAsync(string command, int intent, CancellationToken cancel)
     {
+        var cloud = _cloud ?? throw new DataError("cloud.notEnabled");
+        bool revisit = command == "homeVisit";
         using var start = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        CloudWebHost? relock;
         lock (_control)
         {
             if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            if (revisit && _cloudView.Interactive) throw new DataError("error.cancelled");
+            relock = _cloudView.Interactive ? _cloudWeb : null;
             _cloudStarting = start;
+            _cloudCommand = command;
         }
-        try { await EnsureCloudReadyAsync(start.Token).ConfigureAwait(false); }
+        try
+        {
+            if (command == "cloudConnect")
+            {
+                await cloud.OpenAsync(start.Token).ConfigureAwait(false);
+                start.Token.ThrowIfCancellationRequested();
+                return;
+            }
+            if (relock is not null)
+                await relock.AttachAsync(() =>
+                {
+                    lock (_control)
+                    {
+                        start.Token.ThrowIfCancellationRequested();
+                        if (_cloudView.Interactive) cloud.EmergencyRelease();
+                        return _cloudView = _cloudView with { Interactive = false };
+                    }
+                }, start.Token).ConfigureAwait(false);
+            if (revisit) start.CancelAfter(3000);
+            await EnsureCloudReadyAsync(cloud, start.Token, revisit).ConfigureAwait(false);
+            start.Token.ThrowIfCancellationRequested();
+        }
         catch (DataError error)
         {
             _log.Add("cloud.phaseProbe", $"prepare failed={error.Key}");
@@ -239,7 +284,11 @@ internal sealed partial class Workbench
         }
         finally
         {
-            lock (_control) _cloudStarting = null;
+            lock (_control)
+            {
+                _cloudStarting = null;
+                _cloudCommand = null;
+            }
         }
     }
 
@@ -253,14 +302,14 @@ internal sealed partial class Workbench
         _ => "cloud.wait.video",
     };
 
-    private async Task EnsureCloudReadyAsync(CancellationToken cancel)
+    private async Task EnsureCloudReadyAsync(CloudDevice cloud, CancellationToken cancel, bool revisit)
     {
-        var cloud = _cloud;
-        if (cloud is null) return;
         _log.Add("cloud.phaseProbe", $"prepare connected={cloud.Connected} phase={cloud.Phase} ready={cloud.Ready}");
         long queueDeadline = Environment.TickCount64 + (long)(CloudBrowser.StartTimeout + CloudBrowser.StreamTimeout).TotalMilliseconds;
-        while (!cloud.Ready)
+        // 回访只观察现有串流，不打开浏览器、进入大厅或选择账号。
+        while (!revisit && !cloud.Ready)
         {
+            cancel.ThrowIfCancellationRequested();
             var phase = await cloud.ConnectAsync(cancel).ConfigureAwait(false);
             if (phase == CloudPhase.Play) break;
             if (phase == CloudPhase.Queue && Environment.TickCount64 < queueDeadline)
@@ -272,6 +321,7 @@ internal sealed partial class Workbench
         }
 
         // A login or queue can outlast the fast sampling window. Wake only once playback is available.
+        cancel.ThrowIfCancellationRequested();
         cloud.PrepareForTask();
         long frameDeadline = Environment.TickCount64 + 12000;
         while (true)
@@ -290,14 +340,13 @@ internal sealed partial class Workbench
                 throw new DataError(cloud.Phase == CloudPhase.Loading ? CloudWaitKey(cloud) : "cloud.frameTimeout");
             await Task.Delay(150, cancel).ConfigureAwait(false);
         }
-        await EnterWorldAsync(cancel).ConfigureAwait(false);
+        await EnterWorldAsync(cloud, cancel, revisit).ConfigureAwait(false);
     }
 
     // 云连接就绪后若停在标题页，用云设备受控点击 startJourney 并等待 ap.world。状态轮询不调用这里。
-    private async Task EnterWorldAsync(CancellationToken cancel)
+    private async Task EnterWorldAsync(CloudDevice cloud, CancellationToken cancel, bool revisit)
     {
-        var cloud = _cloud;
-        if (cloud is null || !cloud.Connected || cloud.Phase != CloudPhase.Play) throw new DataError("cloud.notConnected");
+        if (!cloud.Connected || cloud.Phase != CloudPhase.Play) throw new DataError("cloud.notConnected");
         if (Automating) return;
         var assets = _library.Assets();
         var settings = _settings;
@@ -339,6 +388,7 @@ internal sealed partial class Workbench
             }
             if (scene.Page == "ap.title" || scene.Hits.ContainsKey("startJourney"))
             {
+                if (revisit) break;
                 if (!titleSeen)
                 {
                     titleSeen = true;
@@ -364,12 +414,8 @@ internal sealed partial class Workbench
             if (Environment.TickCount64 >= deadline) break;
             await Task.Delay(CloudEnterPollMs, cancel).ConfigureAwait(false);
         }
-        if (!cloud.Ready) throw new DataError("cloud.phase.unknown");
-        if (titleSeen)
-        {
-            _log.Add("cloud.phaseProbe", $"title timeout clicks={clicks}");
-            throw new DataError("cloud.phase.unknown");
-        }
+        _log.Add("cloud.phaseProbe", $"entry unresolved page={previousPage} clicks={clicks}");
+        throw new DataError("cloud.phase.unknown");
     }
 
     private static async Task CloudClickAsync(CloudDevice cloud, Pixel point, long captureId, CancellationToken cancel)

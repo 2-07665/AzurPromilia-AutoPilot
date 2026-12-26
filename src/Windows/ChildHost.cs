@@ -55,13 +55,26 @@ public sealed class ChildHost : IAsyncDisposable
 
     internal static void RestoreStartup()
     {
+        // Only the post-timeout wait is asynchronous. Keep the handle until confirmed exit.
+        if (!RunRestoreAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult())
+            throw new IOException("session.restoreFailed");
+    }
+
+    static async Task<bool> RunRestoreAsync()
+    {
         using var verified = new VerifiedHost();
         if (HostRunning()) throw new InvalidOperationException("session.busy");
         using var process = Process.Start(new ProcessStartInfo(HostPath, "--restore-startup")
         {
             WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true
         }) ?? throw new IOException("session.hostStart");
-        if (!process.WaitForExit(15000) || process.ExitCode != 0) throw new IOException("session.restoreFailed");
+        if (process.WaitForExit(15000)) return process.ExitCode == 0;
+
+        // Target only this invocation, even if another host starts during cleanup.
+        try { if (!process.HasExited) process.Kill(); }
+        catch (Exception ex) { Trace.TraceError("Startup restore stop: {0}", ex); }
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        return false;
     }
 
     internal static bool HostRunning(int ownPid = 0)

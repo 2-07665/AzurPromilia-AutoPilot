@@ -120,7 +120,7 @@ export type DeviceOptions = {
   input: Record<'keyboard' | 'click' | 'drag' | 'scroll' | 'turn', Channel>
   stopKey: string
 }
-export type CloudSettings = { enabled: boolean; browserPath: string; profileDirectory: string }
+export type CloudSettings = { enabled: boolean; profileDirectory: string; delayCompensation: boolean }
 export type CloudStatus = {
   enabled: boolean
   connected: boolean
@@ -131,7 +131,6 @@ export type CloudStatus = {
   phaseKey: string
   waitKey?: string
   profile: string
-  browser: string
 }
 export type OcrEngine = 'windows' | 'hybrid' | 'onnx'
 export type Settings = {
@@ -145,6 +144,7 @@ export type Settings = {
   gameExe: string
   launcherExe: string
   sessionClean: boolean
+  sessionPads?: boolean
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -255,6 +255,7 @@ export type OverlayOptions = {
 }
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
+  cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
   activeLine?: string
   discoveryRevision?: number
@@ -504,6 +505,9 @@ export interface Commands {
   codexFarmStop: [void, CodexState]
   sessionVolume: [GameVolume | null, GameVolume | null]
   sessionCheck: [void, SessionCheck]
+  sessionPadStatus: [void, string]
+  sessionPadInstall: [void, boolean]
+  sessionPadRestore: [void, boolean]
   sessionElevate: [void, boolean]
   sessionRepair: [void, SessionCheck]
   sessionPrograms: [void, boolean]

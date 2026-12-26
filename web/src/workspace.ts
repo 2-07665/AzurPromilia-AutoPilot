@@ -107,7 +107,7 @@ export function useWorkspaceState() {
       receive(data.snapshot)
       setHome(data)
       if (data.sessionChild) {
-        setSessionLogin(!!data.sessionLogin && data.snapshot.state === 'idle' && !data.snapshot.hatchVisit)
+        setSessionLogin(!!data.sessionLogin && data.snapshot.state === 'idle')
         setPage('session')
       }
       setSelected(preferred(data.routes, data.atlas.id, data.snapshot.routeId, data.preferredRoute))

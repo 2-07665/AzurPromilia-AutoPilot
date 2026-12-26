@@ -279,8 +279,10 @@ internal sealed class CloudWebHost : ICloudBrowser, ICloudPage
             ["returnByValue"] = true,
             ["awaitPromise"] = true,
         };
-        var reply = await SendAsync("Runtime.evaluate", parameters, timeoutMs, cancel).ConfigureAwait(false);
-        if (reply is not { } result) return null;
+        // Surface probes run twice per shot. Only the returned value needs to outlive the reply.
+        using var reply = await CallAsync("Runtime.evaluate", parameters, timeoutMs, cancel).ConfigureAwait(false);
+        var result = reply.RootElement;
+        if (result.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
         if (result.TryGetProperty("exceptionDetails", out var exception))
         {
             string text = Text(exception, "text");

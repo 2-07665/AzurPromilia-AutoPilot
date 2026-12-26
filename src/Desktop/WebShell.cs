@@ -18,6 +18,7 @@ internal sealed partial class Shell
     private Task? _publisher;
     private bool _previewPage;
     private int _pageGeneration;
+    private long _coverageAck;
     private int _pauseSequence;
     internal int PendingCommands { get; private set; }
 
@@ -246,7 +247,7 @@ internal sealed partial class Shell
         var cancel = _closing.Token;
         string? prior = null;
         int generation = -1;
-        WorldPoint[]? sentCoverage = null;
+        Workbench.CoverageSnapshot? sentCoverage = null;
         while (!cancel.IsCancellationRequested)
         {
             try
@@ -259,17 +260,19 @@ internal sealed partial class Shell
                     prior = null;
                     sentCoverage = null;
                 }
-                WorldPoint[]? coverage = null;
-                string? payload = _remote != null ? await _remote.Ask("tick", new { preview, paint, fullLogs = prior == null }) : await Task.Run(() =>
+                if (prior == null) _coverageAck = 0;
+                Workbench.CoverageSnapshot? coverage = null;
+                string? payload = _remote != null ? await _remote.Ask("tick", new { preview, paint, fullLogs = prior == null, coverageAck = _coverageAck }) : await Task.Run(() =>
                 {
                     _workspace!.PreviewRequested = preview;
                     if (!paint) return null;
                     var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage, prior == null);
                     return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
                 }, cancel);
-                if (!string.IsNullOrEmpty(payload) && payload != prior && !cancel.IsCancellationRequested && _ready && generation == _pageGeneration)
+                if (!string.IsNullOrEmpty(payload) && payload != prior && !cancel.IsCancellationRequested &&
+                    _ready && generation == _pageGeneration && _web?.CoreWebView2 is { } core)
                 {
-                    _web?.CoreWebView2?.PostWebMessageAsJson(payload);
+                    core.PostWebMessageAsJson(payload);
                     prior = payload;
                     sentCoverage = coverage;
                 }
@@ -281,6 +284,7 @@ internal sealed partial class Shell
                 if (!cancel.IsCancellationRequested)
                 {
                     prior = null;
+                    sentCoverage = null;
                     _workspace?.NoteFault(error);
                     try { await Task.Delay(850, cancel); }
                     catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
@@ -382,6 +386,11 @@ internal sealed partial class Shell
         {
             using var doc = JsonDocument.Parse(json, new() { MaxDepth = 48 });
             var message = doc.RootElement;
+            if (message.TryGetProperty("coverageAck", out var ack))
+            {
+                _coverageAck = ack.GetInt64();
+                return;
+            }
             if (message.TryGetProperty("controlReady", out _))
             {
                 SendEpoch();

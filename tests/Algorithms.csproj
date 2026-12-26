@@ -6,6 +6,7 @@
     <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightAltitude.cs" Link="FlightAltitude.cs"/>
     <Compile Include="../src/Windows/SessionCompatibility.cs" Link="SessionCompatibility.cs"/>
+    <Compile Include="../src/Windows/PadRules.cs" Link="PadRules.cs"/>
     <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
     <Compile Include="../src/Windows/ChildDialogRule.cs" Link="ChildDialogRule.cs"/>
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
@@ -61,6 +62,11 @@
     <Compile Include="../src/Games/AzurPromilia/OverlayEdge.cs" Link="OverlayEdge.cs"/>
     <Compile Include="../src/Desktop/CalibrationCache.cs" Link="CalibrationCache.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TurnCalibration.cs" Link="TurnCalibration.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudDelay.cs" Link="CloudDelay.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudMotion.cs" Link="CloudMotion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudBraking.cs" Link="CloudBraking.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudDecisions.cs" Link="CloudDecisions.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudApproach.cs" Link="CloudApproach.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CameraBearing.cs" Link="CameraBearing.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CameraQuality.cs" Link="CameraQuality.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MouseCourse.cs" Link="MouseCourse.cs"/>

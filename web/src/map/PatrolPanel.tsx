@@ -32,7 +32,7 @@ export function LiveProgress() {
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
     {review && !manual && <div role="status">{t(data.status)}</div>}
-    <Progress data={data} view={data.plugin === 'patrol' ? 'patrol' : 'full'} />
+    <Progress data={data} view={data.plugin === 'patrol' || data.plugin === 'daily-chests' ? 'patrol' : 'full'} />
     <RemainingPatrol data={data} />
     <details><summary>{t('task.currentFrame')}</summary><Frame snapshot={data} /></details>
   </div>

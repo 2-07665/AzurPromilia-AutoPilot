@@ -523,7 +523,7 @@ internal sealed partial class Workbench
             if (command is "start" or "explore")
                 await _engine.WhenStopped(retiringOnly: true).WaitAsync(TimeSpan.FromSeconds(5), cancel).ConfigureAwait(false);
             if (_cloud is not null && command is ("start" or "explore" or "codexScanStart" or "codexFarmStart"))
-                await PrepareCloudAsync(intent, cancel).ConfigureAwait(false);
+                await PrepareCloudAsync(command, intent, cancel).ConfigureAwait(false);
             switch (command)
             {
                 case "codexScanStart": return StartCodex(false, intent);
@@ -555,7 +555,9 @@ internal sealed partial class Workbench
                 case "resetTurn":
                     ResetTurn();
                     return Snapshot(false);
-                case "cloudConnect": return await CloudConnectAsync(cancel).ConfigureAwait(false);
+                case "cloudConnect":
+                    await PrepareCloudAsync(command, intent, cancel).ConfigureAwait(false);
+                    return await CloudStatusAsync(cancel).ConfigureAwait(false);
                 case "cloudDisconnect": return await CloudDisconnectAsync().ConfigureAwait(false);
                 case "settings":
                     var next = Body<Settings>(body.GetProperty("settings"));

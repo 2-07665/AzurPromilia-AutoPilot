@@ -50,7 +50,7 @@ public sealed partial class TimedFlight : IRouteTravel
         _position = new Positioning(game);
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
-        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator };
+        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator, Delay = game.CloudDelay };
         _movement.OnRelease = at => _vertical.StopPulse(at);
         _height = new(game.Speed);
         if (route.Flight)
@@ -141,6 +141,7 @@ public sealed partial class TimedFlight : IRouteTravel
 
     public async ValueTask<Arrival> AdvanceAsync(Frame? frame, RunContext run, CancellationToken token)
     {
+        if (_game.ReusedTravelFrame(frame, run)) return Arrival.Approaching;
         var target = _target!;
         var scene = await _game.ObserveAsync(frame, run, token, position: _return?.Pin == null ? _position : null,
             readingPin: _return?.Pin?.OnMap == true,
@@ -200,6 +201,7 @@ public sealed partial class TimedFlight : IRouteTravel
             return _return?.Point != null ? _return.Review(run, "location") : Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
+            _movement.FreezePrediction(frame.CapturedMs);
             // Relocation owns the map round trip. Its transition frames must not reset the
             // search seed and retry count through Reobserve on the next discontinuity.
             if (_position.InMap) _wasControlling = false;
@@ -323,7 +325,10 @@ public sealed partial class TimedFlight : IRouteTravel
         _movement.FlightZ = !_vertical.Pending && _movement.LastClimb == null ? EstimatedZ : null;
         _movement.AllowClimb = _movement.FlightZ.HasValue && _game.Settings.CalibrateFlight &&
             _game.Pin != null && !_return!.Retained && !scene.InCombat;
-        var result = _movement.Advance(frame, scene, target, here, _canContinue && !movingHold, run, token);
+        bool through = _canContinue && !movingHold;
+        var result = _movement.Advance(frame, scene, target, here, through, run, token,
+            nextPass: through && !_localStop && !_lastPoint && !_vertical.Pending && _movement.Delay != null
+                ? CloudApproach.Next(_route, _index) : null);
         if (movingHold)
         {
             long now = run.NowMs;
