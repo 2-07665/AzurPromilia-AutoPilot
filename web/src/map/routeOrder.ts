@@ -1,9 +1,10 @@
 import type { Summary } from '../model'
 
-export function clearSelection(routes: Summary[], checked: string[], hidden: string[], previewId: string) {
-  const selected = new Set([...checked, previewId])
-  const spatial = routes.filter(row => row.spatialVersion && selected.has(row.id)).map(row => row.id)
-  return { checked: [], hidden: [...new Set([...hidden, ...spatial])] }
+// 旧版清空勾选时会把 XYZ 线路写入隐藏名单，和手动隐藏无法区分。
+export function restorePatrolHidden(routes: Summary[], hidden: string[], manualVisibility?: boolean) {
+  if (manualVisibility || !hidden.length) return hidden
+  const spatial = new Set(routes.filter(row => row.spatialVersion).map(row => row.id))
+  return hidden.filter(id => !spatial.has(id))
 }
 
 export function sortedRoutes(rows: Summary[], order: string[] = []) {

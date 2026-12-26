@@ -87,7 +87,7 @@ export function usePatrol(home?: Home) {
     return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume, category: 'daily' }))
   }
   function clear() {
-    list.clear(previewId)
+    list.clear()
     preview('')
   }
   return { ...list, previewId, preview, jobs, clear, canClear: list.hasSelection || !!previewId,
