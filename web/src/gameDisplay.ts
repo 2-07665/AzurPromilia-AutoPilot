@@ -6,7 +6,8 @@ export function gameDisplay(child: boolean, cloud: boolean, size?: GameDisplaySi
     return { mode, resolution: '', warning: '' }
   const { width, height } = size
   const small = width < 1280 || height < 720
-  const ratio = width * 9 !== height * 16
+  // A scaled game window can round its client height by one physical pixel.
+  const ratio = Math.abs(height - width * 9 / 16) > 1
   const warning = small && ratio ? 'display.both' : small ? 'display.small' : ratio ? 'display.ratio' : ''
   return { mode, resolution: `${width}×${height}`, warning }
 }
