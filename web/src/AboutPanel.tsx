@@ -57,11 +57,20 @@ export default function AboutPanel({ appearance }: { appearance: Appearance }) {
         <p>{t('about.scope')}</p>
         <p>{t('about.method')}</p>
         <p>{t('about.risk')}</p>
+        <p>{t('about.privacy')}</p>
       </div>
       <div className="panel-section about-text">
         <h2>{t('about.credits')}</h2>
+        <p>{t('about.copyright')}</p>
         <p>{t('about.source')}</p>
-        <p>{t('about.data')}</p>
+        <p className="about-sources">
+          <span>{t('about.data')}</span>
+          {(['bwiki', 'promilia'] as const).map(target => child
+            ? <span key={target}>{t('about.' + target)}</span>
+            : <button key={target} className="link" disabled={busy} onClick={() => open(target)}>
+                {t('about.' + target)}<ArrowUpRight size={14} />
+              </button>)}
+        </p>
         <p>{t('about.thanks')}</p>
         <div className="about-links">
           {child ? <small>{t('about.license')}</small> : <button className="link" disabled={busy} onClick={() => open('license')}>

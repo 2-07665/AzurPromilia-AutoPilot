@@ -276,6 +276,8 @@ internal sealed partial class Workbench
                     "issues" => AppUpdate.Repository + "/issues",
                     "group" => "https://qm.qq.com/q/CRAQ5MlAXK",
                     "license" => AppUpdate.Repository + "/blob/NEXT-main/LICENSE",
+                    "bwiki" => "https://wiki.biligame.com/ap/",
+                    "promilia" => "https://promilia.wiki/",
                     _ => throw new DataError("error.command")
                 };
                 using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)

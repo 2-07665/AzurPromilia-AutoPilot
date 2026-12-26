@@ -509,7 +509,7 @@ export interface Commands {
     { action: 'show'; leftPx: number; topPx: number; rightPx: number; bottomPx: number; radiusPx: number; theme: object }, boolean]
   desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
-  openAboutLink: [{ target: 'project' | 'issues' | 'group' | 'license' }, boolean]
+  openAboutLink: [{ target: 'project' | 'issues' | 'group' | 'license' | 'bwiki' | 'promilia' }, boolean]
   eggPlan: [{ mapId: string; targets?: string[]; nestId?: string; takenAt?: string }, EggPreview]
   eggSkip: [{ runId: number; id: string }, boolean]
   eggPhotos: [{ names: string[] }, Record<string, EggPhoto>]
