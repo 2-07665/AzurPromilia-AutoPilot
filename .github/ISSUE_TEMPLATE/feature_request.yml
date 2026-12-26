@@ -1,0 +1,23 @@
+name: 功能建议（APAP NEXT）
+description: 提出新功能想法、体验优化或线路/工具增强建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 当前遇到的痛点或场景
+      description: 描述在什么使用场景下需要这个功能
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      description: 你希望工作台如何交互或处理？
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充说明或参考截图
+      description: 如有替代方案、参考设计或边界情况，请一并补充
