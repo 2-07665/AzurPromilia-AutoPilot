@@ -655,6 +655,12 @@ internal sealed partial class Workbench
                 case "reviewDiscovery":
                     return _journal.ReviewDiscovery(body.GetProperty("id").GetInt64(), ReadString(body, "mapId"),
                         ReadString(body, "state"));
+                case "reviewPatrolDiscoveries":
+                    if (_engine.Active) throw new DataError("settings.running");
+                    await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
+                    var reviewed = await ReviewPatrolBatch(body.GetProperty("id").GetInt64(), cancel).ConfigureAwait(false);
+                    if (reviewed.Failed) throw new DataError("history.reviewFailed");
+                    return reviewed;
                 case "deleteMark":
                     return _journal.DeleteMark(body.GetProperty("id").GetInt64());
                 case "resolveLine":

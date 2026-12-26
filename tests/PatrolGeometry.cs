@@ -177,5 +177,134 @@ internal static partial class Program
             !Combined(near, [.. bearings, At(900, 52, 100, Mark("rim", -69, 0, special))], rim) &&
             !Combined(near.Select(s => Seen((int)s.CapturedMs, s.Position.X - 10, "a", 100)).ToArray(), bearings, rim),
             "consistent bearings and a shared 60 metre observation area required for an outer-ring estimate");
+
+        var distant = rim with { Item = rim.Item with { Source = a.Item.Source, Position = new(175, 100) } };
+        var weak = bearings.Select(s => s with { Marks = [s.Marks[0] with { Score = .62, InWorld = true }] }).ToArray();
+        var approval = At(3500, 49, 100) with { Approved = ["rim"] };
+        Check(Combined(near, [.. weak, approval], distant) && !Combined(near, weak, distant) &&
+            !Combined(near, [.. weak, approval with { DuringSwitch = true }], distant) &&
+            !Combined(near, [.. weak.Select(s => s with { WorldSpecials = 2 }), approval], distant) &&
+            !Combined(near, [.. weak.Select(s => s with { Marks = [s.Marks[0] with { InWorld = false }] }), approval], distant),
+            "one-pass count uses the measured location and only corroborated low-score bearings of the approved track");
+        var duplicate = At(900, 50, 100, Mark("rim", 69, 0, special), Mark("extra", 68, 1, special));
+        Check(!Combined(near, [.. bearings, duplicate], distant) &&
+            !Combined(near, [.. bearings, At(900, 50, 100, Mark("rim", 69, 0, special) with { Range = 35 })], distant),
+            "a second icon on the bearing or an incompatible slant range prevents absorption");
+        var siteRay = distant with { Quality = 50, Item = distant.Item with { Position = new(109, 100) },
+            Proof = distant.Proof! with { Estimate = new(new(109, 100), new(109, 100)) } };
+        Check(Combined(near, bearings, siteRay) && !Combined(near, bearings[..1], siteRay),
+            "a catalog-only outer-ring position still needs independent bearings");
+        var intersection = a with { Quality = 105, Proof = new("a", [], 0, 600, null, null) };
+        var views = new[] { At(0, 50, 100, Mark("a", 69, 0, special)),
+            At(300, 60, 70, Mark("a", 56, 42, special)), At(600, 100, 50, Mark("a", 0, 69, special)) };
+        var review = new PatrolSpecialReview(atlas);
+        review.Add(a.Item.Source, .5, views.Concat(bearings));
+        var links = new Dictionary<long, long>();
+        review.MatchMap([intersection, distant], links, default);
+        Check(links.GetValueOrDefault(distant.Item.Id) == a.Item.Id,
+            "a uniquely triangulated track from the same route can explain a later bearing");
+        var rival = a with { Item = a.Item with { Id = 13, Position = new(120, 100) },
+            Proof = new("rival", [], 0, 600, new(120, 100), new(120, 100)) };
+        review.Add(a.Item.Source, .5, [Seen(800, 94, "rival", 120)]);
+        links.Clear();
+        review.MatchMap([intersection, rival, distant], links, default);
+        Check(!links.ContainsKey(distant.Item.Id), "two possible anchors keep the bearing independent");
+        var separated = new PatrolSurvey(atlas, .5, []);
+        foreach (var sample in near) separated.Add(sample);
+        for (int i = 0; i < 3; i++)
+            separated.Add(At(2000 + 300 * i, 45 + 2 * i, 100,
+                Mark("short", 69, 0, special, true) with { Range = 32, Verified = true }));
+        Check(separated.Solve().Count(f => f.Kind == special) == 2,
+            "the first route join also respects repeated distance conflicts");
+        SpecialContinuationGeometry();
+    }
+
+    private static void SpecialContinuationGeometry()
+    {
+        const string special = "discovery.special", source = "patrol:17";
+        var atlas = new AtlasInfo("felis");
+        double scale = .5, unit = atlas.UnitsPerMeter;
+        var habitat = new WorldPoint(100, 100);
+        var creature = new WorldPoint(100 + 24 * unit, 100);
+        KiboSite[] sites = [Site("habitat", habitat.X)];
+        PatrolSample Seen(int at, double x, double y, string track, WorldPoint point, int? range = null)
+        {
+            var origin = new WorldPoint(100 + x * unit, 100 + y * unit);
+            var mark = new PatrolMark(track, special, (point.X - origin.X) / scale, (point.Y - origin.Y) / scale,
+                .8, true, true) { Range = range };
+            return new(at, DateTimeOffset.UnixEpoch.AddMilliseconds(at), origin, .8, 0, null, [mark], WorldSpecials: 1);
+        }
+        PatrolSample[] readings = [Seen(100, -42.5, 0, "spawn", habitat, 53), Seen(400, -44, 0, "spawn", habitat, 52),
+            Seen(1000, 6, -20, "spawn", habitat), Seen(1300, 8.5, -20, "spawn", habitat), Seen(1600, 11, -20, "spawn", habitat),
+            Seen(1837, 13.5, -20, "loaded", creature), Seen(2100, 16, -20, "loaded", creature), Seen(2400, 18, -20, "loaded", creature),
+            Seen(4000, 65, 0, "loaded", creature, 54), Seen(4200, 67, 0, "loaded", creature, 55)];
+        var patrol = new PatrolSurvey(atlas, scale, sites);
+        foreach (var reading in readings) patrol.Add(reading);
+        var fixes = patrol.Solve();
+        var links = patrol.MatchSpecialContinuations(fixes, patrol.Samples);
+        Check(fixes.Count == 2 && links.GetValueOrDefault("spawn") == "loaded",
+            "a measured discontinuity keeps both fixes and associates their independently valid ranges");
+
+        var live = new PatrolSurvey(atlas, scale, sites);
+        foreach (var reading in readings.Take(5)) live.Add(reading);
+        PatrolSample Reviewing(PatrolSample sample) => sample with
+        {
+            Reviewing = true,
+            Marks = [sample.Marks[0] with { Verified = false }]
+        };
+        Check(live.Add(Reviewing(readings[5])).Count == 0,
+            "an unresolved handoff retains the previous pin");
+        var preview = live.Add(Reviewing(readings[6]));
+        Check(preview is [{ Proof: { Track: "loaded", Aliases: ["spawn"] } }],
+            "a reversible live handoff uses the earlier accepted track before the new range becomes available");
+        var divided = live.Add(readings[7] with { WorldSpecials = 2, Reviewing = true });
+        Check(divided is [{ Proof: { Track: "loaded", Aliases: null, Peers: ["spawn"] }, RefreshPreview: true }],
+            "two world markers restore the earlier preview");
+
+        PatrolSample Rim(int ms, WorldPoint origin, string track, WorldPoint point, int? range = null)
+        {
+            double dx = point.X - origin.X, dy = point.Y - origin.Y;
+            double factor = 70 / double.Hypot(dx, dy);
+            return new(ms, DateTimeOffset.UnixEpoch.AddMilliseconds(ms), origin, .8, 0, null,
+                [new(track, special, dx * factor, dy * factor, .8, true, true) { Range = range }], WorldSpecials: 1);
+        }
+        var entityRim = Rim(4100, new(136, 55), "loaded", creature, 60);
+        var habitatRim = Rim(4321, new(137, 55), "spawn", habitat);
+        Check(patrol.MatchSpecialContinuations(fixes, [.. readings.Take(8), entityRim, habitatRim])
+            .GetValueOrDefault("spawn") == "loaded" &&
+            patrol.MatchSpecialContinuations(fixes, [.. readings.Take(8), entityRim,
+                Rim(4321, new(137, 55), "spawn", creature)]).Count == 0,
+            "a single discriminating range needs an independently supported return to the habitat bearing");
+
+        var noise = readings[5] with { WorldSpecials = 2 };
+        var doubleIcon = readings[5] with { Marks = [.. readings[5].Marks, Seen(1837, 13.5, -20, "jpeg", habitat).Marks[0]] };
+        var waiting = new Dictionary<string, string>();
+        var noEntityRange = readings.Select((s, i) => i < 8 ? s : s with { Marks = [s.Marks[0] with { Range = null }] }).ToArray();
+        Check(patrol.MatchSpecialContinuations(fixes, noEntityRange, waiting).Count == 0 && waiting.Count == 1 &&
+            waiting.GetValueOrDefault("loaded") == "spawn", "an independently located successor with missing range stays pending");
+        waiting.Clear();
+        var distinct = new List<(string Earlier, string Later)>();
+        Check(patrol.MatchSpecialContinuations(fixes, noEntityRange.Select((s, i) => i == 5 ? doubleIcon : s), waiting, distinct).Count == 0 &&
+            waiting.Count == 0 && distinct is [("spawn", "loaded")], "retain co-visible conflicts even when the successor has no range");
+        Check(patrol.MatchSpecialContinuations(fixes, noEntityRange.Select((s, i) => i < 5 ? s : s with { Segment = 1 }), waiting).Count == 0 &&
+            waiting.Count == 0, "a position reset cannot defer the confirmation of a new target");
+        var archived = fixes.Select((fix, index) => new DiscoveryMeasurement(
+            new(index + 1, fix.Time, fix.Kind, fix.Position, atlas.Id, source, fix.Detail), fix.Quality, fix.Proof)
+            { ContinuationAnchor = fix.Proof.Track == "spawn" ? 2 : null }).ToArray();
+        bool Conflicts(PatrolSample conflicting)
+        {
+            var review = new PatrolSpecialReview(atlas, sites);
+            review.Add(source, scale, readings.Select((reading, index) => index == 5 ? conflicting : reading));
+            var split = new HashSet<long>();
+            return review.MatchContinuations(archived, split, default).Count == 0 && split.SetEquals([1L]);
+        }
+        Check(Conflicts(noise) && Conflicts(doubleIcon) && !Conflicts(doubleIcon with { DuringSwitch = true }),
+            "simultaneous world or replayed minimap targets invalidate an earlier association, switch frames cannot");
+        Check(patrol.MatchSpecialContinuations(fixes, readings.Select((s, i) => i < 8 ? s :
+            s with { Marks = [s.Marks[0] with { Range = 30 }] })).Count == 0 &&
+            patrol.MatchSpecialContinuations(fixes, readings.Select((s, i) => i is 3 or 4 ? s with { Marks = [] } : s)).Count == 0 &&
+            new PatrolSurvey(atlas, scale, [.. sites, Site("rival", creature.X)])
+                .MatchSpecialContinuations(fixes, readings).Count == 0,
+            "distance conflict, a position reset, an unseen handoff or a competing habitat leave the two targets independent");
     }
 }
