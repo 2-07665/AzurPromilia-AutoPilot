@@ -8,7 +8,7 @@ import { usePointAnchor } from './PointCard'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
 import type { Atlas, LineEvent, Route } from '../model'
 import { useWorkspace } from '../workspace'
-import { discoverySymbol } from './DiscoveryPins'
+import { discoveryDiameter, discoverySymbol } from './DiscoveryPins'
 import { shinyLines } from './shinyLines'
 import { t, time } from '../text'
 import { drawLimits, drawPlan, fitPoints, latLng, pin, symbol, routeShape, useGroup, type Layers } from './Drawing'
@@ -68,7 +68,7 @@ export function FarmShinyDrawing({ map, atlas, layers, records, hovered, activeL
           if (!event.position) continue
           const title = t('wf.foundOn', { line: line.name, time: time(event.time, true), channel: t(event.note) })
           pin(group, event.position, discoverySymbol('special', true), title,
-            { interactive: true, keyboard: true, bubblingMouseEvents: false, zIndexOffset: 920, riseOnHover: true }, 32)
+            { interactive: true, keyboard: true, bubblingMouseEvents: false, zIndexOffset: 920, riseOnHover: true }, discoveryDiameter)
             .on('click', () => select(event.id))
         }
         if (line.id !== routeId && !layers.otherRoutes) continue
