@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.JapaneseClient;
 using Apap.Windows;
@@ -31,12 +32,30 @@ internal sealed partial class Workbench
         }
     }
 
-    private static Settings ReadProfile(string path, bool japanese)
+    private Settings ReadProfile(string path, bool japanese)
     {
-        var profile = ReadSettings(JsonFile.Read<Settings>(path));
+        string original = File.ReadAllText(path);
+        var profile = ReadSettings(JsonSerializer.Deserialize<Settings>(original, JsonFile.Options) ?? throw new DataError("error.json"));
         if (profile.LauncherExe.Length == 0 && Path.GetFileName(profile.GameExe).Equals("launcher.exe", StringComparison.OrdinalIgnoreCase))
             profile = profile with { LauncherExe = profile.GameExe, GameExe = "", AutoRestart = false };
         if ((profile.GameLocale == JapaneseClient.Locale) != japanese) throw new DataError("settings.locale");
+        if (profile.PpOcrV6Migrated) return profile;
+
+        // Only patch the two OCR fields. Normalization may also change unrelated legacy settings.
+        profile = profile with { OcrEngine = Settings.Defaults().OcrEngine, PpOcrV6Migrated = true };
+        try
+        {
+            var saved = JsonSerializer.Deserialize<JsonObject>(original, JsonFile.Options)!;
+            saved["ocrEngine"] = profile.OcrEngine;
+            saved["ppOcrV6Migrated"] = true;
+            string json = saved.ToJsonString(new JsonSerializerOptions(JsonFile.Options) { WriteIndented = true });
+            JsonFile.SaveSerialized(path, json, original);
+            _log.Add("settings.ocrMigrated", profile.GameLocale);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError or ArgumentException)
+        {
+            _log.Add("settings.ocrMigrationFailed", RecentLog.ExceptionDetail(ex));
+        }
         return profile;
     }
 

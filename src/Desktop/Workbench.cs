@@ -761,7 +761,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private async Task<Settings> SaveSettingsAsync(Settings candidate, CancellationToken cancel)
     {
         if (Automating) throw new DataError("settings.running");
-        var next = ReadSettings(candidate);
+        var next = ReadSettings(candidate) with { PpOcrV6Migrated = true };
         if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (!_child) GameDevice.CheckShortcuts(_overlayOptions.Shortcuts, next.Device.StopKey);
         if (next.Cloud?.Enabled != true && next.AutoRestart && !GameDevice.IsClientPath(next.GameExe))

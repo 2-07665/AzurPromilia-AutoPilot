@@ -19,12 +19,14 @@ public sealed record Settings(
 {
     public bool UsePatrolDenoise(bool child) => child ? ChildPatrolDenoise : PatrolDenoise;
 
+    public bool PpOcrV6Migrated { get; init; }
+
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
 
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
-        GameBindings.Defaults());
+        GameBindings.Defaults()) { PpOcrV6Migrated = true };
 
     public Settings Normalize()
     {
