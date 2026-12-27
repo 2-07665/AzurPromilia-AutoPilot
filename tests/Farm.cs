@@ -388,9 +388,9 @@ internal static partial class Program
             FarmGuard.Target(false, false, 4, 1600) == TargetState.Clear &&
             FarmGuard.Target(true, false, 4, 1600) == TargetState.Visible,
             "clear requires sustained absence over different observations and a returning bar wins");
-        Check(!FarmGuard.Cast(false, 20000, 8000) && !FarmGuard.Cast(null, 7999, 8000) &&
-            FarmGuard.Cast(null, 8000, 8000) && !FarmGuard.Cast(true, 650, 8000) && FarmGuard.Cast(true, 1200, 8000),
-            "a dark skill stays blocked, an unreadable one has a bounded fallback and a lit ring is debounced");
+        Check(FarmGuard.Skill(false, null, false) == "attack" && FarmGuard.Skill(null, null, false) == "attack" &&
+            FarmGuard.Skill(true, true, true) == "attack" && FarmGuard.Skill(true, false, false) == "E" &&
+            FarmGuard.Skill(true, true, false) == "R", "S requires a lit icon and weaves basics during recovery");
         Check(Enumerable.Range(1, 30).Count(n => FarmGuard.Nudge(n, n * 50, false, false, true, n * 50 + 50)) == 1 &&
             !FarmGuard.Nudge(8, 1800, false, false, true, 1800) && !FarmGuard.Nudge(8, 900, true, false, true, 1000) &&
             !FarmGuard.Nudge(8, 900, false, true, true, 1000), "only one short nudge before prolonged loss, never in map or combat");

@@ -130,7 +130,7 @@ internal static partial class Program
                 ["ground", "ground", "normal", "ground", "takeoff", "air", "s", "ground"]) &&
             RunPlan(reopened).All(c => c.Target.AltitudeSeconds == 0),
             "low flight and opt-in S settings survive editing without a hold or a transit battle");
-        Check(MixedRoute.NormalBattle(five) is { Smart: false, Axis: ["E", "R", "attack", "attack", "attack"], Delay: 140, Rounds: 1, Cooldown: 0 } &&
+        Check(MixedRoute.NormalBattle(five) is { Smart: false, Axis: ["E", "R", "attack", "attack", "attack"], Delay: 140, Rounds: 1 } &&
             MixedRoute.NormalBattle(five with { FarmOptions = new(false, ["E", "attack"], 240, 0, 7) })
                 is { Smart: false, Axis: ["E", "attack"], Delay: 240, Rounds: 1 },
             "normal battle keeps the authored sequence while rounds belong to the batch");

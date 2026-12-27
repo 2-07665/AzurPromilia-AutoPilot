@@ -25,7 +25,6 @@ const patrolSwitches = [
   ['patrolDenoise', 'patrolDenoiseHelp'],
   ['childPatrolDenoise', 'patrolDenoiseHelp'],
   ['calibrateFlight', 'calibrateHelp'],
-  ['healBetweenBosses', 'healBetweenBossesHelp'],
   ['travelSprint', 'travelSprintHelp'],
   ['rejoinFlight', 'rejoinHelp'],
   ['switchParty', 'switchHelp'],

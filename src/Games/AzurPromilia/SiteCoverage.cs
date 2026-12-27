@@ -6,6 +6,7 @@ namespace Apap.Games.AzurPromilia;
 // its own circle, never the whole leg. Keep only unvisited sites in the grid.
 public sealed class SiteCoverage
 {
+    public const int WalkingMeters = 35;
     private readonly double _units;
     private readonly double _cell;
     private readonly Dictionary<(int X, int Y), List<KiboSite>> _remaining = [];
@@ -30,12 +31,13 @@ public sealed class SiteCoverage
 
     private int Cell(double x) => (int)Math.Floor(x / _cell);
 
-    public void Add(long run, string plugin, TrackPoint point, int scanMeters)
+    public void Add(long run, string plugin, TrackPoint point)
     {
         int radius = plugin switch
         {
+            "farm" or "farm_shiny" when point.ScanMeters == WalkingMeters => WalkingMeters,
             "patrol" or "farm" or "farm_shiny" => 78,
-            "explore" when scanMeters is 60 or 90 => scanMeters,
+            "explore" when point.ScanMeters is 60 or 90 => point.ScanMeters,
             _ => 0
         };
         if (radius == 0) return;
@@ -43,7 +45,7 @@ public sealed class SiteCoverage
         var start = _run == run && radius == _radius && end.DistanceTo(_last) <= 30 ? _last : end;
         (_run, _last, _radius) = (run, end, radius);
         double band = radius * _units;
-        double reach = point.Pulse ? Math.Max(85 * _units, band) : band;
+        double reach = point.Pulse && radius != WalkingMeters ? Math.Max(85 * _units, band) : band;
         int right = Cell(Math.Max(start.X, end.X) + reach), bottom = Cell(Math.Max(start.Y, end.Y) + reach);
         for (int x = Cell(Math.Min(start.X, end.X) - reach); x <= right; x++)
         for (int y = Cell(Math.Min(start.Y, end.Y) - reach); y <= bottom; y++)

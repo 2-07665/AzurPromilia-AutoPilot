@@ -12,7 +12,6 @@ internal sealed class BossCamp(Waypoint anchor, WorldPoint site, string subject,
     public string Subject => subject;
     public int End => end;
     public bool Reached { get; set; }
-    public bool FreshKill { get; set; }
     public int Kills;
     public int Turns;
     public long NextProbe;

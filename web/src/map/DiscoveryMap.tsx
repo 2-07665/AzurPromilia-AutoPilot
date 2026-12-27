@@ -23,6 +23,7 @@ import { MarkDialog } from './MapCanvas'
 import { displayPoint, type KiboSite } from '../kibo'
 import { useCatalog, KiboSites, useKibo } from './KiboCatalog'
 import { DiscoveryDetail } from './KiboDetail'
+import { FarmThumbnail } from './FarmEvidence'
 import { EggReceiptLink, PointCard, ReviewButtons, usePointCard } from './PointCard'
 import { hasSavedView, useAtlasMap } from './useAtlasMap'
 import './discovery.css'
@@ -62,14 +63,20 @@ function MapView({ atlas, switchTo, source, setSource }: {
   const [confirmClear, setConfirmClear] = useState(false)
   const shownKinds = categories.filter(kind => source !== 'farm' || kind !== 'manual')
   const prefs = useMapLayers('discover')
-  const { layers, set: setLayers } = prefs
+  const [showRecords, setShowRecords] = useState(!!discoveryTarget.records)
+  const layers = useMemo(() => showRecords && source === 'farm' && !prefs.layers.farmShiny
+    ? { ...prefs.layers, farmShiny: true } : prefs.layers, [prefs.layers, source, showRecords])
+  function setLayers(next: typeof layers) {
+    setShowRecords(false)
+    prefs.set(next)
+  }
   const [reveal, setReveal] = useState<number>()
   const [category, setCategory] = useState<CategoryFilter>('all')
   const [menu, setMenu] = useState<'layers' | ExploreMenu>()
   const [panel, open] = useState(true)
   const [selected, select] = useState<number>()
   const [details, expand] = useState<number>()
-  const [review, setReview] = useState<ReviewFilter>('pending')
+  const [review, setReview] = useState<ReviewFilter>(discoveryTarget.records ? 'all' : 'pending')
   const catalog = useCatalog(useKibo(atlas.id), layers, 'discover')
   const [marking, mark] = useState(false)
   const [position, setPosition] = useState<Point>()
@@ -307,7 +314,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
         <div className="fill" />
         {source === 'patrol' && <IconButton icon={MapPinPlus} className="float" label={t('map.mark')} active={marking}
           onClick={() => { setFollow(false); mark(!marking); setMenu(undefined) }} />}
-        <LayerMenu prefs={prefs} open={menu === 'layers'} toggle={() => setMenu(menu === 'layers' ? undefined : 'layers')} catalog={catalog} choose={chooseSite} source={source}/>
+        <LayerMenu prefs={{ ...prefs, layers, set: setLayers }} open={menu === 'layers'} toggle={() => setMenu(menu === 'layers' ? undefined : 'layers')} catalog={catalog} choose={chooseSite} source={source}/>
         <IconButton icon={panel ? PanelRightClose : PanelRightOpen} className="float"
           label={t(panel ? 'find.collapse' : 'find.expand')} onClick={() => { open(!panel); setMenu(undefined) }} />
       </div>
@@ -390,8 +397,12 @@ function MapView({ atlas, switchTo, source, setSource }: {
                       <button type="button" className="finding-toggle line" aria-expanded={expanded}
                         onClick={() => toggleRow(item)}>{title}</button>
                       {item.eggThief && <EggReceiptLink item={item} className="egg-source"/>}
-                      <small className="line">{itemSubtitle(item, kind, relief, allDates)}</small>
+                      {item.sceneImage ? <>
+                        <small>{time(item.time, allDates)}</small>
+                        <small>{item.unlocated ? t('find.noFix') : pointLabel(displayPoint(item), relief)}</small>
+                      </> : <small className="line">{itemSubtitle(item, kind, relief, allDates)}</small>}
                     </div>
+                    {!expanded && item.sceneImage && <FarmThumbnail item={item}/>}
                     <ChevronDown size={15} className="finding-row-chevron" />
                   </div>
                   {kind === 'manual' && <IconButton icon={Trash2} className="danger finding-row-delete"

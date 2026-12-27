@@ -43,6 +43,19 @@ export function isFarm(mark: Discovery) {
 export function fromFarmShiny(mark: Discovery) {
   return mark.kind === 'discovery.special' && isFarm(mark)
 }
+
+export function farmImage(item: Discovery, view: 'mini' | 'thumb' | 'full') {
+  const name = item.sceneImage
+  if (!name || !/^found-[a-z0-9-]+\.jpg$/i.test(name)) return undefined
+  const path = view === 'mini' ? 'found-mini.png' : view === 'thumb' ? 'found-thumb.jpg' : 'found.jpg'
+  return 'https://atlas.next.invalid/' + path + '?name=' + encodeURIComponent(name)
+}
+
+export function farmLineId(item: Discovery) {
+  const prefix = 'farm_shiny:'
+  const end = item.source.lastIndexOf(':')
+  return item.source.startsWith(prefix) && end > prefix.length ? item.source.slice(prefix.length, end) : undefined
+}
 export function discoveryLayer(mark: Discovery) {
   return fromFarmShiny(mark) ? 'farmShiny' : markerType(mark)
 }

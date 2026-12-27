@@ -114,7 +114,6 @@ public sealed partial class TimedFlight : IRouteTravel
         _wasControlling = carry;
         if (!continuous || point.Teleport != null)
         {
-            if (point.Teleport != null) _rotation.ResetGround();
             _game.Scanner?.Reset();
             _position.Reset(point.Teleport, lastMeasured, point, requireTeleport: _knownDeparture && point.Teleport.HasValue);
         }
@@ -501,7 +500,6 @@ public sealed partial class TimedFlight : IRouteTravel
         var nearest = _localStop ? null : _anchors.Where(p => !_used.Contains(p.Teleport!.Value))
             .MinBy(p => p.Teleport!.Value.DistanceTo(_target!.Position));
         if (nearest?.Teleport is { } anchor) _used.Add(anchor);
-        if (nearest != null) _rotation.ResetGround();
         _position.Reset(nearest?.Teleport, departure: nearest);
         _planner.Layers?.Target(true, nearest?.Height);
         _movement.Reset();

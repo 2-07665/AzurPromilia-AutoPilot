@@ -155,10 +155,12 @@ public sealed partial class RunJournal
     public IEnumerable<DiscoveryMeasurement> ReadDiscoveries(long? batch = null, bool includeContinuations = false)
     {
         using var db = Open();
-        var caught = new HashSet<string>(StringComparer.Ordinal);
-        using (var lines = Query(db, "SELECT scope,line,id FROM line_events WHERE kind=$0 AND state=$1", Found, Caught))
+        var finds = new Dictionary<string, (bool Caught, string Image, bool Unlocated)>(StringComparer.Ordinal);
+        using (var lines = Query(db, "SELECT scope,line,id,state,image,x,y FROM line_events WHERE kind=$0", Found))
         using (var rows = lines.ExecuteReader())
-            while (rows.Read()) caught.Add(MarkOrigin(rows.GetString(0), rows.GetString(1), rows.GetInt64(2)));
+            while (rows.Read())
+                finds[MarkOrigin(rows.GetString(0), rows.GetString(1), rows.GetInt64(2))] =
+                    (rows.GetString(3) == Caught, rows.GetString(4), rows.IsDBNull(5) || rows.IsDBNull(6));
         using var cmd = Query(db, """
             SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof,v.state,r.plugin,
                 CASE WHEN m.continuation=1 THEN m.anchor END, previous.x, previous.y, previousProof.proof,
@@ -184,8 +186,11 @@ public sealed partial class RunJournal
             var d = new Discovery(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2),
                 new(r.GetDouble(3), r.GetDouble(4)), r.GetString(5), r.GetString(6), r.GetString(7),
                 r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? "" : r.GetString(11));
-            if (d.Review == null && caught.Contains(d.Source)) d = d with { Review = Caught };
             var proof = r.IsDBNull(9) ? null : DiscoveryProof.Decode(r.GetString(9));
+            if (finds.TryGetValue(d.Source, out var found))
+                d = d with { Review = d.Review ?? (found.Caught ? Caught : null),
+                    SceneImage = found.Image, Unlocated = found.Unlocated };
+            else if (proof?.SceneImage != null) d = d with { SceneImage = proof.SceneImage };
             if (proof != null && !r.IsDBNull(15) && DiscoveryProof.Decode(r.GetString(15)) is { } previous)
                 proof = proof with { Aliases = [.. proof.Aliases ?? [], previous.Track, .. previous.Aliases ?? []] };
             yield return new(d, r.GetInt32(8), proof)

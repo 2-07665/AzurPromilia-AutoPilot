@@ -14,7 +14,11 @@ public sealed record HistoryRow(long Id, DateTimeOffset Time, string Plugin, str
     };
 }
 public sealed record Discovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
-    string MapId, string Source, string Detail, string? Review = null, string Plugin = "");
+    string MapId, string Source, string Detail, string? Review = null, string Plugin = "")
+{
+    public string? SceneImage { get; init; }
+    public bool Unlocated { get; init; }
+}
 public sealed record ResultPage<T>(long Total, IReadOnlyList<T> Items);
 public sealed record DiscoverySpan(WorldPoint Start, WorldPoint End);
 public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, long LastMs,
@@ -22,6 +26,8 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
     DiscoverySpan? Estimate = null)
 {
     public string[]? Aliases { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SceneImage { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PendingFrom { get; init; }
     // A second proximity-only pass must not erase an unmatched icon from a counted frame.
@@ -34,7 +40,7 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
         catch (System.Text.Json.JsonException) { return null; }
     }
 }
-public readonly record struct TrackPoint(double X, double Y, bool Pulse = false);
+public readonly record struct TrackPoint(double X, double Y, bool Pulse = false, int ScanMeters = 0);
 public sealed record TrackPage(IReadOnlyList<TrackPoint> Points, long? Before);
 /// <summary>One writer. The control loop hands off only changes in progress and sparse measured samples.</summary>
 public sealed partial class RunJournal : IAsyncDisposable
@@ -287,15 +293,15 @@ public sealed partial class RunJournal : IAsyncDisposable
         return samples.ToLookup(sample => sample.Key, sample => sample.Duration);
     }
 
-    public void Sample(long run, TrackPoint point, long sequence, int scanMeters = 0)
+    public void Sample(long run, TrackPoint point, long sequence)
     {
         int day = GameDay.Today.DayNumber;
         Enqueue(db => Execute(db, "INSERT INTO samples(run,x,y,pulse,seq,sample_day,scan_m) VALUES($0,$1,$2,$3,$4,$5,$6)",
-            run, point.X, point.Y, point.Pulse ? 1 : 0, sequence, day, scanMeters), sample: true);
+            run, point.X, point.Y, point.Pulse ? 1 : 0, sequence, day, point.ScanMeters), sample: true);
     }
 
     // Older samples have no day stamp. Only attribute those to the day their run started.
-    public IEnumerable<(long Id, long Run, string Plugin, TrackPoint Point, int ScanMeters)> DailySamples(
+    public IEnumerable<(long Id, long Run, string Plugin, TrackPoint Point)> DailySamples(
         string map, string profile, DateOnly day, long after)
     {
         var start = GameDay.Start(day);
@@ -311,7 +317,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         using var rows = cmd.ExecuteReader();
         while (rows.Read())
             yield return (rows.GetInt64(0), rows.GetInt64(1), rows.GetString(2),
-                new(rows.GetDouble(3), rows.GetDouble(4), rows.GetBoolean(5)), rows.GetInt32(6));
+                new(rows.GetDouble(3), rows.GetDouble(4), rows.GetBoolean(5), rows.GetInt32(6)));
     }
 
     // The route badges and resume switch share the latest finished attempt in the same game day.
@@ -525,7 +531,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         const int size = 2048;
         using var db = Open();
         using var cmd = Query(db, """
-            SELECT id,x,y,pulse FROM samples WHERE run=$0 AND id<$1 AND seq<=$2 ORDER BY id DESC LIMIT $3
+            SELECT id,x,y,pulse,scan_m FROM samples WHERE run=$0 AND id<$1 AND seq<=$2 ORDER BY id DESC LIMIT $3
             """, id, before ?? long.MaxValue, through ?? long.MaxValue, size + 1);
         using var reader = cmd.ExecuteReader();
         List<TrackPoint> points = [];
@@ -533,7 +539,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         while (points.Count < size && reader.Read())
         {
             oldest = reader.GetInt64(0);
-            points.Add(new(reader.GetDouble(1), reader.GetDouble(2), reader.GetBoolean(3)));
+            points.Add(new(reader.GetDouble(1), reader.GetDouble(2), reader.GetBoolean(3), reader.GetInt32(4)));
         }
         points.Reverse();
         return new(points, points.Count == size && reader.Read() ? oldest : null);

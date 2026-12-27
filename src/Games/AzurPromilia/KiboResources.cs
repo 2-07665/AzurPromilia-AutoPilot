@@ -120,7 +120,7 @@ public sealed partial class KiboResources
     {
         if (context == null || context.Item.MapId != catalog.MapId) return new([], [], "", "", null, 0);
         var item = context.Item;
-        KiboSite[] references = Encounter(item) ? [] : item.Kind switch
+        KiboSite[] references = Encounter(item) || item.Unlocated ? [] : item.Kind switch
         {
             "discovery.special" or SuspectSpecial => Nearby(catalog, item, "special"),
             "discovery.egg" or SuspectEgg => Nearby(catalog, item, "egg"),

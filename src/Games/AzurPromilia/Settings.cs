@@ -13,7 +13,7 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
     string OcrEngine = "onnx", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
-    bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false, bool HealBetweenBosses = false,
+    bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false,
     bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false,
     bool PatrolDenoise = false, bool ChildPatrolDenoise = true)
 {

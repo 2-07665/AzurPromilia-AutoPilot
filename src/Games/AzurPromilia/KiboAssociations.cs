@@ -88,13 +88,14 @@ public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, 
 {
     public string? PreviewKind { get; init; }
     public WorldPoint? PreviewPosition { get; init; }
+    public string? SceneImage { get; init; }
 
     public static MappedDiscovery From(Discovery item, DiscoverySnapshot snapshot, KiboAssociation match) =>
         new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
             item.Detail, match.Habitat, match.Association,
             DiscoveryCounts.Read(item, snapshot.Measurements.GetValueOrDefault(item.Id)?.Proof?.PendingFrom != null), item.Review,
             KiboResources.FarmSource(item), KiboResources.Encounter(item), snapshot.Unlocated(item))
-            { PreviewKind = snapshot.DisplayPreviewKind(item),
+            { PreviewKind = snapshot.DisplayPreviewKind(item), SceneImage = item.SceneImage,
               PreviewPosition = snapshot.PreviewPoints.TryGetValue(item.Id, out var point) ? point : null };
 }
 

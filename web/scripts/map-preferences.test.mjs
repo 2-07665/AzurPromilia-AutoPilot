@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { available, eggMarkers, mapLayers, readMapLayers, siteVisible, mapLayerVersion } from '../src/map/mapLayers.ts'
-import { caughtShape, estimatedDiscovery, discoveryLayer, filterDiscoveries, isFarm, patrolDisplay, patrolPops } from '../src/map/discoveryFilters.ts'
+import { caughtShape, estimatedDiscovery, discoveryLayer, farmImage, farmLineId, filterDiscoveries, isFarm, patrolDisplay, patrolPops } from '../src/map/discoveryFilters.ts'
 
 const records = [
   { id: 1, source: 'explore', kind: 'discovery.special' },
@@ -15,6 +15,16 @@ const defaults = mapLayers('discover')
 const filter = (source, review = 'pending', kind = 'all', layers = defaults, reveal) =>
   filterDiscoveries(records, 'local', source, layers, review, kind, reveal)
 const ids = rows => rows.map(r => r.id)
+
+test('farm evidence resolves three local views of the exact same event, independent of review state', () => {
+  const item = { ...records[1], source: 'farm_shiny:line:second:29', sceneImage: 'found-000029.jpg' }
+  assert.equal(farmLineId(item), 'line:second')
+  for (const [view, file] of [['mini', 'found-mini.png'], ['thumb', 'found-thumb.jpg'], ['full', 'found.jpg']])
+    assert.equal(farmImage({ ...item, review: 'caught' }, view), 'https://atlas.next.invalid/' + file + '?name=found-000029.jpg')
+  for (const sceneImage of [null, '', 'mount-123.jpg', '../found-11.jpg', 'found-2.jpg?x=1'])
+    assert.equal(farmImage({ ...item, sceneImage }, 'mini'), undefined)
+  assert.equal(farmLineId(records[0]), undefined)
+})
 
 test('only the current patrol previews use regular icons, counts and layers until review', () => {
   const egg = { id: 1, mapId: 'local', source: 'patrol:7', kind: 'discovery.suspectEgg', previewKind: 'discovery.egg',

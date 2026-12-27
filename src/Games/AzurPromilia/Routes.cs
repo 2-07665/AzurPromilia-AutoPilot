@@ -115,6 +115,15 @@ public sealed record FarmStation(int Seconds, int Soft, string Mode = "auto",
     public bool HasCircuit() => Search != "rotate" && Laps > 0 && Sweep is { Length: >= 2 } ring &&
         (!ClosedSweep && Combat != "s" || ring.Any(p => p.DistanceTo(ring[0]) > 1e-6));
 
+    // A completed ordinary circuit already searched the station. Only a stationary
+    // visit or a boss uses the mixed line's default observation time.
+    public int StationarySeconds(bool mixed, bool boundBoss) =>
+        !boundBoss && Mode != "boss" && Combat != "s" && HasCircuit() ? 0 :
+        mixed && Seconds == 0 ? 45 : Seconds;
+
+    public bool TurnsWhileWaiting() => Mode != "boss" && Combat != "s" &&
+        (Search == "rotate" || Laps > 0 && !HasCircuit());
+
     // A saved S draft can have the old default "sweep" without a path.
     // Explicit zero laps still request one stationary probe without turning.
     public string SearchStep() => Search == "rotate" ? "rotate" : Laps == 0 ? "hold" :

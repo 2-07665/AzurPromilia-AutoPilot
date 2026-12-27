@@ -9,7 +9,7 @@ export type SpatialFix = Readonly<{
   groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
   deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | 'timed' | null
 }>
-export type TrackPoint = Point & { pulse?: boolean }
+export type TrackPoint = Point & { pulse?: boolean; scanMeters?: number }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
 export type VerticalTarget = { tolerance: number } & (
   { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
@@ -159,7 +159,6 @@ export type Settings = {
   childPatrolDenoise: boolean
   patrolRetentionDays: number
   calibrateFlight: boolean
-  healBetweenBosses: boolean
   travelSprint: boolean
   rejoinFlight: boolean
   switchParty: boolean
@@ -398,6 +397,7 @@ export type HabitatMatch = {
 }
 export type ReviewState = '' | 'falsePositive' | 'caught'
 export type Discovery = HabitatMatch & {
+  sceneImage?: string | null
   previewKind?: 'discovery.egg' | 'discovery.special' | null
   previewPosition?: Point | null
   farm?: boolean

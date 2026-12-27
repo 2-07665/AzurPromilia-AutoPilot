@@ -58,22 +58,35 @@ export function readParty(value: unknown): PartySlots | undefined {
 export const farmShinyRoutesKey = 'farmShiny.routes.v1'
 export const farmShinyLoopKey = 'farmShiny.loop.v1'
 export const defaultFarmLoop: FarmLoop = { rounds: 1, multi: false, cooldownMin: 10 }
+// The legacy key is shared with route files. Only E and R have recovery time.
+export function skillRecovery(raw?: unknown) {
+  const rows = raw as Record<number, { e?: number; r?: number }> | undefined
+  function seconds(value: unknown, fallback: number) {
+    const n = typeof value === 'string' && value.trim() ? Number(value) : value
+    return typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(n, 10)) : fallback
+  }
+  return Object.fromEntries([1, 2, 3].map(slot => [slot, {
+    e: seconds(rows?.[slot]?.e, 2), r: seconds(rows?.[slot]?.r, 5),
+  }]))
+}
 export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): FarmLoop {
-  // Older versions persisted the default checkbox even when untouched.
-  const { smart, delay, axis, rotation, shinyAxis, pauseOnFind: _oldPause, ...general } = loop.settings ?? {}
+  // Retired walking switches may still be present in saved queues.
+  const { smart, delay, axis, rotation, shinyAxis, pauseOnFind: oldPause,
+    scan: _scan, refreshSeconds: _refresh, ...general } = loop.settings ?? {}
   const party = reset === 'axis' ? undefined : loop.party
   const saved = smart != null && reset !== 'axis'
-  const { dodge_ring: legacyDodge, ...skills } = rotation ?? {}
+  const { dodge_ring: legacyDodge, skill_cooldowns: recovery, ...skills } = rotation ?? {}
   const main = saved ? Number(rotation?.smart_mash_main_char ?? 1) : party?.main ?? 1
-  const defaults = { smart_mash_main_s: 24, smart_mash_sub_s: 5, smart_mash_main_char: main, smart_mash_chars: [main],
+  const defaults = { smart_mash_main_s: 18, smart_mash_sub_s: 5, smart_mash_main_char: main, smart_mash_chars: [main],
     ranged_pull_char: party?.pull ?? 1, ranged_pull_next_char: party?.entry ?? 1,
     low_hp_switch: false, auto_f_break: true, auto_ult_switch: false,
-    ring_action: saved && legacyDodge === true ? 'dodge' : 'off' }
+    skill_cooldowns: skillRecovery(saved ? recovery : undefined),
+    ring_action: !saved ? 'guard' : legacyDodge === true ? 'dodge' : 'off' }
   const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...skills } }
     : { smart: true, delay: 140, rotation: defaults }
   return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
-    settings: { scan: false, refreshSeconds: 15, deathRetryCount: 0, patrolLanding: true,
-      findAction: 'skip', requireWorld: false, minimapScore: 0,
+    settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit',
+      findAction: reset !== 'general' && oldPause === true ? 'pause' : 'skip', requireWorld: true, minimapScore: 0,
       ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
 }
 
