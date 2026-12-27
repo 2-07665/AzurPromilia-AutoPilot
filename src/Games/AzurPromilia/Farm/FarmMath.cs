@@ -295,7 +295,22 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt, int partySi
     private long _anchorAt;
     private WorldPoint _anchor;
     public bool Settled { get; private set; }
-    public bool TimedOut(long now) => _brakeAt == null && !Settled && now - _observeAfter >= 2200;
+    public int Rechecks { get; private set; }
+    public int Samples { get; private set; }
+    public long GapMs { get; private set; }
+    public bool TimedOut(long now) => _brakeAt == null && !Settled && now - _observeAfter >= (Rechecks == 0 ? 2200 : 3200);
+
+    // Only restart the measurement window. Do not restart the party rotation,
+    // repeat the W tap, or let a pre-brake observation prove that it worked.
+    public bool Recheck(long now, bool brake)
+    {
+        if (!TimedOut(now) || Rechecks >= 2) return false;
+        Rechecks++;
+        _anchorAt = GapMs = 0;
+        Samples = 0;
+        _observeAfter = now + (brake ? BrakeMs + 120 : 0);
+        return true;
+    }
 
     // Forecast only the release of W. Never use this projection as an arrival fix.
     public static bool Approaching(WorldPoint here, WorldPoint target, WorldPoint velocity, long ageMs, double radius)
@@ -311,7 +326,12 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt, int partySi
     public void ObserveStop(WorldPoint here, long capturedMs)
     {
         if (_brakeAt != null || Settled || capturedMs < _observeAfter || capturedMs <= _anchorAt) return;
-        if (_anchorAt == 0 || capturedMs - _anchorAt > 500 || here.DistanceTo(_anchor) > .65)
+        Samples++;
+        GapMs = _anchorAt == 0 ? 0 : capturedMs - _anchorAt;
+        // Each fix must still be fresh. A delayed scan can space two such fixes
+        // farther apart after the travel controller already released movement.
+        bool comparable = _anchorAt != 0 && GapMs <= (stopped || Rechecks > 0 ? 1200 : 500);
+        if (!comparable || here.DistanceTo(_anchor) > .65)
             (_anchor, _anchorAt) = (here, capturedMs);
         else if (capturedMs - _anchorAt >= 180) Settled = true;
     }
@@ -356,7 +376,8 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt, int partySi
         _change.Cancel();
         if (_index != 0) return;
         _observeAfter = now;
-        _anchorAt = 0;
+        _anchorAt = GapMs = 0;
+        Samples = 0;
         Settled = false;
     }
 

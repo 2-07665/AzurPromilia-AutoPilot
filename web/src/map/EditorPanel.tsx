@@ -197,6 +197,13 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         items={(['normal', 's'] as const).map(key => ({ key, title: t('mixed.' + key) }))}/>}
     </div>
     {station && <>
+      {mixed && shiny && !boss && station.search === 'rotate' &&
+        (route.farmOrigin === 'recording' || station.lockYawDeg != null) &&
+        <Field label={t('farmRecord.lockYaw')}>
+          <input type="number" min="0" max="359.9" step="0.1" placeholder={t('farmRecord.noYaw')}
+            value={station.lockYawDeg ?? ''}
+            onChange={e => patch({ lockYawDeg: e.currentTarget.value === '' ? undefined : e.currentTarget.valueAsNumber }, 'station-lockYaw')}/>
+        </Field>}
       <div className="station-mode"><small>{t('farm.mode')}</small>
         <Segments label={t('farm.mode')} value={station.mode ?? 'auto'}
           items={['auto', 'boss', 'normal'].map(key => ({ key, title: t('farm.mode.' + key) }))}

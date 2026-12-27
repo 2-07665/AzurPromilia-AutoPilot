@@ -244,6 +244,19 @@ public sealed partial class GameSession
     }
 
     private readonly ActionScript _rescanTurn = new();
+    private readonly FormationCheck _stationTeam = new();
+    private long? _pendingClearAt;
+
+    private void CheckStationExit(Frame? frame, RunContext run)
+    {
+        var result = _stationTeam.Observe(this, frame, run, run.NowMs);
+        if (result == FormationResult.Waiting) return;
+        if (result == FormationResult.Confirmed && frame != null && _pendingClearAt is long at)
+            ConfirmMobClear(frame, at);
+        _pendingClearAt = null;
+        if (result == FormationResult.Review) run.RequestReview();
+        else _probeAfter = run.NowMs + (result == FormationResult.NoPage ? 0 : 1020);
+    }
     private bool _sawMobBar, _wideStar, _wideScan;
     private int _absentBars, _rescanAttempt;
     private long _rescanUntil, _comboUntil;
@@ -345,6 +358,7 @@ public sealed partial class GameSession
 
     private void TurnForRescan()
     {
+        if (!FullSearch) return;
         int dx = FarmGuard.ProbeOffset(_wideScan, _rescanAttempt, Calibration.PixelsPerDegree);
         if (dx != 0) QueueTurn(_rescanTurn, dx, _wideScan ? Math.Max(3, (Math.Abs(dx) + 459) / 460) : 2, 100);
     }
@@ -373,6 +387,15 @@ public sealed partial class GameSession
                 }
             }
             if (ProbeOrdinary(frame, scene, run, cancel)) return true;
+            if (VerifyTeam && _rescanAttempt == 3 && !_watchedBoss.HasValue &&
+                frame.CapturedMs >= _comboUntil && !scene.InCombat && !scene.Transition &&
+                FarmView.Prepare(frame) && !FarmView.Combo &&
+                _stationTeam.Begin(this, frame, run, now, run.Live.GoalIndex + 1))
+            {
+                _pendingClearAt = _positionFrame == frame.Sequence ? _lowMobAt : null;
+                ClearRescan();
+                return true;
+            }
             if (_lowMobAt is long at && _rescanAttempt == 3 && _positionFrame == frame.Sequence &&
                 frame.CapturedMs >= _comboUntil && !scene.InCombat && !scene.Transition)
                 ConfirmMobClear(frame, at);
