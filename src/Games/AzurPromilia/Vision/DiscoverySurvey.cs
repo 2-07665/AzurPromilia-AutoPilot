@@ -481,7 +481,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 
     // FarmLine owns the single transactional find + hold. Never publish a patrol mark here.
     // A farm encounter may happen in combat; collect dual-channel fixes without a patrol brake.
-    internal (IconHit? Candidate, WorldPoint? Fix, bool Reused) ScanFarm(Frame frame, Scene scene, WorldPoint? position, RunContext run)
+    internal (IconHit? Candidate, WorldPoint? Fix, bool Reused) ScanFarm(Frame frame, Scene scene, WorldPoint? position, RunContext run, FarmDiary diary)
     {
         if (Disabled || scene.MiniMap is not { } region || frame.Sequence != scene.FrameId ||
             frame.CapturedMs < _next) return default;
@@ -496,6 +496,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
             _farmSurvey ??= new(atlas, miniMetersPerPixel);
             _farmSurvey.Add(frame.CapturedMs, here, hits, vision.Fingerprint);
             if (_farmSurvey.ReusedView) return (null, null, true);
+            if (region.Width > 1 && region.Height > 1 && region.Intersect(frame.Content) == region) diary.Scanned();
             if (_farmSurvey.Seen.Length == 0) return default;
             var best = _farmSurvey.Seen.MaxBy(t => t.Hit.Score);
             return (best.Hit, _farmSurvey.FixFor(best.Track), false);
@@ -601,10 +602,12 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
         }
     }
 
-    public void Encounter(Frame frame, PixelRect mini, IconHit hit, WorldPoint? position, RunContext run)
+    public string Encounter(Frame frame, PixelRect mini, IconHit hit, WorldPoint? position, RunContext run)
     {
         var archive = new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log);
-        _review = Task.WhenAll(_review, archive.EncounterAsync(frame, mini, hit, position, run.Live.GoalIndex));
+        string track = Guid.NewGuid().ToString("N");
+        _review = Task.WhenAll(_review, archive.EncounterAsync(frame, mini, hit, position, run.Live.GoalIndex, track));
+        return track;
     }
 
     private void QueueArchiveReview()

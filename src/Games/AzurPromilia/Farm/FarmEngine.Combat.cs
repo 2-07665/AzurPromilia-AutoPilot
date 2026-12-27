@@ -38,6 +38,7 @@ public sealed partial class FarmEngine
     {
         var point = _route.Points[_index];
         if (_landNext != Next.FightHere || !_route.CombatStop(point)) throw new DataError("farm.badZone");
+        if (!Mixed) _game.Farming.Enter(point, "s");
         _keys.Stop(run);
         // Each S search on a mixed sweep has its own leash. StationBoundary
         // still checks the authored centre, soft limit and hard exclusions.
@@ -569,8 +570,10 @@ public sealed partial class FarmEngine
                 $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}");
             return EndStation(run, FarmStep.Failed);
         }
+        if (exit == null) _game.Farming.Searched();
         if (_clearedRounds > 0)
         {
+            if (!Mixed && exit is null or FightExit.Cleared) _game.Farming.Cleared();
             SpotsCleared++;
             run.Log.Add("farmShiny.spotCleared", _clearedRounds.ToString());
             SpotCleared?.Invoke(_route.Points[_index].Position);
@@ -582,6 +585,7 @@ public sealed partial class FarmEngine
             else if (exit == FightExit.NoTarget) run.Log.Add("farmShiny.noHit");
         }
         if (Mixed) return EndStation(run);
+        _game.Farming.Leave(exit is null or FightExit.Cleared);
         ResetSteering();
         // The next point is flown to: on the ground, the travel mounts again by itself.
         _mode = Mode.Travel;

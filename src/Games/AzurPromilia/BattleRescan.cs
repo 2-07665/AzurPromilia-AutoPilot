@@ -280,7 +280,9 @@ public sealed partial class GameSession
 
     internal void ConfirmMobClear(Frame frame, long at)
     {
-        if (ClearView(frame)) _mobClearedAt = at;
+        if (!ClearView(frame)) return;
+        _mobClearedAt = at;
+        if (_watch != null) Farming.Cleared();
     }
 
     private void ClearRescan()

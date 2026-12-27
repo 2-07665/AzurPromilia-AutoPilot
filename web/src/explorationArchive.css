@@ -38,7 +38,19 @@
 .archive-table small, .archive-find small { display: block; margin-top: 4px; }
 .archive-find { display: grid; grid-template-columns: 1fr 1fr 80px 154px; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--stroke); overflow-wrap: anywhere; }
 .archive-find .archive-controls { justify-content: end; }
+.archive-controls select.farm-log-scope { max-width: min(540px, 90%); }
+.farm-log-head { padding-block: 9px; }
+.farm-log-head span { align-content: start; }
+.farm-log-head svg { width: 17px; height: 17px; color: var(--accent); }
+.farm-log-head small { white-space: nowrap; }
+.farm-log-table { max-height: 320px; }
+.farm-log-table th { position: sticky; top: 0; background: var(--panel); }
+.farm-log-table .chosen { background: var(--active); }
+.farm-log-table .link { text-align: left; white-space: normal; }
+.farm-log-entry { display: grid; grid-template-columns: 155px 1fr 155px 145px; gap: 10px; align-items: center; border-top: 1px solid var(--stroke); padding: 10px 0; overflow-wrap: anywhere; }
+.farm-log-entry small { display: block; margin-top: 4px; }
 @media (max-width: 1000px) {
+  .farm-log-entry { grid-template-columns: 1fr 1fr; }
   .archive-inner { padding-inline: 16px; }
   .archive-grid { grid-template-columns: minmax(0, 1fr); }
   .archive-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

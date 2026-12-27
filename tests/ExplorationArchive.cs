@@ -69,5 +69,49 @@ internal static partial class Program
         history.Finds.Clear();
         Check(resources.Summarize(history, filter, _ => map).Scans is { Hits: 0, OpenSearch: 3 },
             "revoking a hit restores its valid negative observation");
+
+        var farm = new ArchiveData("", [""], [Attempt(1, "task.done") with { Plugin = "farm_shiny" },
+            Attempt(2, "task.done") with { Plugin = "farm" }], [], []);
+        var start = reset.AddMinutes(-31);
+        var line = new ActivityRecord(1, 1, "route", "line", "v1", start, start.AddMinutes(30), 1800000, "done");
+        farm.Activities.Add(line);
+        for (int i = 1; i <= 6; i++)
+            farm.Activities.Add(line with { Sequence = i + 1, Mode = "s", Position = new(30, 60), ActiveMs = 60000,
+                Result = "clear", Searched = true, Ended = start.AddMinutes(i), CooldownMs = 120000 });
+        string subject = FarmStation.BossSubject("felis", "boss");
+        var kill = line with { Sequence = 8, Mode = "normal", Subject = subject, ActiveMs = 30000,
+            Result = "boss", Searched = true, Ended = start.AddMinutes(7) };
+        farm.Activities.AddRange([kill, kill with { Sequence = 9, ActiveMs = 0 },
+            kill with { Sequence = 10, Ended = start.AddMinutes(8) }]);
+        farm.Completions.AddRange([new(1, subject, kill.Ended.ToUnixTimeMilliseconds()),
+            new(1, subject, start.AddMinutes(8).ToUnixTimeMilliseconds())]);
+        FarmReport Stats(ArchiveFilter query) => resources.Summarize(farm, query, _ => map).Farm;
+        var summary = Stats(filter);
+        Check(summary.Total is { Clears: 6, ClearsPerHour: 12, BossKills: 2, BossPerHour: 4, Searches: 8, Dry: 8 } &&
+            summary.Timeline.Items.Count(e => e.Result == "unverified") == 1,
+            "half hour of farm activity counts only receipted kills, separately from clear rounds");
+        var site = summary.Stations.Single(g => g.Position != null);
+        Check(Stats(filter with { FarmGroup = site.Key }).Total is { Clears: 6, ActiveMs: 360000, BossKills: 0 } &&
+            site.Totals.ClearsPerHour == 60, "station time excludes transit and other sites");
+        farm.Completions.Add(new(2, subject, start.AddMinutes(9).ToUnixTimeMilliseconds()));
+        Check(Stats(filter).Total is { BossKills: 3, LegacyBossKills: 1, BossPerHour: 4 } &&
+            Stats(filter with { Plugin = "farm" }).Total is { BossKills: 1, BossPerHour: null },
+            "historical kills cannot inflate measured rates");
+        const string origin = "farm_shiny:route:45";
+        farm.Finds.Add(new(new(45, start.AddMinutes(10), "discovery.special", new(30, 60), "felis", origin, ""), 0, null));
+        farm.Activities.AddRange([line with { Sequence = 11, Mode = "travel", Result = "found", Evidence = origin,
+            ActiveMs = 0, Ended = start.AddMinutes(10) }, line with { Sequence = 12, Mode = "normal", ActiveMs = 1000,
+            Result = "interrupted" }, line with { Sequence = 13, Ended = reset, Version = "v2", Result = "retry" }]);
+        var hit = Stats(filter);
+        Check(hit.Total is { Found: 1, Dry: 0, Interrupted: 1 } && hit.Timeline.Items.Single(e => e.Discovery != null).Interval == 9 &&
+            Stats(filter with { From = null, To = null }).Lines.Length == hit.Lines.Length + 1,
+            "early find includes its own round while interruption and next day retry stay separate");
+        farm.Finds.Clear();
+        Check(Stats(filter).Total is { Found: 0, Searches: 8, Dry: 8 }, "revoked transit find has no independent search evidence");
+        for (int i = 0; i < 25; i++) farm.Activities.Add(line with { Sequence = 14 + i, Mode = "normal",
+            ActiveMs = 0, Result = "unobserved" });
+        var page = Stats(filter with { FarmPage = 2 });
+        Check(page.Total.Unobserved == 25 && page.Timeline.Items.Count == page.Timeline.Total - 25 &&
+            page.Total.Searches == 8, "timeline pagination preserves the full scope denominator");
     }
 }

@@ -9,6 +9,9 @@ public sealed record ArchiveData(string Name, string[] Names, List<ArchiveAttemp
     List<DiscoveryMeasurement> Finds, HashSet<long> Missed)
 {
     public List<ObservationPeriod> Periods { get; init; } = [];
+    public List<ActivityRecord> Activities { get; } = [];
+    public List<CompletionRow> Completions { get; } = [];
+    public List<UnassignedEvent> EarlierEvents { get; } = [];
 }
 
 public sealed partial class RunJournal
@@ -18,6 +21,7 @@ public sealed partial class RunJournal
 
     private static void InitializeArchive(SqliteConnection db)
     {
+        InitializeActivities(db);
         Execute(db, $"""
             CREATE TABLE IF NOT EXISTS archive_periods(
                 run INTEGER NOT NULL,day INTEGER NOT NULL,catalog TEXT NOT NULL,active_ms INTEGER NOT NULL,
@@ -170,9 +174,11 @@ public sealed partial class RunJournal
         }
         int first = from == DateTimeOffset.MinValue ? 0 : GameDay.Of(from).DayNumber;
         int last = until == DateTimeOffset.MaxValue ? int.MaxValue : GameDay.Of(until).DayNumber;
-        return new(name, [.. names], runs, finds, missed)
+        var data = new ArchiveData(name, [.. names], runs, finds, missed)
         {
             Periods = unassigned ? [] : ReadPeriods(db, tx, profile, name, first, last, cancel)
         };
+        ReadActivities(db, tx, data, profile, start, end, unassigned, cancel);
+        return data;
     }
 }

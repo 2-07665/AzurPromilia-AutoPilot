@@ -440,13 +440,29 @@ export type Work = {
 }
 export type ArchiveFilter = {
   from: string | null; to: string | null; map: string; plugin: string; unassigned: boolean
-  page: number; kind: string; state: string
+  page: number; kind: string; state: string; farmGroup: string; farmPage: number
+}
+export type FarmTotals = {
+  activeMs: number; searches: number; found: number; dry: number; clears: number; bossKills: number
+  legacyBossKills: number; interrupted: number; unobserved: number
+  clearsPerHour?: number; searchesPerHour?: number; bossPerHour?: number
+}
+export type FarmGroup = {
+  key: string; name: string; map: string; position?: Point; layer: number; version?: string; totals: FarmTotals
+}
+export type FarmReport = {
+  total: FarmTotals; lines: FarmGroup[]; stations: FarmGroup[]; legacyRuns: number; earlierClears: number
+  timeline: PageResult<{
+    time: string; map: string; line: string; site?: string; position?: Point; mode?: string; result: string
+    activeMs: number; durationMs: number; cooldownMs: number; interval?: number; discovery?: Discovery
+  }>
 }
 export type ExplorationTotals = {
   specials: number; eggs: number; caught: number; missed: number; pending: number
   manual: number; attempts: number; duration: number; missingDuration: number
 }
 export type ExplorationReport = {
+  farm: FarmReport
   name: string; names: string[]; today: string; earliest?: string; updated: string; retained: number
   total: ExplorationTotals
   maps: { map: string; totals: ExplorationTotals }[]

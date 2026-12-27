@@ -270,7 +270,7 @@ public sealed partial class FarmEngine : IDisposable
         {
             if (Mixed) _watchFrame = frame.Sequence;
             var scan = _game.Scanner is { } scanner
-                ? scanner.ScanFarm(frame, scene, state == LocationState.Measured ? _position.Position : null, run) : default;
+                ? scanner.ScanFarm(frame, scene, state == LocationState.Measured ? _position.Position : null, run, _game.Farming) : default;
             if (scan.Reused) _vision.ResetVotes();
             else if (_vision.Watch(scan.Candidate, frame.CapturedMs, EncounterOptions) is { Detected: true } hit)
                 return Found(run, hit, scan.Fix ?? (state == LocationState.Measured ? _position.Position : _lastHere));

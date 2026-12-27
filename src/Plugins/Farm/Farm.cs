@@ -13,7 +13,8 @@ public sealed class Farm : IActivity
         && job.Soft is >= 0 and <= 500
         && job.DeathRetryCount is >= 0 and <= 2 && !job.Resume && !job.Loop && job.FightSeconds is >= 1 and <= 600;
     private readonly GameSession _game;
-    private readonly Route _route;
+    private readonly Route _route, _authored;
+    private readonly string _version;
     private readonly GroundTravel _travel;
     private readonly Job _job;
     private readonly FarmStation _defaults;
@@ -52,6 +53,8 @@ public sealed class Farm : IActivity
     public Farm(GameSession game, AtlasInfo atlas, Route route, Job job, KiboSite[] bosses, GroundTravel? shared = null,
         SweepCircuit? circuit = null)
     {
+        _authored = route;
+        _version = shared == null ? route.ContentKey() : "";
         route = BattlePlan.Apply(route, job.FarmSettings);
         if (job.FarmSettings?.DeathRetryCount is { } retry) job = job with { DeathRetryCount = retry };
         _game = game;
@@ -119,6 +122,7 @@ public sealed class Farm : IActivity
         cancel.ThrowIfCancellationRequested();
         if (!_logged)
         {
+            if (!_borrowed) _game.Farming.Start(run, _authored, _version);
             run.Stage("farm.begin", $"{_route.Name} · smart={_job.FarmSettings?.Smart ?? _job.Smart} · soft={_job.Soft} · dwell={_job.Dwell} · collect={_job.Collect}");
             if (_job.DeathRetryCount > 0 && _route.HealingPin(null) == null) run.Stage("farm.noHealingPin");
             _logged = true;
@@ -200,6 +204,7 @@ public sealed class Farm : IActivity
                         visit.Turns = 0;
                         _until = run.NowMs + dwell;
                         run.Update(run.Live with { WaitUntilMs = 0 });
+                        _game.Farming.Enter(visit.Anchor, "normal", visit.Subject);
                         run.Stage("farm.respawned", visit.Subject);
                     }
                     if (!visit.Waiting && run.NowMs >= _until) return FinishCamp(run);
@@ -306,6 +311,9 @@ public sealed class Farm : IActivity
                 _sweep = null;
                 return AdvancePoint(run, arrival);
             }
+            if (arrival == Arrival.Confirmed && anchor.Station != null && !returning &&
+                _camp?.Waiting != true && (_camp == null || !_camp.Done(Today(run, _camp))))
+                _game.Farming.Enter(anchor, "normal", _camp?.Subject);
             if (arrival == Arrival.Confirmed && anchor.Station != null &&
                 (point.Kind == WaypointKind.Stop || _camp is { Reached: true, Waiting: true }))
             {
@@ -345,7 +353,10 @@ public sealed class Farm : IActivity
         // Keep combat enabled only across vertices of this station's own circuit.
         if (finishCamp || !_circuits.TryGetValue(_next, out var anchor) ||
             !ReferenceEquals(anchor, _circuits.GetValueOrDefault(_next + 1)))
+        {
+            if (!_borrowed) _game.Farming.Leave(arrival == Arrival.Confirmed);
             _game.EndStation();
+        }
         _target = false;
         _next++;
         run.Update(run.Live with { GoalIndex = _borrowed ? run.Live.GoalIndex : _next, Target = null, Prediction = null, Rejoin = null, WaitUntilMs = 0 });
@@ -465,6 +476,7 @@ public sealed class Farm : IActivity
     {
         var now = DateTimeOffset.Now;
         int today = run.CompleteAction(_borrowed ? run.Live.GoalIndex : _next, camp.Subject, now);
+        _game.Farming.Boss(camp.Anchor, camp.Subject, now, "normal", camp.Interval);
         camp.Kills++;
         run.Stage("farm.bossKill", $"{camp.Subject} · {camp.Kills}/{camp.Area.BossCampKills} · {today}");
         camp.ResumeWait(run.NowMs, 0);

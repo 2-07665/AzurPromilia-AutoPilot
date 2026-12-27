@@ -3,7 +3,7 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia;
 
 public sealed record ArchiveFilter(DateOnly? From, DateOnly? To, string Map, string Plugin, bool Unassigned,
-    int Page, string Kind = "", string State = "");
+    int Page, string Kind = "", string State = "", string FarmGroup = "", int FarmPage = 1);
 public sealed record ExplorationTotals(int Specials, int Eggs, int Caught, int Missed, int Pending, int Manual,
     int Attempts, long Duration, int MissingDuration);
 public sealed record ExplorationPlace(string Map, ExplorationTotals Totals);
@@ -15,7 +15,7 @@ public sealed record ExplorationRoute(string Plugin, string Map, string Route, s
 public sealed record ExplorationFind(MappedDiscovery Discovery, string State, long Timestamp, int? Searches);
 public sealed record ExplorationReport(string Name, string[] Names, DateOnly Today, DateOnly? Earliest,
     DateTimeOffset Updated, ExplorationTotals Total, ExplorationPlace[] Maps, ExplorationDay[] Days,
-    ExplorationRoute[] Routes, ResultPage<ExplorationFind> Finds, int Retained, ScanSummary Scans);
+    ExplorationRoute[] Routes, ResultPage<ExplorationFind> Finds, int Retained, ScanSummary Scans, FarmReport Farm);
 
 public sealed partial class KiboResources
 {
@@ -121,6 +121,7 @@ public sealed partial class KiboResources
             d.Time.ToUnixTimeMilliseconds(), scans.Intervals.TryGetValue(d.Id, out int n) ? n : null)).ToArray();
         return new(data.Name, data.Names, GameDay.Today, days.LastOrDefault()?.Day, DateTimeOffset.Now,
             Totals(trips, finds), maps, days, routes, new(page.Total, items),
-            trips.Where(t => t.Retained).Sum(t => t.Attempts) + finds.Count(d => d.Id < 0), scans.Summary);
+            trips.Where(t => t.Retained).Sum(t => t.Attempts) + finds.Count(d => d.Id < 0), scans.Summary,
+            FarmArchive.Build(data, filter, snapshot, catalog));
     }
 }

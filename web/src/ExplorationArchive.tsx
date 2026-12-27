@@ -6,10 +6,11 @@ import type { ArchiveFilter, ExplorationReport } from './model'
 import { elapsed, mapName, message, metric, pointLabel, t, time } from './text'
 import { Dialog, IconButton, Loading, Segments, useAction } from './ui'
 import { useWorkspace } from './workspace'
+import { FarmArchive } from './FarmArchive'
 import './explorationArchive.css'
 
 const modes = ['patrol', 'explore', 'farm', 'farm_shiny']
-const tabs = ['overview', 'routes', 'details'] as const
+const tabs = ['overview', 'routes', 'details', 'farm'] as const
 type Tab = typeof tabs[number]
 type Find = ExplorationReport['finds']['items'][number]
 function dates(days: number) {
@@ -100,7 +101,7 @@ export default function ExplorationArchive() {
   const active = useActive()
   const { busy, run } = useAction()
   const [filter, setFilter] = useState<ArchiveFilter>(() => ({ ...dates(30), plugin: '', map: '', unassigned: false,
-    state: '', kind: '', page: 1 }))
+    state: '', kind: '', page: 1, farmPage: 1, farmGroup: '' }))
   const [period, setPeriod] = useState(30)
   const [tab, setTab] = useState<Tab>('overview')
   const [data, setData] = useState<ExplorationReport>()
@@ -109,7 +110,8 @@ export default function ExplorationArchive() {
   const [newName, setNewName] = useState<string>()
   const [assign, setAssign] = useState<Find>()
   function update(patch: Partial<ArchiveFilter>) {
-    setFilter(current => ({ ...current, page: 1, ...patch }))
+    setFilter(current => ({ ...current, page: 1, farmPage: 1,
+      farmGroup: 'map' in patch || 'plugin' in patch || 'unassigned' in patch ? '' : current.farmGroup, ...patch }))
   }
   function details(patch: Partial<ArchiveFilter>) {
     if (patch.from) setPeriod(-1)
@@ -124,6 +126,9 @@ export default function ExplorationArchive() {
     request('explorationArchive', filter).then(result => {
       if (!current) return
       if (filter.page > 1 && !result.finds.items.length) update({ page: 1 })
+      else if (filter.farmPage > 1 && !result.farm.timeline.items.length) update({ farmPage: 1 })
+      else if (filter.farmGroup && ![...result.farm.lines, ...result.farm.stations].some(row => row.key === filter.farmGroup))
+        update({ farmGroup: '' })
       else setData(result)
     }).catch(e => { if (current) setError(message(e)) }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
@@ -189,26 +194,28 @@ export default function ExplorationArchive() {
     {error ? <p role="alert">{error} <button className="link" onClick={refresh}>{t('common.retry')}</button></p> :
       loading || !data || !total ? <Loading/> : <>
       {!filter.unassigned && <>
-        <div className="archive-metrics">
+        {tab !== 'farm' && <div className="archive-metrics">
           <button onClick={() => setTab('routes')}><Clock3/>{t('archive.duration')}<strong>{duration(total.duration)}</strong>
             <small>{t('archive.runs', { n: total.attempts })}</small></button>
           <button onClick={() => details({ kind: 'discovery.special' })}><Sparkles/>{t('discovery.special')}<strong>{total.specials}</strong></button>
           <button onClick={() => details({ kind: 'discovery.egg' })}><Egg/>{t('discovery.egg')}<strong>{total.eggs}</strong></button>
           <button onClick={() => details({ state: 'caught' })}><CheckCheck/>{t('find.caught')}<strong>{total.caught}</strong>
             <small>{t('archive.waiting', { n: total.pending })}</small></button>
-        </div>
+        </div>}
         <div className="archive-controls">
           <Segments<Tab> label={t('nav.archive')} value={tab} items={tabs.map(key => ({ key, title: t('archive.' + key) }))} onChange={setTab}/>
           <span className="fill"/>
-          {data.earliest && <small>{t('archive.since', { day: data.earliest, n: data.retained })}</small>}
+          {tab !== 'farm' && data.earliest && <small>{t('archive.since', { day: data.earliest, n: data.retained })}</small>}
         </div>
-        {total.missingDuration > 0 && <small>{t('archive.missing', { n: total.missingDuration })}</small>}
+        {tab !== 'farm' && total.missingDuration > 0 && <small>{t('archive.missing', { n: total.missingDuration })}</small>}
       </>}
       {tab === 'overview' && <>
         {!filter.plugin.startsWith('farm') && <ScanPanel scans={data.scans}/>}
         {data.days.length ? <Overview data={data} select={details}/> : <p>{t('archive.none')}</p>}
       </>}
       {tab === 'routes' && <RouteTable routes={data.routes}/>}
+      {tab === 'farm' && <FarmArchive data={data.farm} filter={filter} update={update} duration={duration}/>}
+      {filter.unassigned && data.farm.earlierClears > 0 && <small>{t('farmLog.earlier', { n: data.farm.earlierClears })}</small>}
       {tab === 'details' && <section className="archive-panel">
         <div className="archive-controls">
           <h2>{t(filter.unassigned ? 'archive.loose' : 'archive.details')} · {data.finds.total}</h2>
