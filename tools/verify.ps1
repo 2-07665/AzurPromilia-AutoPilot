@@ -58,7 +58,7 @@ $levelAssets = @($levelKeys | ForEach-Object {
     "content/games/azur-promilia/icons/zh-CN/$file"
 })
 $required = $levelAssets + $codexAssets + $flightRoutes + $terrain + @($profiles.Keys) + @(
-    'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
+    'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'hostfxr.dll', 'hostpolicy.dll', 'runtime/coreclr.dll', 'WebView2Loader.dll',
     'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Farm.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
     'Apap.Plugins.ShinyFarm.dll', 'Apap.Plugins.DailyChests.dll', 'Apap.Plugins.JapaneseClient.dll',
     'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
@@ -144,11 +144,11 @@ try {
         }
     }
     $hostHashes = @{}
-    $hasChild = $source.Keys -like 'apap_child_session_host.*'
+    $hasChild = $source.Keys -like '*apap_child_session_host.*'
     if ($PSBoundParameters.ContainsKey('WithChild') -and !$WithChild -and $hasChild) { throw '本机版不应包含子会话宿主' }
     if ($WithChild -or $hasChild) {
         foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sha256") {
-            $hostHashes[$line.Substring(66)] = $line.Substring(0,64)
+            $hostHashes["runtime/$($line.Substring(66))"] = $line.Substring(0,64)
         }
         foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sources.sha256") {
             $hostHashes["notices/child-session/$($line.Substring(66)).txt"] = $line.Substring(0,64)
@@ -156,11 +156,26 @@ try {
         foreach ($inputName in 'ChildHost.sources.sha256', 'ChildHost.sha256') {
             $hostHashes["notices/child-session/$inputName.txt"] = (Get-FileHash "$PSScriptRoot/$inputName").Hash
         }
-        $required += @($hostHashes.Keys) + @('notices/child-session/LICENSE.txt', 'System.Windows.Forms.dll',
-            'System.Windows.Forms.Primitives.dll', 'System.ServiceProcess.ServiceController.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll')
+        $required += @($hostHashes.Keys) + @('notices/child-session/LICENSE.txt',
+            'runtime/System.Windows.Forms.dll', 'runtime/System.Windows.Forms.Primitives.dll',
+            'runtime/System.ServiceProcess.ServiceController.dll', 'runtime/hostfxr.dll', 'runtime/hostpolicy.dll')
     }
     foreach ($name in $required) {
         if (!$source.ContainsKey($name)) { throw "缺少文件 $name" }
+    }
+    $reader = [IO.StreamReader]::new((Open-ReleaseStream 'APAP-NEXT.deps.json'))
+    try { $deps = ConvertFrom-Json -InputObject $reader.ReadToEnd() -AsHashtable -Depth 100 } finally { $reader.Dispose() }
+    foreach ($depsTarget in $deps.targets.Values) {
+        foreach ($depsLibrary in $depsTarget.Keys) {
+            if ($deps.libraries[$depsLibrary].type -ne 'runtimepack') { continue }
+            foreach ($depsSection in 'runtime', 'native', 'resources') {
+                $depsAssets = $depsTarget[$depsLibrary][$depsSection]
+                if (!$depsAssets) { continue }
+                foreach ($assetPath in $depsAssets.Keys) {
+                    if (!$assetPath.StartsWith('runtime/') -or !$source.ContainsKey($assetPath)) { throw "运行时文件不在 runtime/ 或缺失：$assetPath" }
+                }
+            }
+        }
     }
     if (!($source.Keys -like 'notices/*') -or !($source.Keys -like 'web/assets/*.js')) {
         throw '缺少依赖声明或前端资源'
