@@ -10,29 +10,32 @@ public sealed record ExplorationPlace(string Map, ExplorationTotals Totals);
 public sealed record ExplorationDay(DateOnly Day, ExplorationTotals Totals);
 public sealed record ExplorationRoute(string Plugin, string Map, string Route, string Label, string Version,
     bool Legacy, int Attempts, int Settled, int FirstDone, int Done, int Failed, int Partial, int Stopped,
-    int Unavailable, int Interrupted, int Running, long? Median, long? P90, long FailureMs, int Timed);
-public sealed record ExplorationFind(MappedDiscovery Discovery, string State, long Timestamp);
+    int Unavailable, int Interrupted, int Running, long? Median, long? P90, long FailureMs, int Timed,
+    int Scans, double? ScansPerHour);
+public sealed record ExplorationFind(MappedDiscovery Discovery, string State, long Timestamp, int? Searches);
 public sealed record ExplorationReport(string Name, string[] Names, DateOnly Today, DateOnly? Earliest,
     DateTimeOffset Updated, ExplorationTotals Total, ExplorationPlace[] Maps, ExplorationDay[] Days,
-    ExplorationRoute[] Routes, ResultPage<ExplorationFind> Finds, int Retained);
+    ExplorationRoute[] Routes, ResultPage<ExplorationFind> Finds, int Retained, ScanSummary Scans);
 
 public sealed partial class KiboResources
 {
     private sealed record Trip(ArchiveAttempt First, string Status, bool FirstDone, long Duration, int Attempts,
-        bool Legacy, bool Timed, bool Retained);
+        bool Legacy, bool Timed, bool Retained, long ScanMs, int Scans);
 
     private static bool IsExploration(string plugin) => plugin is "patrol" or "explore" or "farm" or "farm_shiny";
 
-    private static Trip RollUp(IEnumerable<ArchiveAttempt> attempts)
+    private static Trip RollUp(IEnumerable<ArchiveAttempt> attempts, ILookup<long, ObservationPeriod> periods)
     {
         var rows = attempts.OrderBy(r => r.Retry).ThenBy(r => r.Started).ToArray();
         var first = rows[0];
         var last = rows[^1];
         static string Result(ArchiveAttempt r) => r.Plugin == "patrol" && r.Status == "task.done" && r.Goal < r.Total
             ? "task.partial" : r.Status;
+        var scanned = rows.SelectMany(r => periods[r.Id]).Where(p => p.Complete && p.Frames > 0).ToArray();
+        int sites = scanned.SelectMany(p => p.Sites.Select(s => (p.Catalog, s.Id))).Distinct().Count();
         return new(first, Result(last), first.Retry == 0 && Result(first) == "task.done",
             rows.Sum(r => Math.Max(0, r.Duration)), rows.Length, first.Batch == 0 || first.Round <= 0,
-            rows.All(r => r.Duration > 0), rows.Any(r => r.Retained));
+            rows.All(r => r.Duration > 0), rows.Any(r => r.Retained), scanned.Sum(p => p.ActiveMs), sites);
     }
 
     private static ExplorationRoute RouteStats(IEnumerable<Trip> group)
@@ -45,10 +48,13 @@ public sealed partial class KiboResources
         long? median = durations.Length == 0 ? null :
             (durations[(durations.Length - 1) / 2] + durations[durations.Length / 2]) / 2;
         long? p90 = durations.Length == 0 ? null : durations[(int)Math.Ceiling(durations.Length * .9) - 1];
+        long scanMs = trips.Sum(t => t.ScanMs);
+        int scans = trips.Sum(t => t.Scans);
         return new(run.Plugin, run.Map, run.Route, run.Label, run.Version, trips[0].Legacy,
             trips.Sum(t => t.Attempts), done + failed + partial, trips.Count(t => t.FirstDone && t.Status == "task.done"),
             done, failed, partial, Count("task.stopped"), Count("task.unavailable"), Count("task.interrupted"),
-            Count("task.running"), median, p90, trips.Where(t => t.Status is "task.failed" or "task.partial").Sum(t => t.Duration), durations.Length);
+            Count("task.running"), median, p90, trips.Where(t => t.Status is "task.failed" or "task.partial").Sum(t => t.Duration),
+            durations.Length, scans, scanMs > 0 ? scans * 3600000d / scanMs : null);
     }
 
     public ExplorationReport Archive(RunJournal journal, ArchiveFilter filter, Func<string, KiboMap> catalog,
@@ -68,9 +74,13 @@ public sealed partial class KiboResources
         bool Includes(DateOnly date) => !(date < filter.From || date > filter.To);
         bool InMap(string map) => filter.Map.Length == 0 || map == filter.Map;
         bool InPlugin(string plugin) => filter.Plugin.Length == 0 || plugin == filter.Plugin;
-        var trips = data.Runs.Where(r => IsExploration(r.Plugin) && InPlugin(r.Plugin) && InMap(r.Map))
+        var runsInScope = data.Runs.Where(r => IsExploration(r.Plugin) && InPlugin(r.Plugin) && InMap(r.Map)).ToArray();
+        var periods = data.Periods.Where(p => Includes(p.Day)).ToLookup(p => p.Run);
+        var attempts = runsInScope.Where(r => r.Plugin is "patrol" or "explore")
+            .Where(r => Includes(GameDay.Of(r.Started)) || periods.Contains(r.Id)).ToDictionary(r => r.Id);
+        var trips = runsInScope
             .GroupBy(r => (r.Plugin, r.Map, r.Route, r.Batch, r.Slot, r.Round, Fallback: r.Batch == 0 || r.Round <= 0 ? r.Id : 0))
-            .Select(RollUp).Where(t => Includes(GameDay.Of(t.First.Started))).ToArray();
+            .Select(group => RollUp(group, periods)).Where(t => Includes(GameDay.Of(t.First.Started))).ToArray();
         var routes = trips.Where(t => t.First.Plugin != "explore")
             .GroupBy(t => (t.First.Plugin, t.First.Map, t.First.Route, t.First.Version, t.Legacy,
                 Label: t.First.Route.Length == 0 ? t.First.Label : ""))
@@ -105,11 +115,12 @@ public sealed partial class KiboResources
         cancel.ThrowIfCancellationRequested();
         var detail = snapshot with { Rows = finds.Where(d => (filter.Kind.Length == 0 || filter.Kind == d.Kind) &&
             (filter.State.Length == 0 || filter.State == State(d))).ToArray() };
+        var scans = CountScans(snapshot, finds, attempts, attempts.Keys.SelectMany(id => periods[id]).ToArray(), catalog);
         var page = MapPage(detail, filter.Page, 25, catalog);
         var items = page.Items.Select(d => new ExplorationFind(d, CaptureState(d.Kind, d.Review, data.Missed.Contains(d.Id)),
-            d.Time.ToUnixTimeMilliseconds())).ToArray();
+            d.Time.ToUnixTimeMilliseconds(), scans.Intervals.TryGetValue(d.Id, out int n) ? n : null)).ToArray();
         return new(data.Name, data.Names, GameDay.Today, days.LastOrDefault()?.Day, DateTimeOffset.Now,
             Totals(trips, finds), maps, days, routes, new(page.Total, items),
-            trips.Where(t => t.Retained).Sum(t => t.Attempts) + finds.Count(d => d.Id < 0));
+            trips.Where(t => t.Retained).Sum(t => t.Attempts) + finds.Count(d => d.Id < 0), scans.Summary);
     }
 }

@@ -6,7 +6,10 @@ public sealed record ArchiveAttempt(long Id, DateTimeOffset Started, string Plug
     string Route, string Version, string Status, long Duration, int Goal, int Total, long Batch, int Slot,
     int Round, int Retry, bool Retained);
 public sealed record ArchiveData(string Name, string[] Names, List<ArchiveAttempt> Runs,
-    List<DiscoveryMeasurement> Finds, HashSet<long> Missed);
+    List<DiscoveryMeasurement> Finds, HashSet<long> Missed)
+{
+    public List<ObservationPeriod> Periods { get; init; } = [];
+}
 
 public sealed partial class RunJournal
 {
@@ -16,6 +19,10 @@ public sealed partial class RunJournal
     private static void InitializeArchive(SqliteConnection db)
     {
         Execute(db, $"""
+            CREATE TABLE IF NOT EXISTS archive_periods(
+                run INTEGER NOT NULL,day INTEGER NOT NULL,catalog TEXT NOT NULL,active_ms INTEGER NOT NULL,
+                flight_m REAL NOT NULL,frames INTEGER NOT NULL,complete INTEGER NOT NULL,sites TEXT NOT NULL,
+                PRIMARY KEY(day,run));
             CREATE TABLE IF NOT EXISTS archive_active(profile TEXT PRIMARY KEY,name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS archive_names(profile TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(profile,name));
             CREATE TABLE IF NOT EXISTS archive_runs AS SELECT {AttemptColumns} FROM runs WHERE 0;
@@ -33,6 +40,7 @@ public sealed partial class RunJournal
     private static void RetainArchive(SqliteConnection db, SqliteTransaction tx, string plugin, bool purge)
     {
         using var move = Query(db, purge ? """
+            DELETE FROM archive_periods WHERE run IN expired_runs OR run IN (SELECT id FROM archive_runs WHERE plugin=$0);
             DELETE FROM archive_finds WHERE plugin=$0;
             DELETE FROM archive_runs WHERE plugin=$0;
             """ : $"""
@@ -160,6 +168,11 @@ public sealed partial class RunJournal
                 finds.Add(new(d, row.GetInt32(8), row.IsDBNull(9) ? null : DiscoveryProof.Decode(row.GetString(9))));
             }
         }
-        return new(name, [.. names], runs, finds, missed);
+        int first = from == DateTimeOffset.MinValue ? 0 : GameDay.Of(from).DayNumber;
+        int last = until == DateTimeOffset.MaxValue ? int.MaxValue : GameDay.Of(until).DayNumber;
+        return new(name, [.. names], runs, finds, missed)
+        {
+            Periods = unassigned ? [] : ReadPeriods(db, tx, profile, name, first, last, cancel)
+        };
     }
 }

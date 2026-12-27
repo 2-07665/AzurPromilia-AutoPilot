@@ -414,6 +414,11 @@ internal sealed partial class Workbench
                 return data;
             }
             case "kiboCatalog": return KiboCatalog(ReadString(body, "mapId"));
+            case "observedSites":
+            {
+                string area = ReadString(body, "mapId");
+                return await Task.Run(() => _journal.ObservedSites(area, KiboCatalog(area).Version, GameDay.Today), cancel).ConfigureAwait(false);
+            }
             case "visitedSites":
                 return await Task.Run(() => VisitedSites(ReadString(body, "mapId"), cancel), cancel).ConfigureAwait(false);
             case "cursorCatalog":
@@ -698,6 +703,7 @@ internal sealed partial class Workbench
                     if (Automating) throw new DataError("settings.running");
                     await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
                     _journal.SelectArchive(ReadString(body, "name"));
+                    lock (_visits) _visits.Clear();
                     return true;
                 case "archiveAnnotation":
                     _journal.AnnotateArchive(body.GetProperty("id").GetInt64(), ReadString(body, "source"),

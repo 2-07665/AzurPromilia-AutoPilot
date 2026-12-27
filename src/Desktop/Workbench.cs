@@ -546,7 +546,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _engine.RefreshControls();
                 return;
             }
-            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode, KiboCatalog(assets.Atlas.Id));
             _exploration = activity;
             if (_cloud is null) _device.Configure(settings.Device);
             _deviceBound = true;

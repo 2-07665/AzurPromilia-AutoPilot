@@ -247,7 +247,8 @@ public sealed partial class RunJournal : IAsyncDisposable
     private string Profile => CurrentProfile?.Invoke() ?? "";
 
     internal ValueTask WriteAttemptAsync(HistoryRow run, RunSlot slot, ModuleLog? entry = null,
-        string? timingKey = null, CancellationToken cancel = default, string? archiveVersion = null)
+        string? timingKey = null, CancellationToken cancel = default, string? archiveVersion = null,
+        ObservationPeriod? observations = null)
     {
         string profile = Profile;
         return EnqueueAsync(db =>
@@ -268,6 +269,7 @@ public sealed partial class RunJournal : IAsyncDisposable
                 run.DurationMs, run.Reason, timingKey ?? "", entry?.CompletedActions, archiveVersion ?? "");
             save.Transaction = tx;
             if (save.ExecuteNonQuery() != 1) throw new DataError("storage.writeFailed");
+            if (observations != null) StoreObservations(db, tx, observations);
             if (entry != null)
             {
                 using var module = Query(db, "INSERT INTO module_log(attempt,flow,payload) VALUES ($0,$1,$2)",
@@ -309,6 +311,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             SELECT s.id,s.run,r.plugin,s.x,s.y,s.pulse,s.scan_m FROM runs r
             CROSS JOIN samples s ON s.run=r.id
             WHERE r.map_id=$0 AND r.profile=$1 AND r.started<$2
+              AND r.archive_name=coalesce((SELECT name FROM archive_active WHERE profile=$1),'')
               AND (r.started+r.duration >= $3 OR r.status='task.running')
               AND s.id>$4 AND (s.sample_day=$5 OR (s.sample_day=0 AND r.started >= $3))
             ORDER BY s.id

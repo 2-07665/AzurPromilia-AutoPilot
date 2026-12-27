@@ -3,7 +3,7 @@ import { CheckCheck, Clock3, Egg, MapPin, Plus, RefreshCw, Sparkles } from 'luci
 import { request, useActive } from './bridge'
 import { scanStart } from './map/patrolTime'
 import type { ArchiveFilter, ExplorationReport } from './model'
-import { elapsed, mapName, message, pointLabel, t, time } from './text'
+import { elapsed, mapName, message, metric, pointLabel, t, time } from './text'
 import { Dialog, IconButton, Loading, Segments, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './explorationArchive.css'
@@ -29,12 +29,14 @@ function RouteTable({ routes }: { routes: ExplorationReport['routes'] }) {
     <h2>{t('archive.routes')}</h2>
     <p>{t('archive.method')}</p>
     <div className="archive-table"><table>
-      <thead><tr>{['line', 'attempts', 'first', 'final', 'median', 'p90', 'exceptions'].map(k =>
+      <thead><tr>{['line', 'attempts', 'efficiency', 'first', 'final', 'median', 'p90', 'exceptions'].map(k =>
         <th key={k}>{t('archive.' + k)}</th>)}</tr></thead>
       <tbody>{routes.map((r, i) => <tr key={i}>
         <td><strong>{r.label || r.route || t('task.' + r.plugin)}</strong>
           <small>{mapName(r.map)} · {t('task.' + r.plugin)} · {r.version.split(':').at(-1)?.slice(0, 7) || t('archive.unknownVersion')}</small></td>
         <td>{r.attempts}{r.legacy && <small>{t('archive.legacy')}</small>}</td>
+        <td>{r.scansPerHour == null ? t('common.empty') : r.scansPerHour.toFixed(1)}
+          {r.scansPerHour != null && <small>{t('archive.scanCount', { n: r.scans })}</small>}</td>
         <td>{r.legacy ? t('common.empty') : rate(r.firstDone, r.settled)}</td><td>{rate(r.done, r.settled)}</td>
         <td>{duration(r.median)}<small>{t('archive.timed', { n: r.timed })}</small></td><td>{duration(r.p90)}</td>
         <td><details><summary>{t('archive.failed', { n: r.failed + r.partial })}</summary>
@@ -44,6 +46,23 @@ function RouteTable({ routes }: { routes: ExplorationReport['routes'] }) {
       </tr>)}</tbody>
     </table></div>
     {!routes.length && <p>{t('archive.noRoutes')}</p>}
+  </section>
+}
+
+function ScanPanel({ scans }: { scans: ExplorationReport['scans'] }) {
+  if (!scans.since) return <small>{t('archive.noScans')}</small>
+  return <section className="archive-panel">
+    <div className="archive-controls"><h2>{t('archive.measured')}</h2>
+      <small>{t('archive.scope', { day: scans.since, frames: scans.frames, skipped: scans.skipped })}</small>
+    </div>
+    <div className="archive-scans">
+      <span>{t('archive.movement')}<b>{scans.activeMs > 0 ? duration(scans.activeMs) : t('archive.unmeasured')}</b></span>
+      <span>{t('archive.flight')}<b>{scans.activeMs > 0 ? metric(scans.flightMeters) : t('archive.unmeasured')}</b></span>
+      <span>{t('archive.hits')}<b>{rate(scans.hits, scans.specialSites)}</b></span>
+      <span>{t('archive.eggSites')}<b>{scans.frames ? scans.eggSites : t('common.empty')}</b></span>
+      <span>{t(scans.hits ? 'archive.open' : 'archive.noHit')}<b>{scans.specialSites ? scans.openSearch : t('common.empty')}</b></span>
+    </div>
+    <small>{t('archive.scansHint', { n: scans.unmatched })}</small>
   </section>
 }
 
@@ -185,7 +204,10 @@ export default function ExplorationArchive() {
         </div>
         {total.missingDuration > 0 && <small>{t('archive.missing', { n: total.missingDuration })}</small>}
       </>}
-      {tab === 'overview' && (data.days.length ? <Overview data={data} select={details}/> : <p>{t('archive.none')}</p>)}
+      {tab === 'overview' && <>
+        {!filter.plugin.startsWith('farm') && <ScanPanel scans={data.scans}/>}
+        {data.days.length ? <Overview data={data} select={details}/> : <p>{t('archive.none')}</p>}
+      </>}
       {tab === 'routes' && <RouteTable routes={data.routes}/>}
       {tab === 'details' && <section className="archive-panel">
         <div className="archive-controls">
@@ -205,7 +227,8 @@ export default function ExplorationArchive() {
           return <div className="archive-find" key={d.id}>
             <span>{time(d.time, true)}<small>{mapName(d.mapId)}</small></span>
             <span>{d.kind === 'discovery.manual' ? d.detail || t('archive.manual') : t(d.kind)}
-              <small>{d.habitat?.label || (!d.unlocated && pointLabel(d.position))}</small></span>
+              <small>{d.habitat?.label || (!d.unlocated && pointLabel(d.position))}</small>
+              {row.searches != null && <small>{t('archive.searches', { n: row.searches })}</small>}</span>
             <span>{t('archive.' + row.state)}</span>
             <div className="archive-controls">
               {filter.unassigned ? <button className="button" disabled={busy} onClick={() => setAssign(row)}>{t('archive.assign')}</button> :

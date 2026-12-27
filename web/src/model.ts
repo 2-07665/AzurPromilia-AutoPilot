@@ -455,9 +455,13 @@ export type ExplorationReport = {
     plugin: string; map: string; route: string; label: string; version: string; legacy: boolean
     attempts: number; settled: number; firstDone: number; done: number; failed: number; partial: number
     stopped: number; unavailable: number; interrupted: number; running: number
-    median?: number; p90?: number; failureMs: number; timed: number
+    median?: number; p90?: number; failureMs: number; timed: number; scans: number; scansPerHour?: number
   }[]
-  finds: PageResult<{ discovery: Discovery; state: string; timestamp: number }>
+  finds: PageResult<{ discovery: Discovery; state: string; timestamp: number; searches?: number }>
+  scans: {
+    activeMs: number; flightMeters: number; frames: number; specialSites: number; eggSites: number
+    hits: number; unmatched: number; openSearch: number; skipped: number; since?: string
+  }
 }
 type PageQuery = { page: number; size: number }
 export type PageResult<T> = { total: number; items: T[] }

@@ -431,12 +431,23 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
     private DiscoveryArchive? _archive;
     // Only Plugins/Patrol opts in. Exploration, farms and battle alerts keep their own behaviour.
     private KiboSite[]? _patrolSites;
+    private SiteCoverage? _scanSites;
+    private readonly List<(string Id, string Kind)> _visibleSites = [];
+    private string _catalogVersion = "";
+
+    public void ObserveCatalog(KiboMap? catalog)
+    {
+        if (catalog == null || catalog.MapId != atlas.Id || catalog.Sites.Length == 0) return;
+        _scanSites = new(catalog, atlas);
+        _catalogVersion = catalog.Version;
+    }
     private bool _denoiseMini;
     private int _segment;
 
     internal void EnablePatrolSurvey(KiboMap? catalog, bool denoiseMini)
     {
         _patrolSites = catalog?.MapId == atlas.Id ? catalog.Sites : [];
+        ObserveCatalog(catalog);
         _denoiseMini = denoiseMini;
     }
     private DateTime _day;
@@ -549,7 +560,15 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
             var fixes = _survey.Add(frame.CapturedMs, position, LastHits, vision.Fingerprint,
                 trackingOnly: _archive.Patrol != null);
             if (!_survey.ReusedView) _range?.Schedule(frame, _survey.Seen);
-            if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
+            if (!_survey.ReusedView)
+            {
+                ScannedFrame = frame.Sequence;
+                if (_scanSites != null && region.Width > 1 && region.Height > 1 && region.Intersect(frame.Content) == region)
+                {
+                    _scanSites.Observe(position, miniMetersPerPixel, _visibleSites);
+                    run.ObserveSites(now, _catalogVersion, _visibleSites);
+                }
+            }
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {
                     ReviewEvent.Started => "discovery.review", ReviewEvent.Passed => "discovery.verified",
