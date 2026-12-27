@@ -79,8 +79,12 @@ internal static partial class Program
         trip.World(445000);
         Check(trip.Locating && !trip.Expired(470999) && trip.Expired(471000), "reopening the map cannot renew the landing minute");
         var direct = new TeleportWindow(100);
+        direct.ExcludeInputWait(10000);
         direct.World(900);
         Check(!direct.Expired(60899) && direct.Expired(60900), "direct world return starts a fresh minute without loading evidence");
+        direct.ExcludeInputWait(7200);
+        direct.World(62000);
+        Check(!direct.Expired(68099) && direct.Expired(68100), "input outage excludes only the suspended landing time");
         Check(OverlayRegion.LoadingView("ap.unknown", "ap.unknown", false, false) &&
             OverlayRegion.LoadingView("ap.map", null, false, false, true) &&
             !OverlayRegion.LoadingView("ap.map", null, false, false) &&

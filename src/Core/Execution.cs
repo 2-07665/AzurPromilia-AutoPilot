@@ -51,7 +51,7 @@ public sealed record RunView(
     public FlowProgress? StoppedFlow { get; init; }
 }
 
-public sealed class RunContext
+public sealed partial class RunContext
 {
     private readonly Lock _gate = new();
     private readonly Queue<TrackPoint> _track = new(256);
@@ -737,6 +737,7 @@ public sealed partial class Engine : IAsyncDisposable
                     reset = false;
                 }
                 int wait;
+                await run.CheckInputAsync(RecoverInput, pulse).ConfigureAwait(false);
                 using (var frame = _acquire())
                 {
                     run.CaptureId = frame?.CaptureId ?? 0;
@@ -785,7 +786,6 @@ public sealed partial class Engine : IAsyncDisposable
             }
         }
     }
-
     public async ValueTask DisposeAsync()
     {
         Task worker;

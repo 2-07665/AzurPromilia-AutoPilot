@@ -401,6 +401,9 @@ public sealed partial class GameSession : IDisposable
         return frame.Sequence != _afterFrame || now - _waitUntil >= 800;
     }
 
+    private long _inputWait;
+    private int _inputRevision;
+
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
@@ -410,6 +413,22 @@ public sealed partial class GameSession : IDisposable
     {
         CombatViewMissing = false;
         BlockedReason = null;
+        if (run.InputWaitMs != _inputWait)
+        {
+            position?.Teleport?.ExcludeInputWait(run.InputWaitMs - _inputWait);
+            _inputWait = run.InputWaitMs;
+        }
+        if (run.InputRevision != _inputRevision)
+        {
+            _inputRevision = run.InputRevision;
+            // Forget failed page transitions, not the target, purchase phase or teleport.
+            _menu.Reset();
+            _pageRecovery.Reset();
+            Navigation.Reset();
+            _missingSince = _obscuredAt = 0;
+            CloudDelay?.Reset();
+            Discontinuity++;
+        }
         if (position?.Teleport?.Expired(run.NowMs) == true)
         {
             BlockedReason = "nav.locationFailed";

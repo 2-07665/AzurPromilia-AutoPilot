@@ -69,6 +69,8 @@ public sealed partial class CloudDevice
     {
         lock (_lifecycle)
         {
+            _recovery = null;
+            _failures = default;
             foreach (var press in _held.Values)
             {
                 _held.TryRemove(press.Id, out _);
@@ -179,9 +181,13 @@ public sealed partial class CloudDevice
                     return null;
                 }
                 await send.ConfigureAwait(false);
-                if (Current(generation) && await ReceiptAsync("down", id, grant.Token, browser.Page).ConfigureAwait(false) == CloudDelivery.Delivered)
+                if (Current(generation))
                 {
-                    lock (_lifecycle) if (Active(press)) return press;
+                    var receipt = await ReceiptAsync("down", id, grant.Token, browser.Page).ConfigureAwait(false);
+                    if (receipt == CloudDelivery.Delivered)
+                    {
+                        lock (_lifecycle) if (Active(press)) return press;
+                    }
                 }
             }
             catch (Exception error) when (error is not OutOfMemoryException)
@@ -259,14 +265,15 @@ public sealed partial class CloudDevice
                 try
                 {
                     var result = await ReleaseOnceAsync(press, token).WaitAsync(token).ConfigureAwait(false);
-                    if (result is ReleaseOutcome.Confirmed or ReleaseOutcome.Stale)
+                    if (result != ReleaseOutcome.Pending)
                     {
                         lock (_lifecycle)
                         {
                             if (!Held(press)) return false;
                             _held.TryRemove(press.Id, out _);
                         }
-                        return result == ReleaseOutcome.Confirmed;
+                        if (result == ReleaseOutcome.Clear) Report("cloud.inputClear", press.Id);
+                        return result != ReleaseOutcome.Stale;
                     }
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
@@ -291,7 +298,7 @@ public sealed partial class CloudDevice
         }
     }
 
-    private enum ReleaseOutcome { Confirmed, Pending, Stale }
+    private enum ReleaseOutcome { Confirmed, Clear, Pending, Stale }
 
     private async Task<ReleaseOutcome> ReleaseOnceAsync(Press press, CancellationToken cancel)
     {
@@ -299,7 +306,8 @@ public sealed partial class CloudDevice
         int py = press.IsKey ? 0 : _pointer?.Y ?? press.Y;
         var expression = $"window.__apapCloud?.releaseState({Json(press.Id)},{Json(press.Stamp)},{Json(press.Owner)},{px},{py})";
         var reply = await press.Browser.Page.EvaluateAsync(expression, 3000, cancel).ConfigureAwait(false);
-        if (reply is { ValueKind: JsonValueKind.String } state && state.GetString() == "stale") return ReleaseOutcome.Stale;
+        if (reply is { ValueKind: JsonValueKind.String } state)
+            return state.GetString() switch { "stale" => ReleaseOutcome.Stale, "clear" => ReleaseOutcome.Clear, _ => ReleaseOutcome.Pending };
         if (reply is not { ValueKind: JsonValueKind.Object } grant) return ReleaseOutcome.Pending;
         if (!grant.TryGetProperty("token", out var token) || token.ValueKind != JsonValueKind.Number) return ReleaseOutcome.Pending;
         var up = new Grant(press.Stamp, token.GetDouble(), IntField(grant, "x", px), IntField(grant, "y", py),

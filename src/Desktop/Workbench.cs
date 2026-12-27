@@ -182,8 +182,15 @@ internal sealed partial class Workbench : IAsyncDisposable
         _local = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
         _local.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
-        _engine = new(_journal, _log, () => _device.Acquire(), id => _device.Claim(id),
-            id => _device.Revoke(id), (id, action) => _device.Send(id, action));
+        _engine = new(_journal, _log, () => _device.Acquire(), id =>
+            {
+                if (_cloud is { } cloud) cloud.Claim(id, recover: true);
+                else _local.Claim(id);
+            },
+            id => _device.Revoke(id), (id, action) => _device.Send(id, action))
+        {
+            RecoverInput = (id, cancel) => _cloud is { RecoveringInput: true } cloud ? cloud.RecoverInputAsync(id, cancel) : null
+        };
         _cloud = CreateCloud(_settings);
         ConfigureLocalDevice();
         _log.OnAdded = OnLogAdded;

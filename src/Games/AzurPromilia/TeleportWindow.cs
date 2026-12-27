@@ -20,6 +20,11 @@ internal sealed class TeleportWindow(long clickedAt)
 
     public void World(long now) => _worldAt ??= now;
 
+    public void ExcludeInputWait(long elapsed)
+    {
+        if (elapsed > 0 && _worldAt.HasValue) _worldAt += elapsed;
+    }
+
     public bool ShouldReportUnknown(long now, bool recognized)
     {
         if (recognized || _unknownSince == null)
