@@ -10,6 +10,8 @@ import { Dialog, IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import { DiscoveryIcon, markerType } from './DiscoveryIcon'
 import { Portrait } from './KiboCatalog'
+import { FarmEvidence } from './FarmEvidence'
+import { farmLineId } from './discoveryFilters'
 
 type Locate = (point: Point) => void
 
@@ -214,8 +216,11 @@ function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
 }
 
 function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery; locate: Locate }) {
+  const { farmShiny } = useWorkspace()
+  const lineId = farmLineId(item)
+  const name = data.routeName || (lineId && farmShiny.routes.find(line => line.id === lineId)?.name)
   return <>
-    <Evidence data={data.evidence} locate={locate}/>
+    {!item.sceneImage && <Evidence data={data.evidence} locate={locate}/>}
     {item.kind !== 'discovery.egg' && item.kind !== 'discovery.suspectEgg' && <div className="related-sites">
       {data.sites.length ? <>
         <h3>{t(item.habitat ? 'kibo.habitatSpecies' : 'kibo.reference')}</h3>
@@ -235,7 +240,7 @@ function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery
     <div className="kibo-source">
       <h3>{t('kibo.journal')}</h3>
       <dl className="kibo-facts">
-        {data.routeName && <><dt>{t('kibo.route')}</dt><dd className="copy">{data.routeName}</dd></>}
+        {name && <><dt>{t(lineId || item.farm ? 'farm.runTitle' : 'kibo.route')}</dt><dd className="copy">{name}</dd></>}
         {data.runId != null && <><dt>{t('kibo.run')}</dt><dd className="copy">{data.runId}</dd></>}
         {data.source && <><dt>{t('kibo.source')}</dt><dd className="copy">{t(data.source)}</dd></>}
         {data.observations > 0 && <><dt>{t('kibo.evidence')}</dt><dd>{t('kibo.count', { n: data.observations })}</dd></>}
@@ -262,6 +267,7 @@ export function DiscoveryDetail({ item, center, locate, onDeleted }: {
     })
   }
   return <section className="finding-detail">
+    {item.sceneImage && <FarmEvidence item={item} original={localImage(detail?.evidence[0]?.url ?? null)}/>}
     <div className="finding-kind"><DiscoveryIcon kind={markerType(item)} /><h2>{t(item.kind)}</h2></div>
     <small>{mapName(item.mapId)} · {time(item.time, true)}</small>
     {matched && <div className="habitat-match">

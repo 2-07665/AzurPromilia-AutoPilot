@@ -8,7 +8,7 @@ public sealed partial class FarmEngine
     private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop, Search, Depart }
     private readonly LockSearch _search = new();
     private readonly BattlePlan? _outputPlan;
-    private BattleSequence? _output;
+    private readonly BattleSequence _output = new();
 
     private Stage _fight;
     private WorldPoint _origin;
@@ -25,7 +25,7 @@ public sealed partial class FarmEngine
     private long _spotStartedAt, _fightStartedAt, _phaseAt, _loopAt;
     private long? _absentSince;
     private SkillReadiness _skills;
-    private long _gapCloseAt, _skillCastAt, _lastRAt, _lastEAt, _checkStarAt;
+    private long _gapCloseAt, _skillCastAt, _lastRAt, _checkStarAt;
     private long _defenseUntil;
     private readonly PartyChange _opener = new();
     private bool _retryOpener;
@@ -48,7 +48,7 @@ public sealed partial class FarmEngine
         _search.Start(opening: true, landingAt: landingAt);
         _reviewStartedAt = now;
         _combatGap.Restart();
-        _skillCastAt = _lastRAt = _lastEAt = long.MinValue / 2;
+        _skillCastAt = _lastRAt = long.MinValue / 2;
         int active = _picture is { } frame ? PartyHealth.Active(frame) : 0;
         int wanted = _party[0][0] - '0';
         _opener.Cancel();
@@ -62,7 +62,7 @@ public sealed partial class FarmEngine
         run.Status("farmShiny.opening");
     }
 
-    private FarmStep Fight(RunContext run, long now, CancellationToken cancel)
+    private FarmStep Fight(RunContext run, Scene scene, long now, CancellationToken cancel)
     {
         if (_opener.Pending && _picture is { } frame && _game.IsCurrent(frame))
         {
@@ -79,13 +79,13 @@ public sealed partial class FarmEngine
             Stage.Confirm => Confirm(run, now),
             Stage.Centre or Stage.SecondCentre => AfterCentre(),
             Stage.Lock => Lock(run, now),
-            Stage.Search => CheckLock(run, now),
+            Stage.Search => CheckLock(run, scene, now, cancel),
             Stage.Depart => SpotDone(run, now),
             _ => CombatLoop(run, now, cancel),
         };
     }
 
-    private FarmStep CheckLock(RunContext run, long now)
+    private FarmStep CheckLock(RunContext run, Scene scene, long now, CancellationToken cancel)
     {
         bool exhausted = _round >= _settings.MaxTargetsPerSpot ||
             now - _spotStartedAt >= (long)(SpotSeconds * 1000);
@@ -98,6 +98,13 @@ public sealed partial class FarmEngine
         bool target = !exhausted && (star || _search.SawStar) && (_bar != null ||
             star && (_bossBar is { Ratio: > 0 } || _bossPanel) ||
             Plates().Length > 0);
+        if (_returnAfter != 0)
+        {
+            if (!star && !exhausted && _picture?.CapturedMs < _returnAfter) return FarmStep.Running;
+            if (star || exhausted) run.Release();
+            _returnAfter = 0;
+        }
+        if (!exhausted && !star && ApproachLostBoss(run, scene, now, cancel)) return FarmStep.Running;
         bool first = star && !_search.SawStar;
         var action = _search.Observe(now, star, target, exhausted);
         // A new target, a lingering fight or a search budget expiry cannot start
@@ -129,6 +136,7 @@ public sealed partial class FarmEngine
                 }
                 break;
             case LockAction.Probe:
+                _returnTurns = _returnSteps = 0;
                 run.Send(new(InputKind.Press, "middle", 55));
                 run.Log.Add("farmShiny.residualProbe", _search.Attempts.ToString());
                 break;
@@ -290,7 +298,7 @@ public sealed partial class FarmEngine
         _vision.ResetRing();
         _game.Defense.Begin(_bossPoint ? _outputPlan?.Defense ?? RingAction.Off : RingAction.Off, run.NowMs);
         if (_bossPoint) run.Log.Add("farm.ringMode", $"S defense={_outputPlan?.Defense ?? RingAction.Off}");
-        if (_outputPlan != null) (_output ??= new()).Restart();
+        _output.Restart();
         _vision.ForgetSliver();
         _bossEvidence.BreakObservation();
         // The acquisition frame can be the only locked boss frame before a one-hit kill.
@@ -429,7 +437,7 @@ public sealed partial class FarmEngine
             }
             if (!lockedBoss && _bar is { FixedBar: false } target &&
                 CloseGap(run, now, target, cancel) is { } movement) return movement;
-            if (_outputPlan != null && _output != null)
+            if (_outputPlan != null)
             {
                 if (_picture is not { } frame || !_game.IsCurrent(frame)) return FarmStep.Running;
                 var hp = PartyHealth.Read(frame);
@@ -442,23 +450,12 @@ public sealed partial class FarmEngine
                     _combatTiming.Attack(run.NowMs, step);
                     if (step.Key is "Q" or "E" or "R") _skillCastAt = now;
                     if (step.Key == "R") _lastRAt = now;
-                    if (step.Key == "E") _lastEAt = now;
                 }
                 return FarmStep.Running;
             }
-            bool skillFree = now - _skillCastAt >= 650;
-            if (skillFree && now - _lastEAt >= BattleSequence.EToRMs && FarmGuard.Cast(_skills.R, now - _lastRAt, 8000))
-            {
-                run.Log.Add("farmShiny.requestR");
-                SendHit(run, "R");
-                (_skillCastAt, _lastRAt) = (now, now);
-            }
-            else if (skillFree && FarmGuard.Cast(_skills.E, now - _lastEAt, 4500))
-            {
-                SendHit(run, "E");
-                (_skillCastAt, _lastEAt) = (now, now);
-            }
-            else SendHit(run, "attack");
+            string key = FarmGuard.Skill(_skills.E, _skills.R, _output.Recovering(now));
+            if (key == "R") run.Log.Add("farmShiny.requestR");
+            SendHit(run, key);
         }
         else
         {
@@ -469,12 +466,7 @@ public sealed partial class FarmEngine
                     run.Send(new(InputKind.Press, "middle", 55));
                 return LeaveFight(run, FightExit.NoTarget);
             }
-            if (now - _skillCastAt >= 650 && FarmGuard.Cast(_skills.E, now - _lastEAt, 4500))
-            {
-                SendHit(run, "E");
-                (_skillCastAt, _lastEAt) = (now, now);
-            }
-            else SendHit(run, "attack");
+            if (_output.OpeningHit(_outputPlan, _skills.E, now) is { } hit) SendHit(run, hit);
         }
         return FarmStep.Running;
     }
@@ -483,7 +475,13 @@ public sealed partial class FarmEngine
     {
         var hit = new BattleStep(key, key == "attack" ? 45 : 55);
         run.Send(_game.OutputAction(hit));
-        if (key == "E") _output?.ProtectE(run.NowMs);
+        if (key is "E" or "R")
+        {
+            _skillCastAt = run.NowMs;
+            if (key == "R") _lastRAt = _skillCastAt;
+            int slot = _outputPlan != null && _picture is { } frame ? PartyHealth.Active(frame) : 0;
+            _output.ProtectCast(_outputPlan, slot, key, _skillCastAt);
+        }
         _combatTiming.Attack(run.NowMs, hit);
     }
 
@@ -503,6 +501,7 @@ public sealed partial class FarmEngine
         switch (FarmGuard.AfterFight(exit, _clearedRounds, _failedEngages))
         {
             case FollowUp.Residual:
+                _returnTurns = _returnSteps = 0;
                 _search.Start();
                 _fight = Stage.Search;
                 _script.Wait(170);

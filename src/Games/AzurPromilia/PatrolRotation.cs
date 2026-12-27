@@ -12,8 +12,6 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
     private long? _lastSwitch;
     private long? _lastFrame;
     private WorldPoint? _lastPosition;
-    private long _groundSince;
-    private WorldPoint? _groundAnchor;
     private long? _finishStarted;
     private long? _finishTap;
     private readonly PartyChange _change = new();
@@ -53,7 +51,6 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
     internal void BeginTeleport(long confirmedAt)
     {
         CancelPending();
-        ResetGround();
         _arrivalSlot = _seenSlot = 0;
         _arrivalStarted = confirmedAt;
         _reviewFrom = 0;
@@ -109,12 +106,10 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
         return RefreshState.Ready;
     }
 
-    internal bool SprintWindow(long now, bool flying, WorldPoint here, double speed)
+    internal bool SprintWindow(long now, bool flying)
     {
         if (Checking || Finishing || Within(now, 900)) return false;
-        if (!enabled) return true;
-        if (flying) return !_change.Missed && _lastSwitch is long last && now - last < IntervalMs - 450;
-        return _groundAnchor is not { } anchor || here.DistanceTo(anchor) + speed * .6 < 35;
+        return !enabled || !flying || !_change.Missed && _lastSwitch is long last && now - last < IntervalMs - 450;
     }
 
     public void Tick(RunContext run, Scene scene, Waypoint target, double remaining, double speed,
@@ -214,27 +209,6 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
             run.Send(tap with { ForegroundOnly = true });
             run.MarkPulse(scanMeters);
         }
-    }
-
-    internal void ResetGround() => _groundAnchor = null;
-
-    internal void GroundFix(WorldPoint here, long now)
-    {
-        if (_groundAnchor != null) return;
-        _groundAnchor = here;
-        _groundSince = now;
-    }
-
-    internal bool GroundDue(long now, WorldPoint here, int intervalMs) =>
-        _groundAnchor is { } anchor && (_lastSwitch == null || now - _lastSwitch >= _intervalMs) &&
-        (here.DistanceTo(anchor) >= 35 || intervalMs > 0 && now - _groundSince >= intervalMs);
-
-    internal InputAction? GroundTap(long now, long frameId, WorldPoint here, int intervalMs, int active)
-    {
-        if (!GroundDue(now, here, intervalMs) || Next(now, frameId, active) is not { } tap) return null;
-        _groundAnchor = here;
-        _groundSince = now;
-        return tap with { ForegroundOnly = true };
     }
 
     internal InputAction? NextFlight(long now, long frameId, int active)

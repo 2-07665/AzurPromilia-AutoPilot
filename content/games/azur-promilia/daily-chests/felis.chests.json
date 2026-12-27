@@ -153,10 +153,10 @@
     {
       "chest_id": "chest-101-102005",
       "viewpoint_override_map_xy": [
-        -639.6,
-        1015.6
+        -578.8,
+        1034.6
       ],
-      "viewpoint_altitude_above_chest_meters": 1.6,
+      "viewpoint_altitude_above_chest_meters": 1.2,
       "exit_policy": "InPlaceTakeoff"
     },
     {

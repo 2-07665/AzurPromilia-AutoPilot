@@ -61,15 +61,15 @@ internal static partial class Program
         }
         var configuredPlan = BattlePlan.ShinyOutput(configured);
         Check(configuredPlan is { Smart: false, Delay: 250 } && configuredPlan.Axis.SequenceEqual(["E", "attack"]) &&
-            configuredPlan.Cooldown(1, "Q") == 5000 && configuredPlan.Enabled("Q") && !configuredPlan.Enabled("R") && configuredPlan.PullSlot == 0 &&
-            configured.FarmOptions is { DeathRetryCount: 2, PauseOnFind: true } && BattlePlan.GroundRefreshMs(configured) == null,
+            configuredPlan.RecoveryMs(1, "Q") == 0 && configuredPlan.Enabled("Q") && !configuredPlan.Enabled("R") && configuredPlan.PullSlot == 0 &&
+            configured.FarmOptions is { DeathRetryCount: 2, PauseOnFind: true },
             "shared settings replace output independently of inherited v92 skills and walking scans");
-        Check(BattlePlan.GroundRefreshMs(mixed) == 7500 && BattlePlan.ShinyOutput(mixed) == null &&
+        Check(BattlePlan.ShinyOutput(mixed) == null &&
             BattlePlan.Apply(mixed, null) == mixed && BattlePlan.Apply(mixed with { Purpose = RoutePurpose.FarmShiny }, overrides)
                 .FarmOptions == mixed.FarmOptions, "runtime copies preserve originals and native S");
         var scanOnly = BattlePlan.Apply(mixed, new FarmOverrides(Scan: true, RefreshSeconds: 0));
-        Check(BattlePlan.GroundRefreshMs(scanOnly) == 0 && scanOnly.FarmOptions!.Axis == mixed.FarmOptions!.Axis,
-            "distance-only scan does not override the line axis");
+        Check(scanOnly.FarmOptions!.Axis == mixed.FarmOptions!.Axis && !scanOnly.FarmOptions.Rotation!.ContainsKey("scan_switch_enabled"),
+            "obsolete scan settings have no effect on the execution copy");
         Check(BattlePlan.Valid(overrides) && !BattlePlan.Valid(overrides with { Axis = ["unknown"] }) &&
             !BattlePlan.Valid(overrides with { MinimapScore = 1.1 }) && !BattlePlan.Valid(overrides with { DeathRetryCount = 3 }),
             "reject invalid shared settings");
@@ -80,8 +80,8 @@ internal static partial class Program
         var plan = new BattlePlan(MixedRoute.NormalBattle(mixed), mixed.V92Profile, true, Profile("""{"use_r":false}"""));
         Check(plan.Axis.SequenceEqual(["1","attack","hold","Shift","F","wait:0.5","wait:1","wait:0.05","R"]) &&
             plan.Delay == 140 && plan.Hold == 2000 && converted.Notes.Contains("convert.holdLimit"), "manual v92 token normalization");
-        Check(!plan.Enabled("Q") && !plan.Enabled("R") && plan.Enabled("E") && plan.Cooldown(1,"E") == 3500 &&
-            plan.Cooldown(2,"E") == 0 && plan.AfterE == 0 && plan.ComboSlot == 2 &&
+        Check(!plan.Enabled("Q") && !plan.Enabled("R") && plan.Enabled("E") && plan.RecoveryMs(1,"E") == 3500 &&
+            plan.RecoveryMs(2,"E") == 2000 && plan.AfterE == 0 && plan.ComboSlot == 2 &&
             plan.Combo.SequenceEqual(["attack","wait:1","hold"]), "explicit editor changes override only the selected v92 fields");
         var original = RouteConversion.Read(source, "felis", Map).Single().Route!;
         var groundSettings = overrides with { Rotation = Profile("""{"skill_cooldowns":{"1":{"e":0}}}""") };
@@ -89,8 +89,8 @@ internal static partial class Program
         var localPlan = new BattlePlan(new Job("farm", Smart: true, Cooldown: 10, FarmSettings: groundSettings),
             overrides: localRoute.FarmOptions!.Rotation);
         Check(!localPlan.Smart && localPlan.Delay == 250 && localPlan.Axis.SequenceEqual(["E","attack"]) &&
-            localPlan.Cooldown(1,"E") == 0 && localPlan.Cooldown(2,"E") == 5000 &&
-            groundSettings.Rotation!["skill_cooldowns"]!["2"] == null, "ground and mixed manual settings use identical cooldown defaults");
+            localPlan.RecoveryMs(1,"E") == 0 && localPlan.RecoveryMs(2,"E") == 2000 && localPlan.RecoveryMs(1,"R") == 5000 &&
+            groundSettings.Rotation!["skill_cooldowns"]!["2"] == null, "ground and mixed settings ignore the old key timer and use the same recovery defaults");
         var personal = new Job("farm", Smart: true, Party: new(Pull: 0, Main: 3));
         var selected = new BattlePlan(personal, mixed.V92Profile, true, Profile("""{"smart_mash_chars":[1,2]}"""));
         Check(selected.PullSlot == 0 && selected.AfterPull == 1 && selected.Main == 3 &&
@@ -101,19 +101,16 @@ internal static partial class Program
             "manual line summary exposes pull and entry only");
         Check(plan.PullSlot == 2 && plan.AfterPull == 1 && plan.Defense == RingAction.Off && !converted.Notes.Contains("convert.species"),
             "numeric and text pull slots import without unsupported field warning");
-        Check(BattlePlan.GroundRefreshMs(mixed) == 7500 && BattlePlan.GroundRefreshMs(original) == 7500,
-            "mixed and ordinary imports preserve the v92 scan period");
-        var noScan = mixed with { FarmOptions = mixed.FarmOptions! with { Rotation = Profile("""{"scan_switch_enabled":false}""") } };
-        Check(BattlePlan.GroundRefreshMs(noScan) == null && BattlePlan.GroundRefreshMs(original with { FarmOptions = null }) == null,
-            "editor opt out and unconfigured NEXT routes keep walking scans disabled");
-        Check(BattlePlan.GroundRefreshMs(mixed with { V92Profile = null }) == 15000 &&
-            BattlePlan.GroundRefreshMs(mixed with { V92Profile = Profile("""{"refresh_interval_s":0}""") }) == 0 &&
-            BattlePlan.GroundRefreshMs(mixed with { V92Profile = Profile("""{"refresh_interval_s":300}""") }) == 180000,
-            "v92 defaults and distance-only mode");
+        Check(!BattlePlan.Extract(mixed.V92Profile!).ContainsKey("refresh_interval_s"), "ignore imported walk timers");
         var tagged = source.Replace("\"scan_switch_enabled\":true", "\"target_species\":[\"A\",\"B\"]");
         var tags = RouteConversion.Read(tagged, "felis", Map).Single();
-        Check(tags.Notes.Contains("convert.species") && tags.Route?.FarmOptions?.Rotation?["target_species"]?[1]?.ToString() == "B"
-            && BattlePlan.GroundRefreshMs(tags.Route!) == 7500, "species remain labels in ordinary imports");
+        Check(tags.Notes.Contains("convert.species") && tags.Route?.FarmOptions?.Rotation?["target_species"]?[1]?.ToString() == "B", "species remain labels in ordinary imports");
+        var duo = new BattlePlan(new Job("farm", Smart: true), overrides:
+            Profile("""{"smart_mash_chars":[1,3],"smart_mash_main_char":3,"ranged_pull_char":2}"""));
+        var solo = new BattlePlan(new Job("farm", Smart: true), overrides:
+            Profile("""{"smart_mash_chars":[2],"smart_mash_main_char":1}"""));
+        Check(duo.CombatMask == 5 && duo.MainMask == 4 && solo.CombatMask == 2 && solo.MainMask == 0 &&
+            plan.CombatMask == 7 && plan.MainMask == 0, "ignore pull slots, unselected mains and stale manual settings");
         var edited = new BattlePlan(new Job("farm"), mixed.V92Profile, true,
             Profile("""{"ranged_pull_char":0,"dodge_ring":true}"""));
         Check(edited.PullSlot == 0 && edited.AfterPull == 1 && edited.Defense == RingAction.All, "migrate enabled defense");
@@ -158,15 +155,18 @@ internal static partial class Program
         axis = new();
         Check(axis.Next(manual, ready, 0)?.Key == "E" &&
             axis.Next(manual, dark, 180)?.Key == "2" &&
-            axis.Next(manual, ready with { Active = 2 }, 830)?.Key == "E" &&
-            axis.Next(manual, dark with { Active = 2 }, 1010)?.Key == "1" &&
-            axis.Next(manual, ready, 1660)?.Key == "attack", "cooldowns follow the character, not a global E key");
+            axis.Next(manual, ready with { Active = 2 }, 830)?.Key == "attack" &&
+            axis.Next(manual, ready with { Active = 2 }, 1999) == null &&
+            axis.Next(manual, ready with { Active = 2 }, 2000)?.Key == "E" &&
+            axis.Next(manual, dark with { Active = 2 }, 2180)?.Key == "1" &&
+            axis.Next(manual, ready, 2830)?.Key == "attack" && axis.Next(manual, ready, 4000)?.Key == "E",
+            "a switch cannot cancel the previous cast or consume the next skill");
         axis = new();
         Check(axis.Next(manual, ready, 0)?.Key == "E", "start the first rotation with E");
         axis.Restart();
         Check(axis.FreeToLock(100) && axis.Next(manual, ready, 100)?.Key == "attack" &&
-            axis.Next(manual, ready, 280)?.Key == "2",
-            "a fresh lock cancels the old verification and resets the cursor while preserving the skill cooldown");
+            axis.Next(manual, ready, 280)?.Key == "attack" && axis.Next(manual, ready, 2000)?.Key == "E",
+            "a fresh lock cancels the old verification and resets the cursor while preserving recovery");
         axis = new();
         var smart = new BattlePlan(new Job("farm", Smart: true));
         Check(axis.Next(smart, ready, 0)?.Key == "attack" && axis.Next(smart, ready, 249)?.Key == "attack" &&
@@ -174,59 +174,92 @@ internal static partial class Program
             axis.Next(smart, ready with { Brightness = 145 }, 939)?.Key == "attack" &&
             axis.Next(smart, ready with { Q = false }, 1079)?.Key == "attack" &&
             axis.Next(smart, ready with { Q = false }, 1636)?.Key == "attack" &&
-            axis.Next(smart, ready, 1789)?.Key == "R", "a darkened E is not repeated and R waits for the wind-up");
-        Check(axis.AwaitingHud(1900, 1900) && axis.Next(smart, dark, 3100)?.Key == "attack" &&
-            !axis.AwaitingHud(3101, 3101), "animation hides skills without losing the rotation");
+            axis.Next(smart, ready, 1789)?.Key == "attack" && axis.Next(smart, ready, 2389)?.Key == "R",
+            "a darkened E is not repeated and R waits for the full two seconds");
+        Check(axis.AwaitingHud(2500, 2500) && axis.Next(smart, dark, 3800)?.Key == "attack" &&
+            !axis.AwaitingHud(3801, 3801), "animation hides skills without losing the rotation");
         axis = new();
         Check(axis.Next(smart, ready, 0)?.Key == "attack" && axis.Next(smart, ready, 250)?.Key == "E" &&
             axis.Next(smart, ready, 800)?.Key == "E" && axis.Next(smart, ready, 940)?.Key == "attack" &&
             axis.Next(smart, ready with { Q = false }, 1405)?.Key == "attack" &&
             axis.Next(smart, ready with { Q = false }, 2000)?.Key == "attack" &&
-            axis.Next(smart, ready, 2200)?.Key == "R", "the single bright E retry restarts the R gap");
+            axis.Next(smart, ready, 2200)?.Key == "attack" && axis.Next(smart, ready, 2800)?.Key == "R", "the single bright E retry restarts the R gap");
         var direct = new BattlePlan(new Job("farm", Axis: ["E", "R", "F"], Delay: 100));
         var spentE = ready with { E = false };
         var afterOpener = new BattlePlan(new Job("farm", Axis: ["R", "attack"]));
         axis = new();
-        axis.ProtectE(300);
+        Check(axis.OpeningHit(afterOpener, true, 300) == "E" && axis.OpeningHit(afterOpener, true, 415) == null,
+            "the S opener honors the shared action interval");
+        axis.ProtectCast(afterOpener, 1, "E", 300);
         axis.Restart();
-        Check(axis.Next(afterOpener, spentE, 950) == null && axis.Next(afterOpener, spentE, 1699) == null &&
-            axis.Next(afterOpener, spentE, 1700)?.Key == "R",
-            "S opening E keeps its 1400 ms gap when the confirmed target enters a shared rotation");
+        Check(axis.Next(afterOpener, spentE, 950)?.Key == "attack" && axis.Next(afterOpener, spentE, 2299) == null &&
+            axis.Next(afterOpener, spentE, 2300)?.Key == "R", "S opener carries recovery into the shared rotation");
         axis = new();
-        Check(axis.Next(direct, ready, 0)?.Key == "E" && axis.Next(direct, spentE, 180) == null &&
-            axis.Next(direct, spentE, 605) == null && axis.Next(direct, spentE, 1399) == null &&
-            axis.Next(direct, spentE, 1400)?.Key == "R" && axis.Next(direct, dark, 2050)?.Key == "F",
-            "an adjacent manual R waits, keeps its place and casts once");
+        Check(axis.Next(direct, ready, 0)?.Key == "E" && axis.Next(direct, spentE, 180)?.Key == "attack" &&
+            axis.Next(direct, spentE, 605)?.Key == "attack" && axis.Next(direct, spentE, 1999) == null &&
+            axis.Next(direct, spentE, 2000)?.Key == "R" && axis.Next(direct, dark, 2260)?.Key == "F",
+            "a manual R keeps its place while basics fill E recovery");
         axis = new();
         Check(axis.Next(direct, ready, 0)?.Key == "E" && axis.Next(direct, ready, 180) is { Key: "E", Retry: true } &&
-            axis.Next(direct, spentE, 1579) == null && axis.Next(direct, spentE, 1580)?.Key == "R",
+            axis.Next(direct, spentE, 2179) == null && axis.Next(direct, spentE, 2180)?.Key == "R",
             "manual E retry protects its own wind-up");
         axis = new();
         Check(axis.Next(direct, ready, 0)?.Key == "E" && axis.Next(direct, dark, 180)?.Key == "attack" &&
-            axis.Next(direct, dark, 280)?.Key == "F", "an unavailable R can still fall back to a basic attack");
+            axis.Next(direct, dark, 2000)?.Key == "attack" && axis.Next(direct, dark, 2100)?.Key == "F",
+            "a dark R at the end of recovery becomes a basic attack");
         var intervening = new BattlePlan(new Job("farm", Axis: ["E", "Q", "R"], Delay: 100));
         axis = new();
-        Check(axis.Next(intervening, ready, 0)?.Key == "E" && axis.Next(intervening, spentE, 620)?.Key == "Q" &&
-            axis.Next(intervening, spentE with { Q = false }, 1247) == null &&
-            axis.Next(intervening, spentE, 1400)?.Key == "R", "Q does not clear the E wind-up");
-        var cross = new BattlePlan(new Job("farm", Axis: ["E", "2", "R"], Delay: 100));
+        Check(axis.Next(intervening, ready, 0)?.Key == "E" && axis.Next(intervening, spentE, 620)?.Key == "attack" &&
+            axis.Next(intervening, spentE, 2000)?.Key == "Q" &&
+            axis.Next(intervening, spentE with { Q = false }, 2180)?.Key == "R",
+            "Q waits for E, then adds no further recovery");
+        var custom = Profile("""{"skill_cooldowns":{"1":{"q":4,"e":0.4,"r":0.7},"2":{"e":0.8,"r":0}}}""");
+        var cross = new BattlePlan(new Job("farm", Axis: ["E", "2", "R", "E", "R"], Delay: 100), custom);
+        Check(cross.RecoveryMs(1, "Q") == 0 && cross.RecoveryMs(2, "R") == 0 &&
+            cross.RecoveryMs(3, "R") == 5000 && cross.RecoveryMs(3, "E") == 2000,
+            "Q ignores old timers and missing slots inherit the new defaults");
         axis = new();
+        var second = ready with { Active = 2 };
         Check(axis.Next(cross, ready, 0)?.Key == "E" && axis.Next(cross, spentE, 180)?.Key == "2" &&
-            axis.Next(cross, ready with { Active = 2 }, 830) == null &&
-            axis.Next(cross, ready with { Active = 2 }, 1400)?.Key == "R", "a new badge cannot shorten the E gap");
+            axis.Next(cross, second, 830)?.Key == "R" && axis.Next(cross, second with { R = false }, 1090)?.Key == "E" &&
+            axis.Next(cross, second with { E = false }, 1270)?.Key == "attack" && axis.Next(cross, second, 1890)?.Key == "R",
+            "each cast reads the acting member's setting, including zero and intervals below the old minimum");
+        var quick = new BattlePlan(new Job("farm", Smart: true), custom);
+        axis = new();
+        Check(axis.Next(quick, ready, 0)?.Key == "attack" && axis.Next(quick, ready, 250)?.Key == "E" &&
+            axis.Next(quick, spentE, 510)?.Key == "attack" && axis.Next(quick, spentE, 650)?.Key == "R" &&
+            axis.Next(quick, ready with { R = false }, 800)?.Key == "attack" &&
+            axis.Next(quick, ready with { R = false }, 1350)?.Key == "E",
+            "smart E and R each honor custom recovery and fresh icons without hard-coded skill gaps");
+        axis = new();
+        Check(axis.Next(quick, ready, 0)?.Key == "attack" && axis.Next(quick, ready, 250)?.Key == "E" &&
+            axis.Next(quick, spentE, 650)?.Key == "R", "no forced extra attack when the first fresh frame is already due");
+        var noE = new BattlePlan(new Job("farm", Smart: true), Profile("""{"use_e":false}"""));
+        axis = new();
+        Check(axis.OpeningHit(noE, true, 0) == "attack" && axis.OpeningHit(null, null, 500) == "attack",
+            "S never opens with a disabled or unreadable E");
+        axis = new();
+        Check(axis.Next(noE, dark with { Q = true }, 0)?.Key == "attack" &&
+            axis.Next(noE, spentE, 140)?.Key == "attack" && axis.Next(noE, spentE, 600)?.Key == "Q" &&
+            axis.Next(noE, spentE with { Q = false }, 740)?.Key == "R", "a ready R follows Q at the normal action interval");
+        axis = new();
+        var fallback = new BattlePlan(new Job("farm", Axis: ["E", "R", "Q"], Delay: 100));
+        var unreadable = ready with { E = null, R = null, Q = null };
+        Check(axis.Next(fallback, unreadable, 0)?.Key == "attack" && axis.Next(fallback, unreadable, 100)?.Key == "attack" &&
+            axis.Next(fallback, unreadable, 200)?.Key == "attack", "unreadable icons never authorize a manual cast");
         axis = new();
         Check(axis.Next(direct, ready, 0)?.Key == "E", "E before automatic lock transfer");
         axis.Restart();
         var ult = new BattlePlan(new Job("farm", Axis: ["R"], Delay: 100));
-        Check(axis.Next(ult, ready, 605) == null && axis.Next(ult, ready, 1400)?.Key == "R",
+        Check(axis.Next(ult, ready, 605)?.Key == "attack" && axis.Next(ult, ready, 2000)?.Key == "R",
             "a fresh target cannot shorten the E gap");
         var swapUlt = new BattlePlan(new Job("farm", Axis: ["E", "attack"], Delay: 100),
             Profile("""{"auto_ult_switch":true}"""));
         axis = new();
         var litTwo = spentE with { UltMask = 2 };
         Check(axis.Next(swapUlt, ready, 0)?.Key == "E" && axis.Next(swapUlt, litTwo, 605)?.Key == "attack" &&
-            axis.Next(swapUlt, litTwo, 1400)?.Key == "2" &&
-            axis.Next(swapUlt, ready with { Active = 2 }, 2050)?.Key == "R",
+            axis.Next(swapUlt, litTwo, 2000)?.Key == "2" &&
+            axis.Next(swapUlt, ready with { Active = 2 }, 2650)?.Key == "R",
             "background R does not switch away mid-E and still needs foreground confirmation");
         smart = new(new Job("farm", Smart: true), Profile("""
             {"low_hp_switch":true,"auto_ult_switch":true,"smart_mash_main_s":2,"smart_mash_sub_s":1}
@@ -266,7 +299,8 @@ internal static partial class Program
         Check(axis.Next(manual, ready, 0)?.Key == "2" && !axis.FreeToLock(650) &&
             axis.Next(manual, two with { CapturedMs = 649 }, 700) == null &&
             axis.Next(manual, ready, 710)?.Key == "attack" &&
-            axis.Next(manual, two, 920)?.Key == "E" && axis.Next(manual, two with { E = false }, 1100)?.Key == "Q",
+            axis.Next(manual, two, 920)?.Key == "E" && axis.Next(manual, two with { E = false }, 1100)?.Key == "attack" &&
+            axis.Next(manual, two, 2920)?.Key == "Q",
             "a late switch leaves both skills for the arriving character, even when an early picture arrives late");
         axis = new();
         Check(axis.Next(manual, ready, 0)?.Key == "2" && axis.Next(manual, ready, 650)?.Key == "attack" &&
@@ -334,7 +368,7 @@ internal static partial class Program
             "a failed switch does not block the remaining healthy substitute");
 
         var automatic = new BattlePlan(new Job("farm", Axis: ["attack"], Delay: 180),
-            Profile("""{"smart_mash_chars":[1],"auto_ult_switch":true,"skill_cooldowns":{"2":{"r":12}}}"""));
+            Profile("""{"smart_mash_chars":[1],"auto_ult_switch":true,"skill_cooldowns":{"2":{"r":9}}}"""));
         var charged = ready with { UltMask = 2 };
         axis = new();
         Check(axis.Next(automatic, charged, 0)?.Key == "2" &&
@@ -345,8 +379,8 @@ internal static partial class Program
             "unconfirmed automatic selection does not consume the eight-second ultimate cooldown");
         axis.Restart();
         Check(axis.Next(automatic, charged, 14400)?.Key == "attack" &&
-            axis.Next(automatic, charged, 18350)?.Key == "2",
-            "manual auto-ultimate honors the per-slot cooldown and ignores hidden smart rotation preferences");
+            axis.Next(automatic, charged, 15350)?.Key == "2",
+            "manual auto-ultimate honors the casting slot recovery and ignores hidden smart rotation preferences");
         axis = new();
         Check(axis.Next(automatic, charged, 0)?.Key == "2" &&
             axis.Next(automatic, two with { R = false }, 650)?.Key == "attack",
@@ -400,8 +434,8 @@ internal static partial class Program
         axis = new();
         Check(axis.Next(cinematic, ready, 0)?.Key == "R" && axis.AwaitingHud(747, 747) &&
             axis.AwaitingHud(2515, 2515) && axis.HudVisible(3100, 3200) &&
-            axis.Next(cinematic, ready, 3549) == null &&
-            axis.Next(cinematic, ready, 3550)?.Key == "E",
+            axis.Next(cinematic, ready, 3549)?.Key == "attack" &&
+            axis.Next(cinematic, ready, 4999) == null && axis.Next(cinematic, ready, 5000)?.Key == "E",
             "A1 late R disappearance survives the former obstruction timeout and resumes the same axis");
         axis = new();
         Check(axis.Next(cinematic, ready, 0)?.Key == "R" && !axis.HudVisible(1050, 1250) &&
@@ -414,7 +448,8 @@ internal static partial class Program
         Check(axis.Next(cinematic, ready, 0)?.Key == "R" && axis.AwaitingHud(150, 150) && !axis.AwaitingHud(5651, 5651),
             "a prolonged hidden HUD cannot renew the animation window");
         axis = new();
-        Check(axis.Next(cinematic, ready, 0)?.Key == "R" && axis.Next(cinematic, ready with { R = false }, 650)?.Key == "E",
-            "the longer observation window does not slow a visible manual rotation");
+        Check(axis.Next(cinematic, ready, 0)?.Key == "R" && axis.Next(cinematic, ready with { R = false }, 650)?.Key == "attack" &&
+            axis.Next(cinematic, ready with { R = false }, 5000)?.Key == "E",
+            "a visible manual rotation fills R recovery with attacks and keeps E queued");
     }
 }

@@ -8,8 +8,29 @@ export type Category = typeof categories[number]
 export function patrolDisplay(rows: Discovery[], runId: number) {
   if (!runId) return rows
   const source = 'patrol:' + runId
-  return rows.map(row => row.source === source && row.previewKind && !row.review
-    ? { ...row, kind: row.previewKind } : row)
+  const visible: Discovery[] = []
+  for (const row of rows) {
+    if (row.source !== source || !row.previewKind || row.review) visible.push(row)
+    else if (row.previewPosition && !row.unlocated)
+      visible.push({ ...row, kind: row.previewKind, position: row.previewPosition })
+  }
+  return visible
+}
+
+// Both a better fix for a track and a second track at the same site are silent.
+export function patrolPops(rows: Discovery[], runId: number, mapId: string | undefined, seen: Set<string>, now: number) {
+  const fresh: Discovery[] = []
+  const source = 'patrol:' + runId
+  for (const row of rows) {
+    if (row.mapId !== mapId || row.source !== source || row.kind !== row.previewKind || !row.previewPosition ||
+        row.review || now - Date.parse(row.time) > 3000) continue
+    const track = 'track:' + row.id
+    const site = row.kind + ':' + row.previewPosition.x + ',' + row.previewPosition.y
+    if (!seen.has(track) && !seen.has(site)) fresh.push(row)
+    seen.add(track)
+    seen.add(site)
+  }
+  return fresh
 }
 
 export function markerType(mark: Discovery): Category {
@@ -21,6 +42,19 @@ export function isFarm(mark: Discovery) {
 }
 export function fromFarmShiny(mark: Discovery) {
   return mark.kind === 'discovery.special' && isFarm(mark)
+}
+
+export function farmImage(item: Discovery, view: 'mini' | 'thumb' | 'full') {
+  const name = item.sceneImage
+  if (!name || !/^found-[a-z0-9-]+\.jpg$/i.test(name)) return undefined
+  const path = view === 'mini' ? 'found-mini.png' : view === 'thumb' ? 'found-thumb.jpg' : 'found.jpg'
+  return 'https://atlas.next.invalid/' + path + '?name=' + encodeURIComponent(name)
+}
+
+export function farmLineId(item: Discovery) {
+  const prefix = 'farm_shiny:'
+  const end = item.source.lastIndexOf(':')
+  return item.source.startsWith(prefix) && end > prefix.length ? item.source.slice(prefix.length, end) : undefined
 }
 export function discoveryLayer(mark: Discovery) {
   return fromFarmShiny(mark) ? 'farmShiny' : markerType(mark)

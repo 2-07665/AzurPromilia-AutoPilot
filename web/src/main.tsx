@@ -4,5 +4,8 @@ import './theme.css'
 import './shell.css'
 import './finish.css'
 import './skins.css'
+import './flyouts.css'
+import { installHints } from './hints'
 
+installHints()
 createRoot(document.getElementById('root')!).render(<App />)

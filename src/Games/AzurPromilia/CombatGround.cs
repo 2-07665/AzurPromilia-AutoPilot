@@ -59,6 +59,7 @@ internal sealed partial class GroundLayers
 // Per encounter. Movement is confirmed by a later position, never by sending a key.
 internal sealed class CombatGround(GroundLayers? terrain, GroundLayers? travel)
 {
+    internal const double BossRadius = 8;
     private WorldPoint? _from, _obstacle;
     private double _heading, _forward;
     private long _after;
@@ -123,6 +124,21 @@ internal sealed class CombatGround(GroundLayers? terrain, GroundLayers? travel)
     }
 
     public bool Clear(WorldPoint from, WorldPoint to) => terrain?.CanStep(from, to) ?? true;
+
+    // Return towards the bound spawn, even if dodges carried us beyond the
+    // ordinary chase radius. Allow a short side-step, never a new outward chase.
+    internal CombatMove? TowardBoss(Waypoint anchor, WorldPoint[][]? fences, WorldPoint here,
+        WorldPoint site, double? camera, CancellationToken cancel)
+    {
+        double distance = here.DistanceTo(site);
+        if (distance <= BossRadius || camera is not double yaw ||
+            Math.Abs(Geometry.Turn(yaw, Geometry.Bearing(here, site))) > 10 ||
+            anchor.Station is not { Mode: not "normal" } area ||
+            area.Limit(anchor.Position, here, fences) != StationLimit.Inside ||
+            area.Limit(anchor.Position, site, fences) != StationLimit.Inside) return null;
+        return Plan(new(anchor, fences, site, distance + .8), here, yaw,
+            new(0, distance > 11 ? 380 : 240), cancel);
+    }
 
     public CombatMove? Plan(CombatArea area, WorldPoint here, double yaw, CombatMove request, CancellationToken cancel)
     {

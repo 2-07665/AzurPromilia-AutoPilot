@@ -1,16 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import L from 'leaflet'
-import { Check, X } from 'lucide-react'
 import type { FoundEvents } from '../FarmShinyRecords'
-import { IconButton, report, useAction } from '../ui'
-import { DiscoveryIcon } from './DiscoveryIcon'
-import { usePointAnchor } from './PointCard'
+import { report } from '../ui'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
-import type { Atlas, LineEvent, Route } from '../model'
+import type { Atlas, Route } from '../model'
 import { useWorkspace } from '../workspace'
-import { discoveryDiameter, discoverySymbol } from './DiscoveryPins'
 import { shinyLines } from './shinyLines'
-import { t, time } from '../text'
+import { t } from '../text'
 import { drawLimits, drawPlan, fitPoints, latLng, pin, symbol, routeShape, useGroup, type Layers } from './Drawing'
 import { readRoute, savedPreview } from './usePlan'
 import { farmStops, sweepPath } from '../routes'
@@ -39,20 +35,8 @@ export function FarmShinyDrawing({ map, atlas, layers, records, hovered, activeL
     return () => { live = false; window.clearTimeout(timer); highlight.clearLayers() }
   }, [highlight, hover, layers.path, layers.sweep, atlas.revision])
   const finds = records.events
-  const [selected, select] = useState<number>()
   const lines = useMemo(() => shinyLines(routes, layers.otherRoutes ? checked : [], hidden, atlas.id, layers.farmShiny ? finds : [], routeId),
     [routes, checked, layers.otherRoutes, hidden, atlas.id, layers.farmShiny, finds, routeId])
-  const current = selected == null ? undefined : lines.find(row => row.events.some(e => e.id === selected))
-  const find = current?.events.find(e => e.id === selected)
-  useEffect(() => {
-    if (selected == null) return
-    const close = () => select(undefined)
-    if (!find) { close(); return }
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    map.on('click', close)
-    window.addEventListener('keydown', escape)
-    return () => { map.off('click', close); window.removeEventListener('keydown', escape) }
-  }, [map, selected, find])
   // A read line is kept until its revision changes.
   const cache = useRef(new Map<string, Route>())
 
@@ -64,13 +48,6 @@ export function FarmShinyDrawing({ map, atlas, layers, records, hovered, activeL
       for (const { line, events } of lines) {
         if (!live) return
         const color = events.length ? FOUND : AMBER
-        for (const event of events) {
-          if (!event.position) continue
-          const title = t('wf.foundOn', { line: line.name, time: time(event.time, true), channel: t(event.note) })
-          pin(group, event.position, discoverySymbol('special', true), title,
-            { interactive: true, keyboard: true, bubblingMouseEvents: false, zIndexOffset: 920, riseOnHover: true }, discoveryDiameter)
-            .on('click', () => select(event.id))
-        }
         if (line.id !== routeId && !layers.otherRoutes) continue
         let path = cache.current.get(line.id)
         if (!path || path.revision !== line.revision) {
@@ -126,26 +103,5 @@ export function FarmShinyDrawing({ map, atlas, layers, records, hovered, activeL
     return () => window.removeEventListener(FIT_FARM_SHINY, fit)
   }, [map, lines])
 
-  return current && find?.position ? <CatchCard key={find.id} map={map} event={find} name={current.line.name}
-    close={() => select(undefined)} catchFind={() => records.settle(find.id, 'caught')}/> : null
-}
-
-function CatchCard({ map, event, name, close, catchFind }: {
-  map: L.Map; event: LineEvent; name: string; close: () => void; catchFind: () => Promise<boolean>
-}) {
-  const box = usePointAnchor(map, event.position!, true, close)
-  const { busy, run } = useAction()
-  return <aside ref={box} className="point-card pinned" role="region" aria-label={t('discovery.special')}>
-    <section className="point-content">
-      <div className="finding-kind">
-        <DiscoveryIcon kind="special"/><strong className="fill">{t('discovery.special')}</strong>
-        <IconButton icon={X} label={t('common.close')} onClick={close}/>
-      </div>
-      <strong className="point-name">{name}</strong>
-      <small>{time(event.time, true)}</small>
-      <button className="button primary" disabled={busy} onClick={() => run(async () => {
-        if (await catchFind()) close()
-      })}><Check size={16}/>{t('farmShiny.catch')}</button>
-    </section>
-  </aside>
+  return null
 }

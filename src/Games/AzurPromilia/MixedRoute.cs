@@ -49,7 +49,7 @@ public static class MixedRoute
     {
         var preset = route.FarmOptions;
         return new("farm", route.Id, Smart: preset?.Smart ?? true, Axis: preset?.Axis,
-            Delay: preset?.Delay ?? 140, Cooldown: route.FarmOrigin == "v92-farm" ? 0 : 5);
+            Delay: preset?.Delay ?? 140);
     }
 
     // Preserve the library key so checks, discoveries and playlists still refer to this line.
@@ -257,9 +257,9 @@ public static class MixedRoute
                     break;
                 case "normal":
                     yield return (a, here);
-                    // The v92 visit ends with a measured return. An explicit
-                    // centre dwell can start a fight and move the player again.
-                    afterStation = circuit is not { VisitSeconds: > 0 };
+                    // Ordinary circuits already end with a measured return.
+                    // A stationary fight may have left the launch point.
+                    afterStation = circuit == null;
                     break;
                 default:
                     yield return (a, here);

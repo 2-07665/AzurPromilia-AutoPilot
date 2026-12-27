@@ -36,6 +36,7 @@ internal sealed partial class Workbench
             var readySt = _device.Status;
             CodexLog(string.Format(Program.Text("codex.message9"), readySt.Width, readySt.Height, readySt.CaptureId));
 
+            _log.Add("codex.farmLog", $"start={readySt.Width}x{readySt.Height} ocr={engine}");
             string tplDir = Path.Combine(CodexContentDir, "templates");
             using var starTpl = LoadTemplateMat(Path.Combine(tplDir, "star_codex_btn.png"));
             using var guildTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_guild_tab.png"));
@@ -44,6 +45,7 @@ internal sealed partial class Workbench
             using var clearTeamTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_clear_team_btn.png"));
             using var char1Tpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char1.png"));
             using var char2McTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char2_mc.png"));
+            using var char2Alt = LoadTemplateMat(Path.Combine(tplDir, "farm_char2_mc_alt.png"), ImreadModes.Grayscale);
             using var char3Tpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char3.png"));
             using var nextHouseTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_kibo_next_house.png"));
 
@@ -132,9 +134,10 @@ internal sealed partial class Workbench
                 }
 
                 // Step 8 & 9: Open character picker and deploy the 3 target characters (including contour-matched protagonist)
-                bool deployed = await SelectFarmCharactersAsync(runId, dev, char1Tpl, char2McTpl, char3Tpl, ocr, locale, cancel).ConfigureAwait(false);
+                bool deployed = await SelectFarmCharactersAsync(runId, dev, char1Tpl, char2McTpl, char2Alt, char3Tpl, ocr, locale, cancel).ConfigureAwait(false);
                 if (!deployed)
                 {
+                    _log.Add("codex.farmLog", "team=incomplete");
                     CodexLog(Program.Text("codex.message68"));
                     return;
                 }
@@ -143,15 +146,18 @@ internal sealed partial class Workbench
                 bool inKiboPicker = await OpenFirstKiboPickerAsync(runId, dev, ocr, locale, cancel).ConfigureAwait(false);
                 if (!inKiboPicker)
                 {
+                    _log.Add("codex.farmLog", "kiboPicker=unconfirmed");
                     CodexLog(Program.Text("codex.message69"));
                     return;
                 }
             }
             else
             {
+                _log.Add("codex.farmLog", "kiboPicker=alreadyOpen");
                 CodexLog(Program.Text("codex.message70"));
             }
 
+            _log.Add("codex.farmLog", "kiboPicker=ready");
             // Outer loop: fill empty/reached Kibo slots -> enter stage -> loop skill cycles -> replace ONLY slots that hit 50/50
             var slotKibos = new (string Id, string Name)?[3];
             var slotsToFill = new List<int> { 0, 1, 2 };
@@ -162,8 +168,8 @@ internal sealed partial class Workbench
             {
                 if (slotsToFill.Count > 0)
                 {
-                    // Open Kibo picker on the first slot that needs a new Kibo
-                    if (!await OpenKiboPickerForSlotAsync(runId, dev, slotsToFill[0], ocr, locale, cancel).ConfigureAwait(false))
+                    // Both entry paths already opened the first picker. Only reopen after a battle.
+                    if (totalRounds > 0 && !await OpenKiboPickerForSlotAsync(runId, dev, slotsToFill[0], ocr, locale, cancel).ConfigureAwait(false))
                     {
                         CodexLog(string.Format(Program.Text("codex.message71"), slotsToFill[0] + 1));
                         return;
@@ -281,6 +287,7 @@ internal sealed partial class Workbench
         }
         catch (Exception ex)
         {
+            _log.Add("codex.farmLog", $"error={ex.GetType().Name} at={ex.TargetSite?.Name}");
             CodexLog(string.Format(Program.Text("codex.message90"), ex.Message));
         }
         finally

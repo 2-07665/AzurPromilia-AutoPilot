@@ -520,9 +520,12 @@
     },
     {
       "chest_id": "chest-100-101107",
+      "before_transit_map_xy": [
+        [1630.3, 1354.5]
+      ],
       "viewpoint_override_map_xy": [
-        1631.5,
-        1551.1
+        1633.9,
+        1550.9
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff"

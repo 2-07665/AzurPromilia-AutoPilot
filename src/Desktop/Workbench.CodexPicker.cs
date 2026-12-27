@@ -42,46 +42,74 @@ internal sealed partial class Workbench
     }
 
     private async Task<int> ScanCodexPickerAsync(long runId, DeviceOptions dev, CodexCards cards, int next,
-        HashSet<string> scanned, ReadText ocr, string locale, CancellationToken cancel)
+        HashSet<string> scanned, HashSet<string> unread, ReadText ocr, string locale, CancellationToken cancel)
     {
         int clicks = 0, drags = 0, jumps = 0;
         int misses = 0, moves = 0, failedClicks = 0;
         while (next < cards.Count)
         {
             cancel.ThrowIfCancellationRequested();
+            while (next < cards.Count && scanned.Contains(cards[next])) next++;
+            if (next >= cards.Count) break;
             using var frame = GrabCodexFrame(dev, cancel);
             var observed = CodexPicker.InDetail(frame)
                 ? cards.ReadStrip(await CodexPicker.Labels(frame, false, ocr, locale, cancel).ConfigureAwait(false), frame.Width)
                 : null;
-            if (observed is not { } strip)
+            if (observed == null && ++misses < 4)
             {
-                if (++misses >= 4) break;
                 await Task.Delay(180, cancel).ConfigureAwait(false);
                 continue;
             }
             misses = 0;
+            // Use the verified expanded page for a long jump or a stalled strip.
+            // Read the pending card itself so a bad strip cannot strand this scan again.
+            if (observed is not { } strip || strip.Distant(next) || (!strip.Visible(next) && moves >= 3) || failedClicks >= 2)
+            {
+                string reason = observed == null ? "labels" : failedClicks >= 2 ? "detail" : moves >= 3 ? "drag" : "jump";
+                _log.Add("codex.scanLog", $"picker={reason} next={cards[next]} updated={scanned.Count}");
+                moves = 0;
+                int start = next / CodexCards.PageSize * CodexCards.PageSize;
+                using var page = await OpenPageAsync(start).ConfigureAwait(false);
+                if (page == null) break;
+                var owned = CodexPicker.Owned(page);
+                int target = cards.NextOnPage(next, owned, scanned);
+                int end = Math.Min(start + CodexCards.PageSize, cards.Count);
+                if (target == end)
+                {
+                    // Recheck an empty tail after the card fade-in, on the same verified page.
+                    await Task.Delay(260, cancel).ConfigureAwait(false);
+                    using var check = GrabCodexFrame(dev, cancel);
+                    if (await ReadPageAsync(check).ConfigureAwait(false) != start) break;
+                    owned = CodexPicker.Owned(check);
+                    target = cards.NextOnPage(next, owned, scanned);
+                }
+                CodexLog(string.Format(Program.Text("codex.pickerPage"), cards[start], owned.Count));
+                if (target != next)
+                {
+                    if (failedClicks > 0) unread.Add(cards[next]);
+                    failedClicks = 0;
+                }
+                next = target;
+                if (next == end) continue;
+                int slot = next - start;
+                var at = CodexCards.Slot(page.Width, page.Height, slot);
+                bool gold = owned.First(x => x.Slot == slot).Gold;
+                jumps++;
+                if (!await ReadCodexCardAsync(runId, dev, at, cards[next], gold, true, scanned, ocr, locale, cancel)
+                    .ConfigureAwait(false))
+                {
+                    if (++failedClicks < 2) continue;
+                    unread.Add(cards[next]);
+                    CodexLog(string.Format(Program.Text("codex.message13"), at.X, at.Y, cards[next]));
+                }
+                failedClicks = 0;
+                next++;
+                continue;
+            }
 
-            // The strip is independent of the detail. Never advance past a clipped badge.
-            while (next < cards.Count && scanned.Contains(cards[next])) next++;
-            if (next >= cards.Count) break;
             if (!strip.Visible(next))
             {
-                if (++moves > 6) break;
-                if (strip.Distant(next) && moves == 1)
-                {
-                    int start = next / CodexCards.PageSize * CodexCards.PageSize;
-                    using var page = await OpenPageAsync(start).ConfigureAwait(false);
-                    if (page == null) break;
-                    var owned = CodexPicker.Owned(page);
-                    CodexLog(string.Format(Program.Text("codex.pickerPage"), cards[start], owned.Count));
-                    var anchor = owned.FirstOrDefault(x => start + x.Slot < cards.Count, (Slot: -1, Gold: false));
-                    if (anchor.Slot < 0) break;
-                    jumps++;
-                    SendCodexClick(runId, CodexCards.Slot(page.Width, page.Height, anchor.Slot));
-                    await Task.Delay(420, cancel).ConfigureAwait(false);
-                    continue;
-                }
-
+                moves++;
                 int dx = strip.Drag(next);
                 if (dx > 0) CodexLog(string.Format(Program.Text("codex.stripBack"), cards[next]));
                 int duration = Math.Clamp(Math.Abs(dx) / 2, 230, 420);
@@ -107,7 +135,11 @@ internal sealed partial class Workbench
                 double x = strip.Center(next);
                 if (scanned.Contains(cards[next]) || CodexPicker.StripBadge(frame, x) is not bool gold)
                 {
-                    failedClicks = 0;
+                    if (failedClicks > 0)
+                    {
+                        failedClicks = 2;
+                        break;
+                    }
                     next++;
                     continue;
                 }
@@ -116,8 +148,8 @@ internal sealed partial class Workbench
                 if (!await ReadCodexCardAsync(runId, dev, at, cards[next], gold, true, scanned, ocr, locale, cancel)
                     .ConfigureAwait(false))
                 {
-                    if (++failedClicks < 2) break;
-                    CodexLog(string.Format(Program.Text("codex.message13"), at.X, at.Y, cards[next]));
+                    failedClicks++;
+                    break;
                 }
                 failedClicks = 0;
                 next++;
@@ -126,6 +158,17 @@ internal sealed partial class Workbench
         }
         CodexLog(string.Format(Program.Text("codex.pickerSummary"), clicks, drags, jumps));
         return next;
+
+        async Task<int?> ReadPageAsync(Frame frame)
+        {
+            if (CodexPicker.InDetail(frame)) return null;
+            for (int row = 0; row < CodexCards.PageSize / CodexCards.Columns; row++)
+            {
+                var labels = await CodexPicker.Labels(frame, true, ocr, locale, cancel, row).ConfigureAwait(false);
+                if (cards.PageStart(labels, frame.Width, row) is int start) return start;
+            }
+            return null;
+        }
 
         async Task<Frame?> OpenPageAsync(int wanted)
         {
@@ -140,8 +183,7 @@ internal sealed partial class Workbench
             {
                 await WaitForScreenStableAsync(dev, cancel, .17, .26, .66, .47, 230, 1700).ConfigureAwait(false);
                 using var frame = GrabCodexFrame(dev, cancel);
-                var labels = await CodexPicker.Labels(frame, true, ocr, locale, cancel).ConfigureAwait(false);
-                if (CodexPicker.InDetail(frame) || cards.PageStart(labels, frame.Width) is not int actual || actual == previous)
+                if (await ReadPageAsync(frame).ConfigureAwait(false) is not int actual || actual == previous)
                 {
                     // Allow a delayed transition without clicking the arrow twice.
                     if (!retry) return null;

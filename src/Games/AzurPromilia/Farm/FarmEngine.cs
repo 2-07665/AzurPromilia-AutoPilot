@@ -312,7 +312,7 @@ public sealed partial class FarmEngine : IDisposable
             if (_combo) (_everSawCombo, _confirmed) = (true, true);
         }
         if (_mode == Mode.Fight && _fight == Stage.Loop && _confirmed && !scene.Transition && !scene.Mounted &&
-            _output is { WatchingHud: false } &&
+            !_output.WatchingHud &&
             _bossPoint && _outputPlan is { Defense: not RingAction.Off } &&
             CheckDefense(frame, scene, run, token)) return FarmStep.Running;
         if (!Mixed) run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
@@ -324,7 +324,7 @@ public sealed partial class FarmEngine : IDisposable
             Mode.Mount => Mount(run, now),
             Mode.Land => Land(run, now, scene, frame.CapturedMs),
             Mode.Recover => Recover(run, now),
-            Mode.Fight => Fight(run, now, token),
+            Mode.Fight => Fight(run, scene, now, token),
             _ => throw new InvalidOperationException(),
         };
     }
@@ -353,7 +353,9 @@ public sealed partial class FarmEngine : IDisposable
     public void Interrupt(long releasedAt)
     {
         _defenseUntil = 0;
-        _output?.Restart();
+        _returnTurns = _returnSteps = 0;
+        _returnAfter = 0;
+        _output.Restart();
         if (Mixed && _mode == Mode.Fight) _game.CombatGround.Reset(_route.Points[_index].Height);
         _opener.Cancel();
         _retryOpener = false;

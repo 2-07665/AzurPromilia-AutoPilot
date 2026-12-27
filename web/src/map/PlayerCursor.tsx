@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { desktop, useSnapshot } from '../bridge'
+import { useWorkspace } from '../workspace'
+import { patrolPops } from './discoveryFilters'
 import type { CursorItem } from '../model'
 import { t } from '../text'
 import './playerCursor.css'
@@ -140,7 +142,9 @@ function SurpriseMark({ kind, small = false }: { kind: 'special' | 'egg'; small?
 
 function DiscoveryPop() {
   const snapshot = useSnapshot()
-  const entries = snapshot?.logs
+  const { today } = useWorkspace()
+  const previews = snapshot?.plugin === 'patrol' ? today.marks : undefined
+  const entries = previews ? undefined : snapshot?.logs
   const scope = String(snapshot?.runId ?? '') + '/' + snapshot?.mapId
   const seen = useRef({ scope, since: Date.now(), keys: new Set<string>() })
   const [alert, show] = useState<{ id: string; special: boolean; egg: boolean }>()
@@ -149,19 +153,24 @@ function DiscoveryPop() {
       seen.current = { scope, since: Date.now(), keys: new Set() }
       show(undefined)
     }
-    if (!entries || snapshot?.state !== 'running') return
+    if (snapshot?.state !== 'running') return
     const current = seen.current
-    const fresh = entries.filter(entry => {
-      if (entry.key !== 'discovery.special' && entry.key !== 'discovery.egg') return false
-      const at = Date.parse(entry.time)
-      const key = entry.time + entry.key + entry.detail
-      if (at < current.since || Date.now() - at > 3000 || current.keys.has(key)) return false
-      current.keys.add(key)
-      return true
-    })
+    const now = Date.now()
+    // Patrol confirmations are logged at review time. Only animate the live site here.
+    const fresh = previews
+      ? patrolPops(previews, snapshot.runId, snapshot.mapId, current.keys, now)
+          .map(row => ({ time: row.time, key: row.kind }))
+      : (entries ?? []).filter(entry => {
+          if (entry.key !== 'discovery.special' && entry.key !== 'discovery.egg') return false
+          const at = Date.parse(entry.time)
+          const key = entry.time + entry.key + entry.detail
+          if (at < current.since || now - at > 3000 || current.keys.has(key)) return false
+          current.keys.add(key)
+          return true
+        })
     if (fresh.length) show({ id: fresh.map(e => e.time + e.key).join('/'),
       special: fresh.some(e => e.key === 'discovery.special'), egg: fresh.some(e => e.key === 'discovery.egg') })
-  }, [scope, entries, snapshot?.state])
+  }, [scope, entries, previews, snapshot?.state, snapshot?.runId, snapshot?.mapId])
   useEffect(() => {
     if (!alert) return
     const timer = window.setTimeout(() => show(undefined), 1550)

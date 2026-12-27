@@ -25,7 +25,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private InteractionRow[] interactions = [];
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
-        bool probeRevive, bool pendingCard = false)
+        bool probeRevive, bool pendingCard = false, RevivalProbe? revival = null)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         bool worldLevel = target == "ap.worldLevel";
@@ -118,8 +118,21 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 await RecognizeText("interactArea", token).ConfigureAwait(false);
         }
 
-        if (probeRevive && (!hits.ContainsKey("revive") || !hits.ContainsKey("defeatTitle")) && !hits.ContainsKey("danger"))
-            await RecognizeText("revivePanel", token, ["reviveAction", "dialog", "dialogButton"]).ConfigureAwait(false);
+        // A fast wipe can go straight to the panel with no intervening zero-HP frame.
+        if (revival != null)
+        {
+            bool world = target is null or "ap.world" && !mapFastPath && !hits.ContainsKey("menuBadge");
+            bool panel = probeRevive || popup || world && mini == null && previous == "ap.world";
+            bool missingHud = !panel && world && !hits.ContainsKey("flying") && revival.CheckHud(frame.CapturedMs) &&
+                (mini == null || !BossBar.SkillHudVisible(frame));
+            bool titleSeen = hits.ContainsKey("defeatTitle"), buttonSeen = hits.ContainsKey("revive");
+            if ((panel || missingHud || titleSeen || buttonSeen) &&
+                Array.Find(rules.Overlays, rule => rule.Id == "ap.revive") is { } revive &&
+                revival.TryRead(frame.CapturedMs, panel, missingHud, titleSeen, buttonSeen,
+                    revive.Exclude?.Any(hits.ContainsKey) == true))
+                await RecognizeText("revivePanel", token, ["reviveAction", "dialog", "dialogButton"],
+                    singlePass: !panel && !titleSeen && !buttonSeen).ConfigureAwait(false);
+        }
         if (mini is null)
         {
             if (hits.ContainsKey("subscriptionDays") != hits.ContainsKey("subscriptionDelivery"))
@@ -331,15 +344,15 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     }
 
     private async ValueTask<IReadOnlyList<TextHit>> ReadArea(Frame source, Mat image, PixelRect area,
-        bool allowFallback, CancellationToken token)
+        bool allowFallback, CancellationToken token, bool singlePass = false)
     {
         if (ocrEngine == "onnx")
         {
             var result = model?.Invoke()?.Read(image, area, token);
-            if (result is { Count: > 0 }) return result;
+            if (result != null && (singlePass || result.Count > 0)) return result;
         }
         var words = await readText(source, area, rules.Locale, token).ConfigureAwait(false);
-        if (ocrEngine == "hybrid" && allowFallback && words.Count == 0)
+        if (!singlePass && ocrEngine == "hybrid" && allowFallback && words.Count == 0)
             return model?.Invoke()?.Read(image, area, token) ?? words;
         return words;
     }
@@ -369,7 +382,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         if (bounds.HasValue) hits[card] = bounds.Value;
     }
 
-    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null, bool marker = false)
+    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null,
+        bool marker = false, bool singlePass = false)
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
@@ -377,7 +391,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool allowFallback = isHomeTarget
             ? scope is "all" or "homeEntry"
             : scope is not ("rideArea" or "interactArea");
-        var words = await ReadArea(frame, pixels, area, allowFallback, token).ConfigureAwait(false);
+        var words = await ReadArea(frame, pixels, area, allowFallback, token, singlePass).ConfigureAwait(false);
 
         if (scope is "sproutLabel" or "felisLabel" && words.Count > 1)
             words = [.. words, .. InteractionRows.Lines(words, area)];

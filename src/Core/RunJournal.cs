@@ -14,7 +14,11 @@ public sealed record HistoryRow(long Id, DateTimeOffset Time, string Plugin, str
     };
 }
 public sealed record Discovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
-    string MapId, string Source, string Detail, string? Review = null, string Plugin = "");
+    string MapId, string Source, string Detail, string? Review = null, string Plugin = "")
+{
+    public string? SceneImage { get; init; }
+    public bool Unlocated { get; init; }
+}
 public sealed record ResultPage<T>(long Total, IReadOnlyList<T> Items);
 public sealed record DiscoverySpan(WorldPoint Start, WorldPoint End);
 public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, long LastMs,
@@ -23,7 +27,7 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
 {
     public string[]? Aliases { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public string? PendingFrom { get; init; }
+    public string? SceneImage { get; init; }
     // A second proximity-only pass must not erase an unmatched icon from a counted frame.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EggRemainder { get; init; }
@@ -34,7 +38,7 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
         catch (System.Text.Json.JsonException) { return null; }
     }
 }
-public readonly record struct TrackPoint(double X, double Y, bool Pulse = false);
+public readonly record struct TrackPoint(double X, double Y, bool Pulse = false, int ScanMeters = 0);
 public sealed record TrackPage(IReadOnlyList<TrackPoint> Points, long? Before);
 /// <summary>One writer. The control loop hands off only changes in progress and sparse measured samples.</summary>
 public sealed partial class RunJournal : IAsyncDisposable
@@ -87,8 +91,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS proof_track ON discovery_proof(track);
             CREATE TABLE IF NOT EXISTS discovery_matches (
                 hint INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE,
-                anchor INTEGER NOT NULL REFERENCES discoveries(id) ON DELETE CASCADE,
-                continuation INTEGER NOT NULL DEFAULT 0);
+                anchor INTEGER NOT NULL REFERENCES discoveries(id) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS cycles (
                 name TEXT NOT NULL, day TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(name,day));
             CREATE TABLE IF NOT EXISTS line_events (
@@ -134,9 +137,6 @@ public sealed partial class RunJournal : IAsyncDisposable
         // NULL means no terminal snapshot (older versions or a still-running attempt). Zero is a real count.
         using (var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name='completed_actions'"))
             if ((long)check.ExecuteScalar()! == 0) Execute(db, "ALTER TABLE runs ADD COLUMN completed_actions INTEGER");
-        using (var check = Query(db, "SELECT count(*) FROM pragma_table_info('discovery_matches') WHERE name='continuation'"))
-            if ((long)check.ExecuteScalar()! == 0) Execute(db, "ALTER TABLE discovery_matches ADD COLUMN continuation INTEGER NOT NULL DEFAULT 0");
-        Execute(db, "CREATE INDEX IF NOT EXISTS discovery_continuations ON discovery_matches(anchor) WHERE continuation=1");
         // Recovery time is a conservative retention boundary, not measured task duration.
         Execute(db, "UPDATE runs SET status='task.interrupted', interrupted_at=$0 WHERE status='task.running'",
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -148,6 +148,18 @@ public sealed partial class RunJournal : IAsyncDisposable
         using (var rows = counts.ExecuteReader())
             while (rows.Read()) _completed[rows.GetString(0)] = (today, rows.GetInt32(1), rows.GetInt64(2));
         _writer = Task.Run(WriteLoop);
+    }
+
+    // Capture committed WAL pages in a single portable database without stopping the writer.
+    public async Task BackupAsync(string destination, CancellationToken cancel)
+    {
+        await FlushAsync(cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        using var source = Open();
+        using var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = destination, Pooling = false }.ToString());
+        copy.Open();
+        source.BackupDatabase(copy);
     }
 
     private SqliteConnection Open()
@@ -275,15 +287,15 @@ public sealed partial class RunJournal : IAsyncDisposable
         return samples.ToLookup(sample => sample.Key, sample => sample.Duration);
     }
 
-    public void Sample(long run, TrackPoint point, long sequence, int scanMeters = 0)
+    public void Sample(long run, TrackPoint point, long sequence)
     {
         int day = GameDay.Today.DayNumber;
         Enqueue(db => Execute(db, "INSERT INTO samples(run,x,y,pulse,seq,sample_day,scan_m) VALUES($0,$1,$2,$3,$4,$5,$6)",
-            run, point.X, point.Y, point.Pulse ? 1 : 0, sequence, day, scanMeters), sample: true);
+            run, point.X, point.Y, point.Pulse ? 1 : 0, sequence, day, point.ScanMeters), sample: true);
     }
 
     // Older samples have no day stamp. Only attribute those to the day their run started.
-    public IEnumerable<(long Id, long Run, string Plugin, TrackPoint Point, int ScanMeters)> DailySamples(
+    public IEnumerable<(long Id, long Run, string Plugin, TrackPoint Point)> DailySamples(
         string map, string profile, DateOnly day, long after)
     {
         var start = GameDay.Start(day);
@@ -299,7 +311,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         using var rows = cmd.ExecuteReader();
         while (rows.Read())
             yield return (rows.GetInt64(0), rows.GetInt64(1), rows.GetString(2),
-                new(rows.GetDouble(3), rows.GetDouble(4), rows.GetBoolean(5)), rows.GetInt32(6));
+                new(rows.GetDouble(3), rows.GetDouble(4), rows.GetBoolean(5), rows.GetInt32(6)));
     }
 
     // The route badges and resume switch share the latest finished attempt in the same game day.
@@ -362,8 +374,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     // Store one row per independently measured track. Upgrading a track must never consume
     // another track's evidence. Legacy and weaker rows remain available for inspection.
     public void RecordDiscovery(string origin, string kind, WorldPoint point, string mapId, string detail, int quality,
-        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null, string? continuedBy = null,
-        bool refreshPreview = false)
+        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null)
     {
         var now = observed ?? DateTimeOffset.Now;
         var reset = GameDay.Start(GameDay.Of(now));
@@ -375,7 +386,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         {
             using var tx = db.BeginTransaction();
             using var find = Query(db, """
-                SELECT d.id,q.rank,d.x,d.y,p.proof,d.note,EXISTS(SELECT 1 FROM discovery_review WHERE id=d.id),d.kind FROM discovery_proof p
+                SELECT d.id,q.rank,d.x,d.y,p.proof FROM discovery_proof p
                 JOIN discoveries d ON p.id=d.id JOIN discovery_quality q ON d.id=q.id
                 WHERE p.track=$0 AND d.map=$1 AND d.kind IN ($2,$6) AND d.origin=$3
                   AND d.time >= $4 AND d.time < $5
@@ -383,25 +394,18 @@ public sealed partial class RunJournal : IAsyncDisposable
             find.Transaction = tx;
             long? id = null;
             int prior = -1;
-            bool refresh = false;
-            bool promoted = false;
             using (var row = find.ExecuteReader())
                 if (row.Read())
                 {
                     id = row.GetInt64(0);
                     prior = row.GetInt32(1);
-                    promoted = row.GetString(7) != kind && previewKind != null && quality >= prior &&
-                        !row.GetBoolean(6) && DiscoveryProof.Decode(row.GetString(4))?.PendingFrom != null;
-                    refresh = refreshPreview && quality == prior && prior <= 2 && previewKind == kind &&
-                        row.GetString(5).StartsWith("discovery.patrolPreview|", StringComparison.Ordinal);
-                    if (refresh && row.GetBoolean(6)) return;
                     // A preview is not a measured anchor. Only its own stronger fix may replace it.
                     if (quality < prior && proof?.Estimate != null) return;
-                    if (!refresh && point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10 &&
+                    if (point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10 &&
                         !(quality > prior && (previewKind != null || proof is { Estimate: null, Unlocated: false }) &&
                           DiscoveryProof.Decode(row.GetString(4))?.Estimate != null)) return;
                 }
-            if (quality > prior || refresh || promoted)
+            if (quality > prior)
             {
                 using var change = Query(db, """
                     INSERT INTO discoveries(time,kind,x,y,map,origin,note,id) VALUES ($0,$1,$2,$3,$4,$5,$6,$7)
@@ -419,21 +423,9 @@ public sealed partial class RunJournal : IAsyncDisposable
                 """, id, token, proof == null ? "" : System.Text.Json.JsonSerializer.Serialize(proof));
             evidence.Transaction = tx;
             evidence.ExecuteNonQuery();
-            bool continued = false;
-            if (continuedBy != null)
-            {
-                using var anchor = Query(db, """
-                    SELECT d.id FROM discoveries d JOIN discovery_proof p ON p.id=d.id
-                    WHERE p.track=$0 AND d.map=$1 AND d.kind=$2 AND d.origin=$3 AND d.time >= $4 AND d.time < $5
-                    """, continuedBy, mapId, kind, origin, start, end);
-                anchor.Transaction = tx;
-                if (anchor.ExecuteScalar() is long anchorId)
-                    continued = LinkDiscovery(db, tx, id!.Value, anchorId, continuation: true);
-            }
             tx.Commit();
             Interlocked.Increment(ref _revision);
-            if (!continued && proof?.PendingFrom == null &&
-                (prior < 0 || promoted || previewKind != null && previewKind != kind && prior <= 2) && proof?.Unlocated != true &&
+            if ((prior < 0 || previewKind != null && previewKind != kind && prior <= 2) && proof?.Unlocated != true &&
                 (IsNewDiscovery?.Invoke(id!.Value) ?? true))
                 _log.Add(kind, proof?.Estimate == null ? $"{point.X:F1}, {point.Y:F1}" : "");
         });
@@ -513,7 +505,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         const int size = 2048;
         using var db = Open();
         using var cmd = Query(db, """
-            SELECT id,x,y,pulse FROM samples WHERE run=$0 AND id<$1 AND seq<=$2 ORDER BY id DESC LIMIT $3
+            SELECT id,x,y,pulse,scan_m FROM samples WHERE run=$0 AND id<$1 AND seq<=$2 ORDER BY id DESC LIMIT $3
             """, id, before ?? long.MaxValue, through ?? long.MaxValue, size + 1);
         using var reader = cmd.ExecuteReader();
         List<TrackPoint> points = [];
@@ -521,7 +513,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         while (points.Count < size && reader.Read())
         {
             oldest = reader.GetInt64(0);
-            points.Add(new(reader.GetDouble(1), reader.GetDouble(2), reader.GetBoolean(3)));
+            points.Add(new(reader.GetDouble(1), reader.GetDouble(2), reader.GetBoolean(3), reader.GetInt32(4)));
         }
         points.Reverse();
         return new(points, points.Count == size && reader.Read() ? oldest : null);

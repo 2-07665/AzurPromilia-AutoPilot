@@ -11,7 +11,7 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
   const available = routesFor(patrol.routes, 'farm').filter(s => !s.previewOnly)
   const routes = r.farmRoutes ?? (r.route ? [r.route] : [])
   const replace = (ids: string[]) => patch({ farmRoutes: ids, route: ids[0] ?? '' })
-  function field(key: 'soft' | 'dwell' | 'delay' | 'cooldown', initial: number, min: number, max: number) {
+  function field(key: 'soft' | 'dwell' | 'delay', initial: number, min: number, max: number) {
     return <label>{t('farm.' + key)}<input type="number" min={min} max={max}
       defaultValue={r[key] ?? initial} onBlur={event => {
         const value = Math.max(min, Math.min(max, Math.trunc(Number(event.target.value))))
@@ -52,7 +52,6 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
     </details>
     {ownBattle && !r.smart && <><BattleAxis axis={r.axis} onChange={axis => patch({axis})}/>
     {field('delay',300,180,5000)}
-    {field('cooldown',5,0,180)}
     </>}
   </div>
 }

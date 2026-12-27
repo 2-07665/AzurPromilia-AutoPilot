@@ -30,19 +30,34 @@ public sealed class CodexCards(IEnumerable<string> ids)
         }
     }
 
-    public int? PageStart(IEnumerable<TextHit> hits, int width)
+    public int? PageStart(IEnumerable<TextHit> hits, int width, int row = 0)
     {
-        var votes = new Dictionary<int, int>();
+        var votes = new Dictionary<int, HashSet<int>>();
         foreach (var (index, x) in Read(hits, width))
         {
             int col = (int)Math.Round((x - 345) / 159);
-            int start = index - col;
+            int start = index - row * Columns - col;
             if (col < 0 || col >= Columns || Math.Abs(x - 345 - col * 159) > 23 ||
                 start < 0 || start % PageSize != 0) continue;
-            votes[start] = votes.GetValueOrDefault(start) + 1;
+            if (!votes.TryGetValue(start, out var columns)) votes[start] = columns = [];
+            columns.Add(col);
         }
-        return votes.Count == 1 && votes.First().Value >= Math.Min(2, Count - votes.First().Key)
+        return votes.Count == 1 && votes.First().Value.Count >= Math.Min(2, Count - votes.First().Key)
             ? votes.First().Key : null;
+    }
+
+    // The expanded page may contain earlier owned cards, including the one that stalled.
+    // A confirmed empty tail advances to the next page, never back to its first slot.
+    public int NextOnPage(int next, IEnumerable<(int Slot, bool Gold)> owned, IReadOnlySet<string> scanned)
+    {
+        int start = next / PageSize * PageSize;
+        int candidate = Math.Min(start + PageSize, Count);
+        foreach (var (slot, _) in owned)
+        {
+            int index = start + slot;
+            if (index >= next && index < candidate && !scanned.Contains(order[index])) candidate = index;
+        }
+        return candidate;
     }
 
     public static Pixel At(int width, int height, double x, double y) =>
