@@ -45,13 +45,13 @@ public static class OverlayWindow
         return !excludeFromCapture || SetWindowDisplayAffinity(window, 0x11);
     }
 
-    public static void Place(nint window, PixelRect area, bool through)
+    public static bool Place(nint window, PixelRect area, bool through)
     {
         const int extended = -20, transparent = 0x20;
         var old = GetWindowLongPtrW(window, extended);
         var next = through ? old | transparent : old & ~transparent;
         if (next != old) SetWindowLongPtrW(window, extended, next);
-        SetWindowPos(window, -1, area.X, area.Y, area.Width, area.Height, 0x10 | 0x400);
+        return SetWindowPos(window, -1, area.X, area.Y, area.Width, area.Height, 0x10 | 0x400);
     }
 
     [DllImport("user32")] private static extern nint GetWindowLongPtrW(nint window, int index);

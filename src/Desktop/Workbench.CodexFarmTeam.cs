@@ -46,22 +46,22 @@ internal sealed partial class Workbench
         await WaitForScreenStableAsync(dev, cancel, 0.03, 0.18, 0.40, 0.68, minDelayMs: 600, maxWaitMs: 2500).ConfigureAwait(false);
 
         // Step 9: Locate and click each of the 3 characters in order: 忒拉拉 -> 艾妮丝 -> 寒悠悠
-        var targets = new (string Label, Mat? Tpl, bool UseContour, double Threshold)[]
+        var targets = new (string Label, Mat? Tpl)[]
         {
-            (Program.Text("codex.term139"), char1Tpl, false, 0.65),
-            (Program.Text("codex.term141"), char2Tpl, false, 0.65),
-            (Program.Text("codex.term140"), char3Tpl, false, 0.65),
+            (Program.Text("codex.term139"), char1Tpl),
+            (Program.Text("codex.term141"), char2Tpl),
+            (Program.Text("codex.term140"), char3Tpl),
         };
 
-        foreach (var (label, tpl, useContour, thresh) in targets)
+        foreach (var (label, tpl) in targets)
         {
-            (Pixel Pos, double Score, bool Alternate)? found = null;
+            (Pixel Pos, double Score)? found = null;
             for (int scroll = 0; scroll < 2 && !found.HasValue; scroll++)
             {
                 using var frame = GrabCodexFrame(dev, cancel);
-                var candidate = CodexPicker.Character(frame, tpl, useContour, null);
-                found = candidate?.Score >= thresh ? candidate : null;
-                _log.Add("codex.farmLog", $"{label} pass={scroll + 1} score={candidate?.Score:F3} alt={candidate?.Alternate} target={found?.Pos}");
+                var candidate = CodexPicker.Character(frame, tpl);
+                found = candidate?.Score >= 0.65 ? candidate : null;
+                _log.Add("codex.farmLog", $"{label} pass={scroll + 1} score={candidate?.Score:F3} target={found?.Pos}");
                 if (!found.HasValue && scroll == 0)
                 {
                     int w = frame.Width, h = frame.Height;

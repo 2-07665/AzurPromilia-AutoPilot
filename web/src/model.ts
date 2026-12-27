@@ -270,6 +270,7 @@ export type Snapshot = {
   overlayOptions?: OverlayOptions
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
+  uidOverlayFailed?: boolean
   screenshot?: { sequence: number; file?: string; error?: string }
   feedbackMark?: { sequence: number; file?: string | null; complete: boolean; reason?: string | null }
   screenshotKeyReady?: boolean

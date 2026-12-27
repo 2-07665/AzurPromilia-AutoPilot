@@ -180,7 +180,11 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
   }
   const cloudMode = cloud.savedEnabled
   const display = gameDisplay(!!home?.sessionChild, data ? data.device.capture === 'cloud' : cloudMode, data?.displaySize)
-  const warning = display.warning && t(display.warning)
+  const uidFailure = data?.uidOverlayFailed
+  useEffect(() => {
+    if (uidFailure) notify(t('settings.uidOverlayFailed'))
+  }, [uidFailure])
+  const warning = uidFailure ? t('settings.uidOverlayFailed') : display.warning && t(display.warning)
   if (cloudMode && !cloud.ready) status = cloud.labelKey
   else if (cloudMode && starting) status = 'cloud.wait.scene'
   const indicator = ['vision.recognized', 'session.connected'].includes(status) ? 'good'
@@ -198,7 +202,7 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
       </div>
     </> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
     <div className="topbar-spacer game-display" role="status" aria-atomic="true">
-      {warning && <span className="display-warning" data-brief={t('display.alert')} title={warning}>{warning}</span>}
+      {warning && <span className="display-warning" data-brief={t(uidFailure ? 'settings.uidOverlayAlert' : 'display.alert')} title={warning}>{warning}</span>}
       <span className="display-badge" data-warning={!!warning}
         title={warning || t(display.resolution ? 'display.requirement' : 'display.pendingHint')}>
         <span>{t(display.mode)}</span>

@@ -16,6 +16,8 @@ public sealed partial class RunContext
     private double _flightMeters;
     private int _views;
     private string _catalog = "";
+    private Task _dayClosed = Task.CompletedTask;
+    internal Task PendingDayClose => _dayClosed;
 
     public void ObserveMotion(DateTimeOffset at, long elapsedMs, double flightMeters)
     {
@@ -28,7 +30,8 @@ public sealed partial class RunContext
                 double distance = elapsedMs > 0 ? flightMeters * earlier / elapsedMs : 0;
                 _activityMs += earlier;
                 _flightMeters += distance;
-                SaveObservations(true);
+                // Detach before clearing. Backpressure must not block the frame loop.
+                _dayClosed = CloseDayAsync(_dayClosed, ObservationSnapshot(true)!);
                 elapsedMs -= earlier;
                 flightMeters -= distance;
             }
@@ -41,7 +44,11 @@ public sealed partial class RunContext
         }
         _activityMs += elapsedMs;
         _flightMeters += flightMeters;
-        if (NowMs >= _saveAfter) SaveObservations(false);
+        if (NowMs >= _saveAfter)
+        {
+            Journal.SampleObservations(ObservationSnapshot(false)!);
+            _saveAfter = NowMs + 10000;
+        }
     }
 
     public void ObserveSites(DateTimeOffset at, string version, IReadOnlyList<(string Id, string Kind)> sites)
@@ -61,16 +68,19 @@ public sealed partial class RunContext
     internal ObservationPeriod? ObservationSnapshot(bool complete) => _observedDay is { } day
         ? new(Id, day, _catalog, _activityMs, _flightMeters, _views, complete, [.. _observations.Values]) : null;
 
-    private void SaveObservations(bool complete)
+    private async Task CloseDayAsync(Task previous, ObservationPeriod period)
     {
-        if (ObservationSnapshot(complete) is { } period) Journal.SaveObservations(period);
-        _saveAfter = NowMs + 10000;
+        await previous.ConfigureAwait(false);
+        await Journal.CloseDayAsync(period).ConfigureAwait(false);
     }
 }
 
 public sealed partial class RunJournal
 {
-    internal void SaveObservations(ObservationPeriod period) =>
+    internal ValueTask CloseDayAsync(ObservationPeriod period) =>
+        EnqueueAsync(db => StoreObservations(db, null, period));
+
+    internal void SampleObservations(ObservationPeriod period) =>
         Enqueue(db => StoreObservations(db, null, period), sample: true);
 
     private static void StoreObservations(SqliteConnection db, SqliteTransaction? transaction, ObservationPeriod period)

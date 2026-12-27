@@ -340,7 +340,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             HomeBuildings = _homeSchedule.Index.Buildings ?? [],
             SeedBought = _homeSchedule.Index.SeedDay == GameDay.Today, _homeSchedule.Index.SeedAdded,
             SeedPartial = _homeSchedule.Index.SeedPurchaseDay == GameDay.Today,
-            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
+            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),

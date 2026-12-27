@@ -556,6 +556,7 @@ public sealed partial class Engine : IAsyncDisposable
                             var entry = ModuleLog.FromRun(attempt, job, slot, flow, began, DateTimeOffset.UtcNow,
                                 run.Submitted, run.Summary, [.. run.Warnings]);
                             var timing = slot.SampleKey(job, ok, run.WasPaused, attempt.GoalIndex, attempt.GoalCount);
+                            await run.PendingDayClose.ConfigureAwait(false);
                             await _journal.WriteAttemptAsync(attempt, slot, entry, timing, archiveVersion: job.Plan?.ArchiveVersion,
                                 observations: run.ObservationSnapshot(true)).ConfigureAwait(false);
                             report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");

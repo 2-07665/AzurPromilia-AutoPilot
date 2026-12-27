@@ -47,6 +47,15 @@ internal static partial class Program
 
         static KiboSite Site(string id, double x, string kind = "special") => new(id, kind, "", "", x, 100, 1, false, null, []);
         var map = new KiboMap("felis", "1", [Site("a", 100), Site("b", 130), Site("c", 160), Site("egg", 110, "egg")]);
+        var overnight = new ArchiveData("", [""], [data.Runs[0] with { Retained = true }, data.Runs[1]], [], [])
+        {
+            Periods = [new(1, day.AddDays(1), "1", 1000, 5, 1, true, [])]
+        };
+        var tomorrow = filter with { From = day.AddDays(1), To = day.AddDays(1) };
+        var nextDay = resources.Summarize(overnight, tomorrow, _ => map);
+        Check(resources.Summarize(overnight, filter, _ => map).Routes.Single() is
+            { Attempts: 2, Done: 1, FirstDone: 0, Median: 3000 } && nextDay.Total.Attempts == 0 &&
+            nextDay.Scans.FlightMeters == 5, "retained start owns retries while next-day travel stays on its observation day");
         var coverage = new SiteCoverage(map, atlas);
         var visible = new List<(string Id, string Kind)>();
         coverage.Observe(new(130, 100), .5, visible);

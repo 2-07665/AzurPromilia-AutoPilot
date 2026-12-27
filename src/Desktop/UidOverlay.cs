@@ -9,6 +9,8 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    internal volatile bool UidOverlayFailed;
+
     internal PixelRect? UidArea()
     {
         if (!UidMask.Enabled || _cloud != null) return null;
@@ -32,9 +34,21 @@ internal sealed class UidOverlay(Workbench workspace)
         var timer = new DispatcherTimer();
         timer.Tick += (_, _) =>
         {
-            try { Update(); }
-            catch (Exception e) { timer.Stop(); _window?.Hide(); workspace.NoteFault(e); }
-            timer.Interval = TimeSpan.FromMilliseconds(UidMask.Enabled ? 50 : 400);
+            try
+            {
+                Update();
+                if (!UidMask.Enabled || _window?.IsVisible == true) workspace.UidOverlayFailed = false;
+            }
+            catch (Exception e)
+            {
+                if (!workspace.UidOverlayFailed) workspace.NoteFault(e);
+                workspace.UidOverlayFailed = true;
+                var failed = _window;
+                _window = null;
+                try { failed?.Close(); }
+                catch (Exception closeError) { workspace.NoteFault(closeError); }
+            }
+            timer.Interval = TimeSpan.FromMilliseconds(workspace.UidOverlayFailed ? 2000 : UidMask.Enabled ? 50 : 400);
         };
         timer.Start();
         closing.Register(() => { timer.Stop(); _window?.Close(); });
@@ -60,11 +74,16 @@ internal sealed class UidOverlay(Workbench workspace)
         }
         if (_window.IsVisible && area == _area) return;
         _area = area;
-        OverlayWindow.Place(_handle, area, through: true);
+        Place();
         if (!_window.IsVisible)
         {
             _window.Show();
-            OverlayWindow.Place(_handle, area, through: true);
+            Place();
+        }
+
+        void Place()
+        {
+            if (!OverlayWindow.Place(_handle, area, through: true)) throw new DataError("settings.uidOverlayFailed");
         }
     }
 }

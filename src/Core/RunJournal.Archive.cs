@@ -31,6 +31,10 @@ public sealed partial class RunJournal
             CREATE TABLE IF NOT EXISTS archive_names(profile TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(profile,name));
             CREATE TABLE IF NOT EXISTS archive_runs AS SELECT {AttemptColumns} FROM runs WHERE 0;
             CREATE UNIQUE INDEX IF NOT EXISTS archive_run_id ON archive_runs(id);
+            CREATE INDEX IF NOT EXISTS runs_archive_time ON runs(profile,archive_name,started);
+            CREATE INDEX IF NOT EXISTS retained_time ON archive_runs(profile,archive_name,started);
+            CREATE INDEX IF NOT EXISTS retained_batch ON archive_runs(plugin,batch,slot,iteration);
+            CREATE INDEX IF NOT EXISTS completion_time ON completions(at_ms);
             CREATE TABLE IF NOT EXISTS archive_owners(
                 id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE,
                 profile TEXT, name TEXT, missed INTEGER NOT NULL DEFAULT 0);
@@ -131,10 +135,31 @@ public sealed partial class RunJournal
         using (var labels = Read("SELECT name FROM archive_names WHERE profile=$0", profile))
         using (var row = labels.ExecuteReader())
             while (row.Read()) names.Add(row.GetString(0));
+        long start = from.ToUnixTimeMilliseconds(), end = until.ToUnixTimeMilliseconds();
+        int first = from == DateTimeOffset.MinValue ? 0 : GameDay.Of(from).DayNumber;
+        int last = until == DateTimeOffset.MaxValue ? int.MaxValue : GameDay.Of(until).DayNumber;
+        // A run may start before its observations. Expand only the retry groups touched by this window.
+        if (!unassigned)
         using (var attempts = Read($"""
-            SELECT {AttemptColumns},0 FROM runs WHERE profile=$0 AND archive_name=$1 AND NOT $2
-            UNION ALL SELECT {AttemptColumns},1 FROM archive_runs WHERE profile=$0 AND archive_name=$1 AND NOT $2
-            """, profile, name, unassigned))
+            WITH relevant(id) AS (
+                SELECT id FROM runs WHERE profile=$0 AND archive_name=$1 AND started >= $2 AND started < $3
+                UNION SELECT id FROM archive_runs WHERE profile=$0 AND archive_name=$1 AND started >= $2 AND started < $3
+                UNION SELECT run FROM archive_periods WHERE day >= $4 AND day < $5
+                UNION SELECT run FROM run_activities WHERE at_ms >= $2 AND at_ms < $3
+                UNION SELECT run FROM completions WHERE at_ms >= $2 AND at_ms < $3
+            ), retries AS (
+                SELECT plugin,batch,slot,iteration,map_id,route_id FROM runs
+                WHERE id IN relevant AND profile=$0 AND archive_name=$1 AND batch<>0 AND iteration>0
+                UNION SELECT plugin,batch,slot,iteration,map_id,route_id FROM archive_runs
+                WHERE id IN relevant AND profile=$0 AND archive_name=$1 AND batch<>0 AND iteration>0
+            ), selected(id) AS (
+                SELECT id FROM relevant
+                UNION SELECT id FROM runs WHERE (plugin,batch,slot,iteration,map_id,route_id) IN retries
+                UNION SELECT id FROM archive_runs WHERE (plugin,batch,slot,iteration,map_id,route_id) IN retries
+            )
+            SELECT {AttemptColumns},0 FROM runs WHERE id IN selected AND profile=$0 AND archive_name=$1
+            UNION ALL SELECT {AttemptColumns},1 FROM archive_runs WHERE id IN selected AND profile=$0 AND archive_name=$1
+            """, profile, name, start, end, first, last))
         using (var row = attempts.ExecuteReader())
         while (row.Read())
         {
@@ -148,7 +173,6 @@ public sealed partial class RunJournal
         }
         var missed = new HashSet<long>();
         var finds = new List<DiscoveryMeasurement>();
-        long start = from.ToUnixTimeMilliseconds(), end = until.ToUnixTimeMilliseconds();
         foreach (var sample in ReadMeasurements(db, tx, null, null, start, end, profile, name, unassigned, missed))
         {
             cancel.ThrowIfCancellationRequested();
@@ -172,8 +196,6 @@ public sealed partial class RunJournal
                 finds.Add(new(d, row.GetInt32(8), row.IsDBNull(9) ? null : DiscoveryProof.Decode(row.GetString(9))));
             }
         }
-        int first = from == DateTimeOffset.MinValue ? 0 : GameDay.Of(from).DayNumber;
-        int last = until == DateTimeOffset.MaxValue ? int.MaxValue : GameDay.Of(until).DayNumber;
         var data = new ArchiveData(name, [.. names], runs, finds, missed)
         {
             Periods = unassigned ? [] : ReadPeriods(db, tx, profile, name, first, last, cancel)

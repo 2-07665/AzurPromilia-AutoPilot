@@ -1732,6 +1732,8 @@
   "settings.captureHelp": "通道断流时尝试其他可用方式。",
   "settings.showPreview": "显示画面预览",
   "settings.maskUid": "遮挡 UID",
+  "settings.uidOverlayAlert": "UID 遮挡失败",
+  "settings.uidOverlayFailed": "游戏窗口 UID 遮挡失败，正在自动重试。",
   "settings.maskUidHelp": "遮挡前台游戏窗口左下方的 UID，同时处理预览和新保存的截图。日服单独保存设置。",
   "settings.previewHelp": "在地图和诊断页显示最近一次可信画面。",
   "settings.autoElevate": "以管理员权限运行工作台（子会话功能需要管理员权限）",

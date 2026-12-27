@@ -37,8 +37,6 @@ $codexAssets = @("$codex/kibo_codex.json") + @($catalog | ForEach-Object {
     "$codex/templates/codex_header.png",
     "$codex/templates/farm_back_btn.png",
     "$codex/templates/farm_char1.png",
-    "$codex/templates/farm_char2_mc.png",
-    "$codex/templates/farm_char2_mc_alt.png",
     "$codex/templates/farm_char3.png",
     "$codex/templates/farm_char_hanyouyou.png",
     "$codex/templates/farm_clear_team_btn.png",
