@@ -9,7 +9,7 @@ export type SpatialFix = Readonly<{
   groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
   deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | 'timed' | null
 }>
-export type TrackPoint = Point & { pulse?: boolean }
+export type TrackPoint = Point & { pulse?: boolean; scanMeters?: number }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
 export type VerticalTarget = { tolerance: number } & (
   { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
@@ -145,6 +145,7 @@ export type Settings = {
   launcherExe: string
   sessionClean: boolean
   sessionPads?: boolean
+  dailyChestsCaptureViews?: boolean
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -155,9 +156,10 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
+  patrolDenoise: boolean
+  childPatrolDenoise: boolean
   patrolRetentionDays: number
   calibrateFlight: boolean
-  healBetweenBosses: boolean
   travelSprint: boolean
   rejoinFlight: boolean
   switchParty: boolean
@@ -396,7 +398,9 @@ export type HabitatMatch = {
 }
 export type ReviewState = '' | 'falsePositive' | 'caught'
 export type Discovery = HabitatMatch & {
+  sceneImage?: string | null
   previewKind?: 'discovery.egg' | 'discovery.special' | null
+  previewPosition?: Point | null
   farm?: boolean
   encounter?: boolean
   unlocated?: boolean
@@ -603,11 +607,11 @@ export interface Commands {
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny'; combined?: boolean }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, { plans: SavedPlan[]; missing: boolean } | null]
-  reviewPatrolDiscoveries: [{ id: number }, { samples: number; continuations: number; separated: number }]
   history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
   logHistory: [{ session: string; before: number }, { sessions: string[]; session: string; before: number; lines: string[] }]
+  exportStorage: [void, { path: string; count: number; bytes: number; skipped: number; openFailed?: boolean } | null]
   storageUsage: [void, {
     partial: boolean
     groups: Record<string, { count: number; bytes: number }>

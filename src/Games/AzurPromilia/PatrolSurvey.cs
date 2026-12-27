@@ -27,11 +27,7 @@ internal sealed record PatrolSample(long CapturedMs, DateTimeOffset Time, WorldP
 }
 
 internal sealed record PatrolFix(string Kind, WorldPoint Position, int Quality, string Detail, DiscoveryProof Proof,
-    DateTimeOffset Time, string? Site = null)
-{
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool RefreshPreview { get; init; }
-}
+    DateTimeOffset Time, string? Site = null);
 
 // One attempt, map and game day. The live tracker supplies identities, never fitted coordinates.
 // The final fit uses every eligible frame, including observations preceding a stationary review.
@@ -59,9 +55,6 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         public bool Passed;
         public int Preview;
         public Fit? Fit;
-        public PatrolFix? LivePreview;
-        public Track? Previous, Next;
-        public bool PreviewConflict, PendingHandoff;
     }
 
     private sealed record Fit(WorldPoint Position, string Method, View[] Support, string? Site = null);
@@ -91,126 +84,9 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
             int rank = mark.Direct ? 2 : 1;
             if (t.Preview >= rank || !mark.Direct && !mark.InWorld && t.Views.Count < 2) continue;
             t.Preview = rank;
-            var hint = Preview(t, view, rank, "discovery.patrolPreview");
-            if (t.Kind == "discovery.special") t.LivePreview = hint;
-            hints.Add(hint);
+            hints.Add(Preview(t, view, rank, "discovery.patrolPreview"));
         }
-        if (sample.Specials > 0 && sites.Length > 0) ReviewLiveSpecials(sample, hints);
         return hints;
-    }
-
-    private void ReviewLiveSpecials(PatrolSample sample, List<PatrolFix> hints)
-    {
-        var active = sample.Marks.Where(m => m.Kind == "discovery.special" && _tracks.ContainsKey(m.Track)).ToArray();
-        foreach (var mark in active)
-        {
-            var track = _tracks[mark.Track];
-            var later = track.Next ?? (track.Previous != null ? track : null);
-            if (later is not { Previous: { } earlier, LivePreview: { } displayed, PreviewConflict: false }) continue;
-            var aliases = displayed.Proof.Aliases ?? [];
-            if (sample.WorldSpecials is not > 1 && !Separate(earlier, later) &&
-                !aliases.Any(later.Peers.Contains) && !aliases.Any(id => id != earlier.Id && earlier.Peers.Contains(id))) continue;
-            later.PreviewConflict = true;
-            later.PendingHandoff = false;
-            PublishPreview(later, displayed with
-            {
-                Proof = displayed.Proof with { Aliases = null, Peers = [.. displayed.Proof.Peers.Union(aliases)] }
-            }, hints);
-        }
-
-        if (active is [{ Direct: false, InWorld: true } rim] && sample.WorldSpecials is not > 1 && sample.Confidence >= .55 &&
-            hints.Any(h => h.Proof.Track == rim.Track)) AttachReturn(sample, rim, hints);
-        if (active is not [{ Direct: true, InWorld: true, Score: >= .68 } icon] ||
-            sample.WorldSpecials is > 1 || sample.Confidence < .55) return;
-        var current = _tracks[icon.Track];
-        var first = current.Views[0];
-        var last = current.Views[^1];
-        if (last.Frame != sample || current.PreviewConflict || current.Next != null ||
-            !first.Mark.Direct || first.Frame.Segment != sample.Segment) return;
-        if (!atlas.Contains(Point(last))) return;
-
-        if ((current.Previous == null || current.PendingHandoff) && sample.CapturedMs - first.Frame.CapturedMs <= 3000)
-        {
-            var next = Preview(current, last, 2, "discovery.patrolPreview");
-            var candidates = _tracks.Values.Where(t => t.Kind == current.Kind && t.Passed && t != current &&
-                t.Previous == null && (t.Next == null || t.Next == current) && t.Views[^1].Mark.Direct &&
-                t.Views[^1].Frame.Segment == sample.Segment &&
-                first.Frame.CapturedMs - t.Views[^1].Frame.CapturedMs is > 0 and <= 1000);
-            var matches = (current.Previous is { } waiting ? candidates.Where(t => t == waiting) : candidates)
-                .Select(t => (Track: t, Status: Handoff(t)))
-                .Where(m => m.Status is PatrolSpecialReview.Continuation.Pending or PatrolSpecialReview.Continuation.SameTarget)
-                .Take(2).ToArray();
-
-            PatrolSpecialReview.Continuation Handoff(Track earlier)
-            {
-                var fix = Preview(earlier, earlier.Views[^1], 2, "discovery.patrolPreview");
-                long start = Math.Max(earlier.Views[0].Frame.CapturedMs, first.Frame.CapturedMs - PatrolEstimate.RevisitMs);
-                return new PatrolSpecialReview(atlas, sites).PreviewContinuation(scale, fix, next, RecentSamples(start));
-            }
-
-            if (matches is [(var previous, var status)])
-            {
-                current.Previous = previous;
-                previous.Next = current;
-                current.PendingHandoff = status == PatrolSpecialReview.Continuation.Pending;
-                if (current.PendingHandoff) hints.RemoveAll(h => h.Proof.Track == current.Id);
-                else PublishPreview(current, next with { Proof = next.Proof with { Aliases = [previous.Id] } }, hints);
-            }
-            else if (current.PendingHandoff && current.Previous is { } released)
-            {
-                released.Next = null;
-                current.Previous = null;
-                current.PendingHandoff = false;
-                PublishPreview(current, next, hints);
-            }
-        }
-        else if (!current.PendingHandoff && current.Previous is { } earlier && current.LivePreview is { } shown &&
-            sample.CapturedMs - shown.Proof.LastMs >= 750 && atlas.DistanceMeters(shown.Position, Point(last)) >= 3)
-        {
-            var next = Preview(current, last, 2, "discovery.patrolPreview");
-            PublishPreview(current, next with { Proof = next.Proof with { Aliases = shown.Proof.Aliases ?? [earlier.Id] } }, hints);
-        }
-    }
-
-    private void AttachReturn(PatrolSample sample, PatrolMark rim, List<PatrolFix> hints)
-    {
-        var fragment = _tracks[rim.Track];
-        if (fragment.Views.Count != 1 || fragment.Next != null) return;
-        var review = new PatrolSpecialReview(atlas, sites);
-        var matches = _tracks.Values.Where(old => old.Next is { LivePreview: not null, PreviewConflict: false, PendingHandoff: false } latest &&
-            latest.Previous == old && old.LivePreview != null && old != fragment && !Separate(old, fragment) && !Separate(latest, fragment))
-            .Where(old =>
-            {
-                var entity = old.Next!.Views[^1];
-                var returned = old.Views[^1];
-                var measured = old.Next.Views.Where(v => v.Mark.Direct && atlas.Contains(Point(v))).ToArray();
-                if (measured.Length == 0) return false;
-                return review.FollowsReturn(scale, entity.Frame, entity.Mark, returned.Frame, returned.Mark,
-                    sample, rim, old.LivePreview!.Position, Moving(old.Next, measured).Position);
-            }).Take(2).ToArray();
-        if (matches is not [var previous]) return;
-        var current = previous.Next!;
-        var shown = current.LivePreview!;
-        fragment.Next = current;
-        PublishPreview(current, shown with
-        {
-            Proof = shown.Proof with { Aliases = [.. shown.Proof.Aliases ?? [previous.Id], fragment.Id] }
-        }, hints, first: true);
-    }
-
-    private IEnumerable<PatrolSample> RecentSamples(long start)
-    {
-        int i = _samples.Count - 1;
-        while (i > 0 && _samples[i - 1].CapturedMs >= start) i--;
-        for (; i < _samples.Count; i++) yield return _samples[i];
-    }
-
-    private static void PublishPreview(Track track, PatrolFix hint, List<PatrolFix> hints, bool first = false)
-    {
-        hints.RemoveAll(h => h.Proof.Track == track.Id);
-        track.LivePreview = hint;
-        if (first) hints.Insert(0, hint with { RefreshPreview = true });
-        else hints.Add(hint with { RefreshPreview = true });
     }
 
     public void AttachRange(string track, long at, int meters)
@@ -436,12 +312,17 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         return v.Offset(egg.Position) <= Math.Clamp(.06 * along, 2.5, 5);
     }
 
-    private bool RangeConsistent(IEnumerable<View> views, WorldPoint p) => PatrolEstimate.RangeConsistent(atlas, p,
-        views.Where(v => v.Mark.Range.HasValue).Select(v => (v.Origin, v.Mark.Range!.Value)));
-
-    internal Dictionary<string, string> MatchSpecialContinuations(IReadOnlyList<PatrolFix> fixes, IEnumerable<PatrolSample> frames,
-        IDictionary<string, string>? pending = null, ICollection<(string Earlier, string Later)>? independent = null) =>
-        PatrolSpecialReview.MatchContinuations(atlas, sites, scale, fixes, frames, pending, independent);
+    private bool RangeConsistent(IEnumerable<View> views, WorldPoint p)
+    {
+        int yes = 0, no = 0;
+        foreach (var v in views)
+            if (v.Mark.Range is int r)
+            {
+                if (atlas.DistanceMeters(v.Origin, p) <= PatrolEstimate.RangeLimit(r)) yes++;
+                else no++;
+            }
+        return no < 2 || no <= yes;
+    }
 
     // Repeated frames while braking can corroborate identity but add no parallax.
     private static View[] Independent(IEnumerable<View> views)
@@ -579,9 +460,8 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
     private bool CanJoin(Track anchor, Track other)
     {
         if (Separate(anchor, other)) return false;
-        if (anchor.Fit is not { } fit) return false;
-        if (other.Kind == "discovery.special" && !RangeConsistent(other.Views, fit.Position)) return false;
         if (Roaming(anchor, other)) return true;
+        if (anchor.Fit is not { } fit) return false;
         if (other.Fit is { } b && (fit.Position.DistanceTo(b.Position) > 4 ||
             fit.Site != null && b.Site != null && fit.Site != b.Site)) return false;
         if (other.Fit == null && other.Views.All(v => !v.Mark.Direct) &&

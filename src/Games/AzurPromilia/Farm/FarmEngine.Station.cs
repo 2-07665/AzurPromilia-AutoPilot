@@ -15,16 +15,22 @@ public sealed partial class FarmEngine
     private BossReading? _bossBar;
     private ShinyBossEvidence _bossEvidence;
     private WorldPoint _bossHit;
+    private WorldPoint? _bossSite;
+    private int _returnTurns, _returnSteps;
+    private long _returnAfter;
     public (WorldPoint Hit, WorldPoint End)? BossFinish { get; private set; }
 
     // The line has already reached this point with the patrol controller. No origin,
     // mount, travel or auto-advance state belongs to a borrowed station.
-    public void BeginStation(RunContext run, int index, bool fight, PatrolRotation flight)
+    public void BeginStation(RunContext run, int index, bool fight, PatrolRotation flight, WorldPoint? bossSite = null)
     {
         if (!Mixed || fight && _route.Points[index].Station?.Combat != "s")
             throw new DataError("route.purpose");
         _index = index;
         _bossPoint = fight && _route.Points[index].Station?.Mode == "boss";
+        _bossSite = _bossPoint ? bossSite : null;
+        _returnTurns = _returnSteps = 0;
+        _returnAfter = 0;
         _bossEngaged = false;
         _bossEvidence = default;
         BossFinish = null;
@@ -52,6 +58,25 @@ public sealed partial class FarmEngine
             run.Status("farmShiny.landingScan");
         }
         else run.Status("farmShiny.landing");
+    }
+
+    // Leave the three clear-screen probes untouched during a possible kill.
+    // After a genuine loss, use at most two measured steps before each probe.
+    private bool ApproachLostBoss(RunContext run, Scene scene, long now, CancellationToken cancel)
+    {
+        if (!_bossEngaged || _bossSite is not { } site || _bossEvidence.Watching || _combo ||
+            _bar != null || _bossBar != null || _search.SawStar || _search.Attempts >= 3 || !_search.Due(now) ||
+            _returnSteps >= 2 || !_located || _here.DistanceTo(site) <= CombatGround.BossRadius || scene.CameraDeg == null ||
+            scene.Mounted || scene.Flying || scene.Transition || _picture is not { } frame || !_game.IsCurrent(frame))
+            return false;
+        cancel.ThrowIfCancellationRequested();
+        if (_returnTurns < 3 && !_game.FaceBoss(scene, run, _here, site, ref _returnTurns)) return true;
+        _game.CombatGround.Observe(_here, frame.CapturedMs);
+        int ms = _game.StepToBoss(frame, scene, run, _route.Points[_index], _route.Fences, _here, site, cancel);
+        if (ms == 0) return false;
+        _returnSteps++;
+        _returnAfter = run.NowMs + ms + 120;
+        return true;
     }
 
     private bool ObserveBoss(Frame frame, BossReading? hp)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { available, eggMarkers, mapLayers, readMapLayers, siteVisible, mapLayerVersion } from '../src/map/mapLayers.ts'
-import { caughtShape, estimatedDiscovery, discoveryLayer, filterDiscoveries, isFarm, patrolDisplay } from '../src/map/discoveryFilters.ts'
+import { caughtShape, estimatedDiscovery, discoveryLayer, farmImage, farmLineId, filterDiscoveries, isFarm, patrolDisplay, patrolPops } from '../src/map/discoveryFilters.ts'
 
 const records = [
   { id: 1, source: 'explore', kind: 'discovery.special' },
@@ -16,16 +16,35 @@ const filter = (source, review = 'pending', kind = 'all', layers = defaults, rev
   filterDiscoveries(records, 'local', source, layers, review, kind, reveal)
 const ids = rows => rows.map(r => r.id)
 
+test('farm evidence resolves three local views of the exact same event, independent of review state', () => {
+  const item = { ...records[1], source: 'farm_shiny:line:second:29', sceneImage: 'found-000029.jpg' }
+  assert.equal(farmLineId(item), 'line:second')
+  for (const [view, file] of [['mini', 'found-mini.png'], ['thumb', 'found-thumb.jpg'], ['full', 'found.jpg']])
+    assert.equal(farmImage({ ...item, review: 'caught' }, view), 'https://atlas.next.invalid/' + file + '?name=found-000029.jpg')
+  for (const sceneImage of [null, '', 'mount-123.jpg', '../found-11.jpg', 'found-2.jpg?x=1'])
+    assert.equal(farmImage({ ...item, sceneImage }, 'mini'), undefined)
+  assert.equal(farmLineId(records[0]), undefined)
+})
+
 test('only the current patrol previews use regular icons, counts and layers until review', () => {
-  const egg = { id: 1, mapId: 'local', source: 'patrol:7', kind: 'discovery.suspectEgg', previewKind: 'discovery.egg' }
+  const egg = { id: 1, mapId: 'local', source: 'patrol:7', kind: 'discovery.suspectEgg', previewKind: 'discovery.egg',
+    time: new Date(1000).toISOString(), position: { x: 5, y: 4 }, previewPosition: { x: 8, y: 4 } }
   const rows = [egg, { ...egg, id: 2, kind: 'discovery.suspectSpecial', previewKind: 'discovery.special' },
-    { ...egg, id: 3, source: 'patrol:70' }, { ...egg, id: 4, previewKind: null }, { ...egg, id: 5, review: 'caught' }]
+    { ...egg, id: 3, source: 'patrol:70' }, { ...egg, id: 4, previewKind: null }, { ...egg, id: 5, review: 'caught' },
+    { ...egg, id: 6, previewPosition: null }]
   const live = patrolDisplay(rows, 7)
   assert.deepEqual(live.map(discoveryLayer), ['egg', 'special', 'suspect', 'suspect', 'suspect'])
   const filtered = filterDiscoveries(live, 'local', 'patrol', { ...defaults, suspect: false }, 'pending', 'egg')
   assert.deepEqual(ids(filtered.byReview), [1, 2])
   assert.deepEqual(ids(filtered.visible), [1])
   assert.equal(estimatedDiscovery(live[0]), false)
+  assert.deepEqual(live[0].position, egg.previewPosition)
+  assert.equal(egg.position.x, 5)
+  const seen = new Set()
+  assert.deepEqual(ids(patrolPops(live, 7, 'local', seen, 1100)), [1, 2])
+  assert.deepEqual(patrolPops([...live, { ...live[0], id: 9 }], 7, 'local', seen, 1200), [])
+  assert.deepEqual(patrolPops(live, 7, 'local', new Set(), 4500), [])
+  assert.deepEqual(patrolPops([{ ...live[0], previewKind: null }], 7, 'local', new Set(), 1150), [])
   assert.equal(patrolDisplay(rows, 0), rows)
   assert.ok(patrolDisplay(rows, 8).every(row => discoveryLayer(row) === 'suspect'))
   assert.equal(egg.kind, 'discovery.suspectEgg')

@@ -17,10 +17,10 @@ import { sortedRoutes } from './routeOrder'
 import './patrol.css'
 import './farmPanel.css'
 
-type Popup = 'axis' | 'general' | 'records' | 'details' | 'logs'
+type Popup = 'axis' | 'general' | 'details' | 'logs'
 export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { hover: (id: string) => void; locate: (point: Point) => void; atlas?: Atlas; route?: Route; records: FoundEvents }) {
   const { home, page, go, farmShiny, selected, setSelected, requestRouteFocus, edit, start, enqueue, starting,
-    switchingMap, selectMap, refreshRoutes } = useWorkspace()
+    switchingMap, selectMap, refreshRoutes, showDiscoveries } = useWorkspace()
   const { loop, checked, order, hidden, toggle: check } = farmShiny
   const active = useTaskActive()
   const mapLocked = useActive()
@@ -125,7 +125,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
             onChange={e => check(runnable, e.currentTarget.checked)}/>{t('common.selectAll')} · {runnable.length}</label>
           <button className="link" aria-pressed={only} onClick={() => showOnly(!only)}>{t(only ? 'patrol.showAll' : 'patrol.onlyChecked')}</button>
           <span className="fill"/>
-          <button className="link" onClick={() => open('records')}><History size={14}/>{t('farmShiny.records')}{held.size > 0 && <b>{held.size}</b>}</button>
+          <button className="link" onClick={() => showDiscoveries(map, undefined, true)}><History size={14}/>{t('farmShiny.records')}{held.size > 0 && <b>{held.size}</b>}</button>
         </> : <small>{t('farm.groundHint')}</small>}
       </div>
     </div>
@@ -154,7 +154,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
                 <button className="line fill" title={line.name} disabled={locked} aria-current={line === summary || undefined}
                   onClick={() => { focus(); requestRouteFocus({ id: line.id }) }}>{line.name}</button>
                 {line.previewOnly && <small className="warn-ink" title={t(line.previewReason ?? 'route.previewOnly')}>{t('patrol.preview')}</small>}
-                {batch && held.has(line.id) && <button className="link farm-held" onClick={() => open('records')}>{t(protect ? 'farmShiny.held' : 'farmShiny.unprotected')}</button>}
+                {batch && held.has(line.id) && <button className="link farm-held" onClick={() => showDiscoveries(line.mapId)}>{t(protect ? 'farmShiny.held' : 'farmShiny.unprotected')}</button>}
                 {batch && <div className="route-tools">
                   <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
                     onClick={() => farmShiny.visibility(line.id)} disabled={locked}/>
@@ -216,8 +216,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
         save(value)
         try { localStorage.setItem(groundKey, JSON.stringify(value)) } catch { notify(t('farm.saveFailed')) }
       }}/>}
-    {(popup === 'records' || popup === 'details') && <FarmDetails locate={locate} records={popup === 'records' ? records : undefined}
-      route={popup === 'details' ? route : undefined} close={close}/>}
+    {popup === 'details' && <FarmDetails locate={locate} route={route} close={close}/>}
     {popup === 'logs' && current && <Dialog title={t('task.events')} close={close}
       footer={<button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}</button>}>
       <Progress data={current}/>

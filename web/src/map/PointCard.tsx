@@ -9,6 +9,7 @@ import { pointLabel, t, time } from '../text'
 import { IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import { DiscoveryIcon, estimatedDiscovery, markerType } from './DiscoveryIcon'
+import { farmImage, farmLineId } from './discoveryFilters'
 import { latLng } from './Drawing'
 import { pickBestEvidence, Profiles, SiteDetail, useKiboDetail } from './KiboDetail'
 import type { MapItem, PointEvents } from './pointEvents'
@@ -44,6 +45,9 @@ export function ReviewButtons({ item }: { item: Discovery }) {
 
 function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boolean }) {
   const relief = useRelief()
+  const { farmShiny } = useWorkspace()
+  const lineId = farmLineId(item)
+  const name = lineId && farmShiny.routes.find(line => line.id === lineId)?.name
   const { detail, failure, retry } = useKiboDetail(item)
   const [broken, setBroken] = useState('')
   if (markerType(item) === 'manual') return <>
@@ -51,7 +55,9 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
     <small>{pointLabel(item.position, relief)} · {time(item.time, true)}</small>
   </>
   const best = detail && pickBestEvidence(detail.evidence)
-  const src = localImage(best?.url ?? null)
+  const mini = farmImage(item, 'mini')
+  const src = localImage(best?.url ?? null) ?? mini
+  const scene = farmImage(item, 'thumb')
   const sites = detail?.sites.filter(site => site.species.length) ?? []
   const egg = markerType(item) === 'egg' || item.kind === 'discovery.suspectEgg'
   const candidates = egg ? [] : sites.flatMap(site => site.species).filter((candidate, index, all) =>
@@ -67,11 +73,14 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
         <strong>{t(item.encounter ? 'find.playerPose' : estimatedDiscovery(item) ? 'find.estimate' : 'find.miniProof')}</strong>
         <small>{time(item.time, true)}</small>
         <code>{pointLabel(displayPoint(item), relief)}</code>
+        {scene && <img className="point-scene" src={scene} alt={t('find.gameShot')}
+          onError={e => { e.currentTarget.hidden = true }}/>}
         <small>{[observations && t('find.observations', { n: observations }),
           detail?.observations && t('find.photos', { n: detail.observations })].filter(Boolean).join(' · ')}</small>
       </div>
     </div>
-    {failure ? expanded ? <button className="link" onClick={retry}>{failure} · {t('common.retry')}</button> : <small>{failure}</small>
+    {name && <small className="line" title={name}>{t('farm.runTitle')} · {name}</small>}
+    {failure ? expanded ? <button className="link" onClick={retry}>{failure} · {t('common.retry')}</button> : !scene && <small>{failure}</small>
       : detail && !egg && (candidates.length ? <>
         <div className="point-caption">
           {t('find.candidates')}

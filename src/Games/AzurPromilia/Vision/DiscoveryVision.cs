@@ -17,9 +17,11 @@ public sealed class DiscoveryVision : IDisposable
     public string? Fingerprint { get; private set; }
     private readonly Mat _egg, _special, _worldEgg, _worldSpecial;
     private readonly Mat _eggProbe = new(), _specialProbe = new();
-    private DiscoveryVision(byte[] bytes, bool bundled)
+    private readonly bool _denoiseMini;
+    private DiscoveryVision(byte[] bytes, bool bundled, bool denoiseMini)
     {
         UsesBundledProfile = bundled;
+        _denoiseMini = denoiseMini;
         int offset = 8;
         Mat Read(int width, int height)
         {
@@ -35,15 +37,15 @@ public sealed class DiscoveryVision : IDisposable
         Cv2.Resize(_worldSpecial, _specialProbe, new Size(7, 8), interpolation: InterpolationFlags.Area);
     }
 
-    public static DiscoveryVision? Open(string? modelRoot, string? bundledVisualRoot = null)
+    public static DiscoveryVision? Open(string? modelRoot, string? bundledVisualRoot = null, bool denoiseMini = false)
     {
-        if (TryOpen(modelRoot, bundled: false) is { } local) return local;
+        if (TryOpen(modelRoot, bundled: false, denoiseMini) is { } local) return local;
         // Workshop screen packs can replace the active rules but do not carry binary profiles.
         bundledVisualRoot ??= Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual");
-        return TryOpen(Path.Combine(bundledVisualRoot, "common"), bundled: true);
+        return TryOpen(Path.Combine(bundledVisualRoot, "common"), bundled: true, denoiseMini);
     }
 
-    private static DiscoveryVision? TryOpen(string? modelRoot, bool bundled)
+    private static DiscoveryVision? TryOpen(string? modelRoot, bool bundled, bool denoiseMini)
     {
         if (string.IsNullOrEmpty(modelRoot)) return null;
         var file = new FileInfo(Path.Combine(modelRoot, "discovery", "profile-v1.bin"));
@@ -51,7 +53,7 @@ public sealed class DiscoveryVision : IDisposable
         {
             if (!file.Exists || file.Length != 7625) return null;
             var data = File.ReadAllBytes(file.FullName);
-            return data.Length == 7625 && data.AsSpan(0, 8).SequenceEqual("APAPVIS1"u8) ? new(data, bundled) : null;
+            return data.Length == 7625 && data.AsSpan(0, 8).SequenceEqual("APAPVIS1"u8) ? new(data, bundled, denoiseMini) : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or OpenCVException) { return null; }
     }
@@ -213,6 +215,22 @@ public sealed class DiscoveryVision : IDisposable
         List<IconHit> hits = [];
         FindMini(map, _special, true, hits);
         if (!specialOnly) FindMini(map, _egg, false, hits, pulses);
+        if (_denoiseMini)
+        {
+            // The original match owns its position and score. Only strong new hits from
+            // the same frame may supplement it, before the single world check and vote.
+            using var smooth = new Mat();
+            Cv2.GaussianBlur(map, smooth, new Size(3, 3), .8);
+            List<IconHit> extra = [];
+            FindMini(smooth, _special, true, extra);
+            if (!specialOnly) FindMini(smooth, _egg, false, extra);
+            foreach (var hit in extra)
+            {
+                if (hits.Any(h => double.Hypot(h.Dx - hit.Dx, h.Dy - hit.Dy) <= (h.Kind == hit.Kind ? 12 : 2))) continue;
+                hits.Add(hit);
+                pulses?.RemoveAll(p => double.Hypot(p.Dx - hit.Dx, p.Dy - hit.Dy) <= 12);
+            }
+        }
         // Hash the normalized crop, never the icon template. Two poses cannot be hundreds
         // of metres apart while the entire minimap, down to its terrain pixels, is identical.
         Fingerprint = null;

@@ -199,7 +199,8 @@ public sealed record ChestPerceptionSnapshot(
     ChestDetectionBox? BestMimic,
     ChestDetectionBox[] EnemyHpBars,
     RewardEvidence Reward,
-    bool BossHpBarVisible = false);
+    bool BossHpBarVisible = false,
+    ChestDetectionBox? CombatMimic = null);
 
 public readonly record struct BossBarReading(double FillRatio, double MaxContiguousRunRatio, double AboveRedRatio, bool Hit);
 

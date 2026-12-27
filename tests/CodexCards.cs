@@ -36,6 +36,26 @@ internal static partial class Program
         Check(cards.PageStart([Label("NO.24", 345), Label("NO.25", 504)], 1920) == 24 &&
             cards.PageStart([Label("NO.25", 345), Label("NO.26", 504)], 1920) == null,
             "expanded pages use catalogue order including inserted variants");
+        var tail = new CodexCards(Enumerable.Range(1, 168).Select(i => $"ID{i}")
+            .Concat(["NO.157", "NO.158", "NO.159", "NO.159A", "NO.160", "NO.161", "NO.162", "NO.163",
+                "NO.164", "NO.165A", "NO.166", "NO.166A"])
+            .Concat(Enumerable.Range(167, 18).Select(i => $"NO.{i}")).Append("NO.184A")
+            .Concat(Enumerable.Range(185, 16).Select(i => $"NO.{i}")).Append("NO.200A").Append("NO.201"));
+        var middle = tail.ReadStrip([Label("NO.159", 352), Label("NO.159A", 518), Label("NO.161", 849)], 1920);
+        Check(middle?.Visible(172) == true && tail[172] == "NO.160", "continue across a suffix and a missed label");
+        Check(tail.PageStart([Label("NO.159A", 822), Label("NO.160", 981)], 1920) == 168 &&
+            tail.PageStart([Label("NO.165A", 504), Label("NO.166", 663)], 1920, 1) == 168,
+            "recover the same picker page from either row despite a missing base number");
+        Check(tail.PageStart([Label("NO.159", 663), Label("NO.159", 665)], 1920) == null,
+            "duplicate reads of one column cannot verify a page");
+        var scanned = new HashSet<string> { "NO.159A" };
+        Check(tail.NextOnPage(171, [(0, true), (3, false), (4, false), (5, true)], scanned) == 172 &&
+            tail.NextOnPage(172, [(0, true), (3, false), (6, false)], scanned) == 174,
+            "resume at the first pending owned card without revisiting the start of the page");
+        Check(tail.NextOnPage(172, [(0, true), (3, false)], scanned) == 192, "advance past an empty page tail");
+        Check(tail.NextOnPage(192, [], scanned) == 216, "advance past a confirmed empty page");
+        Check(tail.Count == 217 && tail.NextOnPage(216, [(1, true)], scanned) == tail.Count,
+            "ignore slots after the dynamic catalogue end");
         Check(CodexCards.Slot(1280, 720, 23) is { X: 1005, Y: 473 } &&
             CodexCards.At(1280, 720, 1664, 956) == new Pixel(1109, 637), "scale picker and arrow");
     }

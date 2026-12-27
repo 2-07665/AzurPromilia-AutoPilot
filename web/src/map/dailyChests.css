@@ -1,3 +1,4 @@
+.daily-chests-workspace .patrol-top .caption { flex-wrap: nowrap; gap: 8px; }
 .daily-chests-workspace .patrol-maps { overflow-x: auto; }
 .daily-chests-workspace .patrol-maps button { flex: 1 0 auto; }
 .daily-chests-workspace .route-list { flex: 1; overflow-y: auto; }

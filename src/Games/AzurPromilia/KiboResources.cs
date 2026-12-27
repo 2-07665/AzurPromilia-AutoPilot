@@ -101,7 +101,7 @@ public sealed partial class KiboResources
                 sites.Add(site with { X = site.X * atlas.MetersPerPixel, Y = site.Y * atlas.MetersPerPixel,
                     Species = [.. species] });
             }
-            var map = new KiboMap(atlas.Id, data.Version ?? "", [.. sites]);
+            var map = new KiboMap(atlas.Id, data.Version ?? "", [.. sites]) { UnitsPerMeter = atlas.UnitsPerMeter };
             lock (_gate) _maps[file] = (atlas, modified, map);
             return map;
         }
@@ -120,7 +120,7 @@ public sealed partial class KiboResources
     {
         if (context == null || context.Item.MapId != catalog.MapId) return new([], [], "", "", null, 0);
         var item = context.Item;
-        KiboSite[] references = Encounter(item) ? [] : item.Kind switch
+        KiboSite[] references = Encounter(item) || item.Unlocated ? [] : item.Kind switch
         {
             "discovery.special" or SuspectSpecial => Nearby(catalog, item, "special"),
             "discovery.egg" or SuspectEgg => Nearby(catalog, item, "egg"),

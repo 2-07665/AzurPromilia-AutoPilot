@@ -127,6 +127,31 @@
 .finding-row-delete { margin-right: 6px; width: 30px; height: 30px; flex: none; }
 .finding-item-body .kibo-evidence .evidence-photo { min-height: 140px; }
 .finding-item-body { border-top: 1px solid var(--stroke); }
+.farm-photo-thumb, .farm-photo-mini, .farm-photo-main {
+  display: grid; place-items: center; position: relative; overflow: hidden; border-radius: 10px;
+  min-width: 0; background: var(--muted); color: var(--dim);
+}
+.farm-photo-thumb { padding: 0; aspect-ratio: 16/9; width: 100%; }
+.finding-row > .farm-photo-thumb { flex: none; width: clamp(78px, 28%, 108px); border-radius: 7px; }
+.farm-photo-thumb img, .farm-photo-mini img, .farm-photo-main img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.farm-photo-thumb > svg { position: absolute; right: 5px; bottom: 5px; color: white; filter: drop-shadow(0 0 3px black); }
+.farm-photo-thumb:hover { box-shadow: 0 0 0 2px var(--accent); }
+.farm-photo-evidence .farm-photo-mini { width: min(100%, 192px); justify-self: center; }
+.farm-photo-mini { aspect-ratio: 1; }
+.farm-photo-missing { display: flex; gap: 5px; align-items: center; font-size: 12px; padding: 6px; }
+.farm-photo-overlay .shade { position: fixed; z-index: 1500; }
+.dialog.farm-photo-dialog { width: min(94vw, 1410px); min-width: 0; max-height: 94vh; }
+.farm-photo-layout { display: grid; grid-template-columns: minmax(0,1fr) clamp(164px, 18vw, 220px); gap: 18px; align-items: start; }
+.farm-photo-main { background: #10121a; min-height: 160px; }
+.farm-photo-main img { height: auto; max-height: calc(94vh - 148px); }
+.farm-photo-layout section { display: grid; gap: 8px; overflow-wrap: anywhere; color: var(--sub); font-size: 13px; }
+.farm-photo-layout strong { color: var(--ink); font-size: 15px; }
+.farm-photo-layout code { font-size: 12px; }
+@media (max-width: 720px) {
+  .farm-photo-layout { grid-template-columns: 1fr; }
+  .farm-photo-layout section { grid-template-columns: 122px minmax(0,1fr); }
+  .farm-photo-layout .farm-photo-mini { grid-row: span 6; }
+}
 .finding-item-body .finding-detail { padding: 14px 16px 18px; gap: 10px; }
 @container (min-width: 1250px) {
   .findings-filters { top: 12px; left: 365px; right: 190px; }

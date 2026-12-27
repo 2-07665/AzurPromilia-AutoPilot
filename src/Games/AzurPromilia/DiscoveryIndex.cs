@@ -12,7 +12,7 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
 
     public static long ScanStartMs(DateTimeOffset time) => GameDay.Start(GameDay.Of(time)).ToUnixTimeMilliseconds();
 
-    public bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
+    public bool Unlocated(Discovery item) => item.Unlocated || Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
         item.Detail.StartsWith("encounter|", StringComparison.Ordinal) &&
         item.Detail.EndsWith("|unknown", StringComparison.Ordinal);
 
@@ -30,14 +30,13 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     {
         var source = KiboResources.Origin(run);
         foreach (var item in Rows)
-            if (item.Source == source && item.MapId == atlas.Id && DisplayPreviewKind(item) is { } kind &&
-                ScanDay(item.Time) == day && atlas.Contains(item.Position) && !Unlocated(item))
-                yield return new(item.Position, kind);
+            if (item.Source == source && item.MapId == atlas.Id && KiboResources.PreviewKind(item) is { } kind &&
+                ScanDay(item.Time) == day && PreviewPoints.TryGetValue(item.Id, out var point) && atlas.Contains(point))
+                yield return new(point, kind);
     }
 
+    internal IReadOnlyDictionary<long, WorldPoint> PreviewPoints { get; init; } = new Dictionary<long, WorldPoint>();
     internal HashSet<long> FirstSightings { get; init; } = [];
-    internal HashSet<long> ExpiredPreviews { get; init; } = [];
-    public string? DisplayPreviewKind(Discovery item) => ExpiredPreviews.Contains(item.Id) ? null : KiboResources.PreviewKind(item);
     public bool IsFirstSighting(long id) => FirstSightings.Contains(id);
 }
 
@@ -55,9 +54,6 @@ public sealed partial class KiboResources
     internal static string? PreviewKind(Discovery item) =>
         string.IsNullOrEmpty(item.Review) && item.Detail.StartsWith("discovery.patrolPreview|", StringComparison.Ordinal)
             ? ConfirmedKind(item.Kind) : null;
-
-    private static bool WorldPreview(Discovery item) => PreviewKind(item) == "discovery.special" &&
-        DiscoveryCounts.Read(item) is { World: > 0 };
 
     private readonly Lock _gate = new();
     private long _revision = -1;
@@ -95,34 +91,7 @@ public sealed partial class KiboResources
     {
         var item = snapshot.Rows.FirstOrDefault(d => d.Id == id && d.MapId == mapId);
         if (item == null) return null;
-        if (RunId(item) is not { } run) return new(item, null, "", null);
-        var context = journal.LookupDiscovery(item, run);
-        return context != null && snapshot.Measurements.GetValueOrDefault(id)?.Proof?.Aliases is { } aliases
-            ? context with { Aliases = aliases } : context;
-    }
-
-    // Live previews and older patrols have a rank-one bearing before a full survey
-    // is available. Compare its bounded segment with a fix from the same pass.
-    private static bool RepeatedBearing(DiscoveryMeasurement item, DiscoveryMeasurement anchor, bool unresolved)
-    {
-        if (item.Quality != 1 || item.Item.Source != anchor.Item.Source || FarmSource(item.Item) ||
-            !item.Item.Source.StartsWith("patrol:", StringComparison.Ordinal) ||
-            item.Proof is not { Estimate: { } span, Origin: { } origin, Peers.Length: 0 } ray || span.Start == span.End ||
-            anchor.Proof is not { Origin: { } observer } fix) return false;
-        bool live = WorldPreview(item.Item);
-        if (live)
-        {
-            if (anchor.Quality != 2 || !WorldPreview(anchor.Item)) return false;
-        }
-        else if (item.Item.Kind != "discovery.special" || anchor.Quality < 100 || fix.Estimate != null ||
-            anchor.Item.Review == "falsePositive" || item.Item.Review == "" ||
-            item.Item.Review != null && anchor.Item.Review != "caught" ||
-            DiscoveryCounts.Read(item.Item) is not { Key: "discovery.estimate", Mini: >= 3, World: >= 2 }) return false;
-        long gap = Math.Max(ray.FirstMs, fix.FirstMs) - Math.Min(ray.LastMs, fix.LastMs);
-        var atlas = new AtlasInfo(item.Item.MapId);
-        return gap is >= 0 and <= PatrolEstimate.RevisitMs && atlas.DistanceMeters(origin, observer) >= 2 &&
-            (unresolved || atlas.DistanceMeters(item.Item.Position, anchor.Item.Position) <= 12) &&
-            Geometry.Distance(anchor.Item.Position, span.Start, span.End) <= (live ? 6 : 4) * atlas.UnitsPerMeter;
+        return RunId(item) is { } run ? journal.LookupDiscovery(item, run) : new(item, null, "", null);
     }
 
     // Attach candidates to the strongest location, never to the last attached point. In
@@ -131,15 +100,12 @@ public sealed partial class KiboResources
         Func<DiscoveryMeasurement, string?> site, HashSet<long> unresolved)
     {
         var anchor = group[0];
-        if (item.Proof?.PendingFrom != null || anchor.Proof?.PendingFrom != null) return false;
         if (item.Proof?.EggRemainder == true && anchor.Item.Kind == "discovery.egg" &&
             item.Item.Source == anchor.Item.Source) return false;
         double meters = item.Item.Position.DistanceTo(anchor.Item.Position);
         bool suspect = ConfirmedKind(item.Item.Kind) != null;
+        if (meters > 8 && !unresolved.Contains(item.Item.Id) && !(suspect && unresolved.Contains(anchor.Item.Id))) return false;
         if (item.Proof?.Unlocated == true || anchor.Proof?.Unlocated == true) return false;
-        bool unknown = unresolved.Contains(item.Item.Id);
-        bool bearing = RepeatedBearing(item, anchor, unknown);
-        if (meters > 8 && !bearing && !unknown && !(suspect && unresolved.Contains(anchor.Item.Id))) return false;
         foreach (var prior in group)
         {
             if (item.Proof is not { } a || prior.Proof is not { } b) continue;
@@ -147,17 +113,7 @@ public sealed partial class KiboResources
                 a.Aliases?.Any(id => b.Peers?.Contains(id) == true) == true ||
                 b.Aliases?.Any(id => a.Peers?.Contains(id) == true) == true) return false;
         }
-        if (item.Item.Kind == "discovery.special" && item.Item.Source != anchor.Item.Source &&
-            (item.ContinuationStart.HasValue || group.Any(p => p.ContinuationStart.HasValue)))
-        {
-            var atlas = new AtlasInfo(item.Item.MapId);
-            return item.ContinuationStart is { } entry && site(item) is { } habitat &&
-                group.All(p => p.ContinuationStart is { } earlier && p.Item.Source != item.Item.Source &&
-                    atlas.DistanceMeters(entry, earlier) <= 3 && atlas.DistanceMeters(item.Item.Position, p.Item.Position) <= 6 &&
-                    site(p) == habitat);
-        }
-        if (bearing) return true;
-        if (unknown || unresolved.Contains(anchor.Item.Id))
+        if (unresolved.Contains(item.Item.Id) || unresolved.Contains(anchor.Item.Id))
         {
             // Adjacent replay frames of a stationary rim marker can share a hint. Do not
             // infer identity from two intersecting bearings or a common midpoint.
@@ -167,9 +123,9 @@ public sealed partial class KiboResources
                 // middle of a 22-second track is concurrent, even if both endpoints are far away.
                 Math.Max(x.FirstMs, y.FirstMs) - Math.Min(x.LastMs, y.LastMs) <= 8000)
             {
-                if (unknown && unresolved.Contains(anchor.Item.Id))
+                if (unresolved.Contains(item.Item.Id) && unresolved.Contains(anchor.Item.Id))
                     return y.Estimate is { } two && one.Start.DistanceTo(two.Start) <= 4 && one.End.DistanceTo(two.End) <= 4;
-                return unknown
+                return unresolved.Contains(item.Item.Id)
                     ? Geometry.Distance(anchor.Item.Position, one.Start, one.End) <= 3
                     : y.Estimate is { } ray && Geometry.Distance(item.Item.Position, ray.Start, ray.End) <= 3;
             }
@@ -211,8 +167,7 @@ public sealed partial class KiboResources
     // after that jump improve the rank but do not make the shifted fix a better anchor.
     private static bool Reacquired(DiscoveryMeasurement original, DiscoveryMeasurement later, HabitatIndex index)
     {
-        if (original.ContinuationAnchor == later.Item.Id || original.SeparateFrom == later.Item.Id ||
-            original.Quality is < 201 or > 208 || later.Quality is < 201 or > 208 ||
+        if (original.Quality is < 201 or > 208 || later.Quality is < 201 or > 208 ||
             original.Proof is not { Peers.Length: 0, Origin: { } start, LastPoint: { } last } a ||
             later.Proof is not { Peers.Length: 0, Origin: { } end, FirstPoint: { } first } b ||
             b.FirstMs - a.LastMs is not (> 0 and <= 3500)) return false;
@@ -238,12 +193,11 @@ public sealed partial class KiboResources
         }
         string? Site(DiscoveryMeasurement obs) => Index(obs.Item.MapId)?.Match(obs).Habitat?.Id;
         // Superseded patrol previews remain recoverable. Scope aliases to one attempt and scan day.
-        var superseded = ranked.Where(r => r.Item.Review != "falsePositive" && r.Proof?.Aliases is { Length: > 0 })
+        var superseded = ranked.Where(r => r.Proof?.Aliases is { Length: > 0 })
             .SelectMany(r => r.Proof!.Aliases!.Select(id =>
                 (r.Item.Source, r.Item.MapId, DiscoverySnapshot.ScanDay(r.Item.Time), id))).ToHashSet();
         var estimates = ranked.Where(r => r.Proof is { Estimate: not null, Unlocated: false })
-            .ToLookup(r => (DiscoverySnapshot.ScanDay(r.Item.Time), r.Item.MapId, r.Item.Source, r.Item.Kind,
-                WorldPreview(r.Item)), r => r.Proof!);
+            .ToLookup(r => (DiscoverySnapshot.ScanDay(r.Item.Time), r.Item.MapId, r.Item.Source, r.Item.Kind), r => r.Proof!);
         var unresolved = new HashSet<long>();
         var days = new Dictionary<(DateTime, string, string, bool), List<List<DiscoveryMeasurement>>>();
         var visible = new List<Discovery>();
@@ -273,10 +227,9 @@ public sealed partial class KiboResources
             var key = (day, d.MapId, d.Kind, FarmSource(d));
             if (obs.Proof is { Estimate: { } span, Unlocated: false } preview)
             {
-                bool live = WorldPreview(d);
                 if (span.Start != span.End && d.Kind is ("discovery.special" or SuspectSpecial) &&
-                    (live || !d.Detail.StartsWith("discovery.patrol", StringComparison.Ordinal)) &&
-                    Index(d.MapId)?.UniqueSite(preview, estimates[(day, d.MapId, d.Source, d.Kind, live)], live) is { } site)
+                    !d.Detail.StartsWith("discovery.patrol", StringComparison.Ordinal) &&
+                    Index(d.MapId)?.UniqueSite(preview, estimates[(day, d.MapId, d.Source, d.Kind)]) is { } site)
                     obs = obs with { Item = d with { Position = site } };
                 else if (span.Start != span.End) unresolved.Add(d.Id);
             }
@@ -319,21 +272,26 @@ public sealed partial class KiboResources
             }
             else first.Add(group.Min(m => m.Item.Id));
             // Preserve the review target (including an explicit undo) when a better fix arrives.
-            var latest = group.All(m => m.ContinuationStart.HasValue)
-                ? group.OrderByDescending(m => m.Item.Time).ThenByDescending(m => m.Item.Id).First() : null;
-            var chosen = group.FirstOrDefault(m => m.Item.Review != null) ?? latest ??
+            var chosen = group.FirstOrDefault(m => m.Item.Review != null) ??
                 (ConfirmedKind(kind) == null ? null : group.FirstOrDefault(m => !unresolved.Contains(m.Item.Id))) ?? group[0];
             visible.Add(chosen.Item);
             if (kind != "discovery.egg") locations[chosen.Item.Id] = chosen;
         }
         var rows = visible.OrderByDescending(x => x.Time).ThenByDescending(x => x.Id).ToArray();
-        // A newer world-backed preview takes over the live display from a stale bearing.
-        // The old bearing is still available to the route solver and the suspect list.
-        var worldPreviews = rows.Where(WorldPreview).ToLookup(d => (d.Source, d.MapId, DiscoverySnapshot.ScanDay(d.Time)), d => d.Time);
-        var expired = rows.Where(d => PreviewKind(d) == "discovery.special" &&
-            locations.GetValueOrDefault(d.Id)?.Quality == 1 &&
-            worldPreviews[(d.Source, d.MapId, DiscoverySnapshot.ScanDay(d.Time))].Any(t =>
-                (t - d.Time).TotalMilliseconds > PatrolEstimate.RevisitMs)).Select(d => d.Id).ToHashSet();
-        return new(Array.AsReadOnly(rows), locations.AsReadOnly()) { FirstSightings = first, ExpiredPreviews = expired };
+        // Project only after grouping. Raw coordinates, proofs and the two review passes
+        // must not inherit a provisional site, even when two tracks share one live pin.
+        var points = new Dictionary<long, WorldPoint>();
+        var shown = new HashSet<(DateTime Day, string Map, string Source, string Kind, WorldPoint Point)>();
+        foreach (var item in rows)
+        {
+            if (PreviewKind(item) is not { } kind || !locations.TryGetValue(item.Id, out var reading)) continue;
+            var day = DiscoverySnapshot.ScanDay(item.Time);
+            var peers = estimates[(day, item.MapId, item.Source, item.Kind)];
+            if (Index(item.MapId)?.PatrolPoint(reading, peers) is not { } point ||
+                !shown.Add((day, item.MapId, item.Source, kind, point))) continue;
+            points.Add(item.Id, point);
+        }
+        return new(Array.AsReadOnly(rows), locations.AsReadOnly())
+            { FirstSightings = first, PreviewPoints = points.AsReadOnly() };
     }
 }

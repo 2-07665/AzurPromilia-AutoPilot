@@ -83,8 +83,8 @@ foreach (var row in reference.RootElement.EnumerateArray())
     times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
     var candidates = engine.Detections.ToList();
     var errors = new List<string>();
-    if (hud.BestChest != null || hud.BestMimic != null || !hud.EnemyHpBars.SequenceEqual(snap.EnemyHpBars) ||
-        hud != (snap with { BestChest = null, BestMimic = null, EnemyHpBars = hud.EnemyHpBars }))
+    if (hud.BestChest != null || hud.BestMimic != null || hud.CombatMimic != null || !hud.EnemyHpBars.SequenceEqual(snap.EnemyHpBars) ||
+        hud != (snap with { BestChest = null, BestMimic = null, CombatMimic = null, EnemyHpBars = hud.EnemyHpBars }))
         errors.Add("HUD-only mismatch");
     if (snap.Reward.MeetsThreshold(200) != (row.GetProperty("amount").Deserialize<int?>() >= 200 ||
         row.GetProperty("essence").GetInt32() > 0)) errors.Add("single payout threshold");

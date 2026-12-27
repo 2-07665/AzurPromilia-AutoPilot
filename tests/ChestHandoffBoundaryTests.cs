@@ -142,5 +142,93 @@ internal static partial class Program
               ChestFlightMath.BlindUnwindResidual(-11.0, 12.0) == 0.0 &&
               ChestFlightMath.BlindUnwindResidual(double.NaN, 12.0) == 0.0,
             "blind sweep unwind computes shortest residual outside tolerance and stops inside tolerance");
+
+        // Mimic combat guards: 2s pure-HP-bar anti-wild-mob search, 4s periodic front-alignment (TurnYaw + W), and 8s lost timeout.
+        var combatSpec = new ChestCheckpointSpec(
+            WaypointIndex: 0,
+            WaypointId: "wp-0",
+            ChestId: "c-mimic",
+            SourceId: 100701,
+            MapId: "sprout-valley",
+            ChestPosition: new ChestPoint3D(0, 0, 10),
+            ViewpointPosition: new WorldPoint(0, 0));
+        var combatCtx = new ChestCheckpointContext("sprout-valley", "seg-1", "r-1", 0, "wp-0", "c-mimic", new WorldPoint(0, 0), 0.0);
+        var combatPolicy = new ChestCheckpointPolicy();
+        var wildHp = new ChestDetectionBox(0.5, 0.35, 0.1, 0.02, 0.9);
+        var realMimic = new ChestDetectionBox(0.5, 0.42, 0.12, 0.14, 0.88);
+        var fSnap = new ChestPerceptionSnapshot(1, 1000, 3840, 2160, true, false, false, null, null, [], new RewardEvidence());
+
+        // 1) Pure HP bar without real mimic for >= 2s stops chasing wild mob and searches; wild HP bar never resets 8s abort.
+        combatPolicy.Begin(combatSpec, 1000);
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.1 }, fSnap).Intent == ChestIntent.PressF &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.4 }, fSnap with { FrameSequence = 2, CapturedMs = 1400, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }).Note == "combat_opening_face_w" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.5 }, fSnap with { FrameSequence = 3, CapturedMs = 1500, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.7 }, fSnap with { FrameSequence = 4, CapturedMs = 1700, InteractPromptVisible = false, BestMimic = null, EnemyHpBars = [wildHp] }).Intent == ChestIntent.CastSkillE &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.3 }, fSnap with { FrameSequence = 5, CapturedMs = 3300, InteractPromptVisible = false, BestMimic = null, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb,
+            "pure HP bar under 2s tolerates brief YOLO occlusion during mimic combat");
+        var hpOnlySearch = combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.6 }, fSnap with { FrameSequence = 6, CapturedMs = 3600, InteractPromptVisible = false, BestMimic = null, EnemyHpBars = [wildHp] });
+        Check(hpOnlySearch.Intent == ChestIntent.TurnYaw && hpOnlySearch.Note == "combat_hp_only_search_turn",
+            "pure HP bar without real mimic for >= 2s immediately stops chasing and enters visual search");
+        var hpOnlyAbort = combatPolicy.Step(combatCtx with { ElapsedSeconds = 10.7 }, fSnap with { FrameSequence = 7, CapturedMs = 11700, InteractPromptVisible = false, BestMimic = null, EnemyHpBars = [wildHp] });
+        Check(hpOnlyAbort.Intent == ChestIntent.Finish && hpOnlyAbort.Outcome?.Reason == "combat_target_lost_timeout",
+            "wild-mob HP bar alone never resets the 8s lost-mimic timeout");
+
+        // 2) Re-acquiring real mimic after 2s HP-only search aligns camera + taps W before resuming attack.
+        combatPolicy.Begin(combatSpec, 15000);
+        var offCenterMimic = realMimic with { CenterX = 0.82 };
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.1 }, fSnap with { FrameSequence = 10, CapturedMs = 15100 }).Intent == ChestIntent.PressF &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.4 }, fSnap with { FrameSequence = 11, CapturedMs = 15400, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }).Note == "combat_opening_face_w" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.5 }, fSnap with { FrameSequence = 12, CapturedMs = 15500, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.6 }, fSnap with { FrameSequence = 13, CapturedMs = 17600, InteractPromptVisible = false, BestMimic = null, EnemyHpBars = [wildHp] }).Note == "combat_hp_only_search_turn" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.9 }, fSnap with { FrameSequence = 14, CapturedMs = 17900, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] }).Note == "combat_realign_turn" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 3.1 }, fSnap with { FrameSequence = 15, CapturedMs = 18100, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }).Note == "combat_realign_face_w" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 3.3 }, fSnap with { FrameSequence = 16, CapturedMs = 18300, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }).Intent == ChestIntent.CastSkillE,
+            "re-acquiring real mimic after HP-only search centers camera, taps W, and resumes combat");
+
+        // 3) High-confidence off-center mimic aligns to front + taps W ONCE before opening attack; thereafter keeps auto-aim until 4s realign.
+        combatPolicy.Begin(combatSpec, 20000);
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.1 }, fSnap with { FrameSequence = 20, CapturedMs = 20100 }).Intent == ChestIntent.PressF &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.3 }, fSnap with { FrameSequence = 21, CapturedMs = 20300, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] }) is { Intent: ChestIntent.TurnYaw, Note: "combat_opening_align_turn", YawDeltaDeg: > 0 } &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.4 }, fSnap with { FrameSequence = 22, CapturedMs = 20400, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] }) is { Intent: ChestIntent.NudgeWasd, NudgeKey: "W", Note: "combat_opening_face_w" } &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.5 }, fSnap with { FrameSequence = 23, CapturedMs = 20500, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.7 }, fSnap with { FrameSequence = 24, CapturedMs = 20700, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] }).Intent == ChestIntent.CastSkillE &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 4.3 }, fSnap with { FrameSequence = 25, CapturedMs = 24300, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb,
+            "opening align turns off-center high-confidence mimic to front and taps W once, then auto-aims without constant realign");
+        var realignTurn = combatPolicy.Step(combatCtx with { ElapsedSeconds = 4.6 }, fSnap with { FrameSequence = 26, CapturedMs = 24600, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] });
+        var realignW = combatPolicy.Step(combatCtx with { ElapsedSeconds = 4.8 }, fSnap with { FrameSequence = 27, CapturedMs = 24800, InteractPromptVisible = false, BestMimic = realMimic, EnemyHpBars = [wildHp] });
+        var resumeAttack = combatPolicy.Step(combatCtx with { ElapsedSeconds = 5.0 }, fSnap with { FrameSequence = 28, CapturedMs = 25000, InteractPromptVisible = false, BestMimic = offCenterMimic, EnemyHpBars = [wildHp] });
+        Check(realignTurn is { Intent: ChestIntent.TurnYaw, Note: "combat_realign_turn", YawDeltaDeg: > 0 } &&
+              realignW is { Intent: ChestIntent.NudgeWasd, NudgeKey: "W", Note: "combat_realign_face_w" } &&
+              resumeAttack.Intent == ChestIntent.AttackLmb,
+            "at 4s without reward, combat turns to center mimic, taps W to face it, and resumes attacking");
+
+        // 4) Combat-only 0.50 mimic threshold sustains active combat without lowering 0.65 trigger threshold.
+        combatPolicy.Begin(combatSpec, 25000);
+        var midMimic = new ChestDetectionBox(0.65, 0.74, 0.09, 0.18, 0.59);
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.1 }, fSnap with { FrameSequence = 30, CapturedMs = 25100 }).Intent == ChestIntent.PressF &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.5 }, fSnap with { FrameSequence = 31, CapturedMs = 25500, InteractPromptVisible = false, CombatMimic = midMimic }).Intent == ChestIntent.WaitNextFrame &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.7 }, fSnap with { FrameSequence = 32, CapturedMs = 25700, InteractPromptVisible = false, CombatMimic = midMimic }).Intent == ChestIntent.WaitNextFrame,
+            "sub-0.65 CombatMimic never triggers combat entry on its own");
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.9 }, fSnap with { FrameSequence = 33, CapturedMs = 25900, InteractPromptVisible = false, EnemyHpBars = [wildHp], CombatMimic = midMimic }).Intent == ChestIntent.AttackLmb &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 3.2 }, fSnap with { FrameSequence = 34, CapturedMs = 28200, InteractPromptVisible = false, EnemyHpBars = [wildHp], CombatMimic = midMimic }).Intent == ChestIntent.CastSkillE,
+            "once in combat, >=0.50 CombatMimic keeps combat locked without tripping 2s HP-only search");
+
+        // 5) Re-acquiring a close-up mimic in the wide front zone (x=0.65) skips extra turn and unlocks attacks immediately;
+        //    turning once for an edge mimic (x=0.82) that then gets body-occluded still unlocks auto-aim instead of spinning away.
+        combatPolicy.Begin(combatSpec, 30000);
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.1 }, fSnap with { FrameSequence = 40, CapturedMs = 30100 }).Intent == ChestIntent.PressF &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.5 }, fSnap with { FrameSequence = 41, CapturedMs = 30500, InteractPromptVisible = false, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.6 }, fSnap with { FrameSequence = 42, CapturedMs = 32600, InteractPromptVisible = false, EnemyHpBars = [wildHp] }).Note == "combat_hp_only_search_turn" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.9 }, fSnap with { FrameSequence = 43, CapturedMs = 32900, InteractPromptVisible = false, EnemyHpBars = [wildHp], CombatMimic = midMimic }).Note == "combat_realign_face_w" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 3.1 }, fSnap with { FrameSequence = 44, CapturedMs = 33100, InteractPromptVisible = false, EnemyHpBars = [wildHp], CombatMimic = midMimic }).Intent == ChestIntent.CastSkillE,
+            "re-acquiring close-up mimic at x=0.65 taps W immediately and resumes skill/attack without turn deadlock");
+
+        combatPolicy.Begin(combatSpec, 35000);
+        Check(combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.1 }, fSnap with { FrameSequence = 50, CapturedMs = 35100 }).Intent == ChestIntent.PressF &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 0.5 }, fSnap with { FrameSequence = 51, CapturedMs = 35500, InteractPromptVisible = false, EnemyHpBars = [wildHp] }).Intent == ChestIntent.AttackLmb &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.6 }, fSnap with { FrameSequence = 52, CapturedMs = 37600, InteractPromptVisible = false, EnemyHpBars = [wildHp] }).Note == "combat_hp_only_search_turn" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 2.9 }, fSnap with { FrameSequence = 53, CapturedMs = 37900, InteractPromptVisible = false, EnemyHpBars = [wildHp], BestMimic = offCenterMimic }).Note == "combat_realign_turn" &&
+              combatPolicy.Step(combatCtx with { ElapsedSeconds = 3.1 }, fSnap with { FrameSequence = 54, CapturedMs = 38100, InteractPromptVisible = false, EnemyHpBars = [wildHp], BestMimic = null }).Intent == ChestIntent.CastSkillE,
+            "brief body occlusion right after a realign turn unlocks auto-aim attack instead of looping 60deg search");
     }
 }

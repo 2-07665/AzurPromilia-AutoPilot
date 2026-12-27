@@ -8,23 +8,15 @@ public sealed record KiboSpecies(string Id, string Name, int? Number, double? Pr
 public sealed record KiboSite(string Id, string Kind, string Category, string Label, double X, double Y,
     int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species,
     WorldPoint? Landing = null, double? LandingAltitude = null);
-public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
+public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites)
+{
+    internal double UnitsPerMeter { get; init; } = 1;
+}
 
 internal static class PatrolEstimate
 {
     public const double MaxRangeMeters = 175;
-    public const long RevisitMs = 35000;
     public static double RangeLimit(int meters) => meters + Math.Max(3, meters * .05);
-
-    public static bool RangeConsistent(AtlasInfo atlas, WorldPoint point,
-        IEnumerable<(WorldPoint Origin, int Meters)> readings, int minimumFits = 0)
-    {
-        int fits = 0, conflicts = 0;
-        foreach (var (origin, meters) in readings)
-            if (atlas.DistanceMeters(origin, point) <= RangeLimit(meters)) fits++;
-            else conflicts++;
-        return fits >= minimumFits && (conflicts < 2 || conflicts <= fits);
-    }
 
     // A 3D distance is only an upper bound on the planar distance. Keep the feasible
     // segment so a later measurement can replace the preview without inheriting its error.
@@ -42,14 +34,13 @@ internal static class PatrolEstimate
         return new(At(near), At(Math.Max(near, far)));
     }
 
-    public static bool Corroborates(DiscoveryProof a, DiscoveryProof b, WorldPoint site, bool live)
+    public static bool Corroborates(DiscoveryProof a, DiscoveryProof b, WorldPoint site)
     {
-        long gap = Math.Max(a.FirstMs, b.FirstMs) - Math.Min(a.LastMs, b.LastMs);
         if (a.Track == b.Track || a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true ||
             a.Estimate is not { } ray || b.Estimate is not { } other ||
             ray.Start == ray.End || other.Start == other.End ||
-            gap < 0 || gap > (live ? RevisitMs : 20000) ||
-            Geometry.Distance(site, other.Start, other.End) > (live ? 4 : 3)) return false;
+            Math.Max(a.FirstMs, b.FirstMs) - Math.Min(a.LastMs, b.LastMs) is not (>= 0 and <= 20000) ||
+            Geometry.Distance(site, other.Start, other.End) > 3) return false;
         // Two almost parallel rim sightings cannot resolve a competing habitat farther along the ray.
         double angle = Math.Abs(Geometry.Turn(Geometry.Bearing(ray.Start, ray.End), Geometry.Bearing(other.Start, other.End)));
         return angle is >= 20 and <= 160;
@@ -65,7 +56,7 @@ public sealed record KiboAssociation(string? Association, KiboAnchor? Habitat = 
 // The database keeps a compact note in its existing text column. Send typed counts to the UI.
 public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Reviewed)
 {
-    internal static DiscoveryCounts? Read(Discovery item, bool handoffPending = false)
+    internal static DiscoveryCounts? Read(Discovery item)
     {
         if (KiboResources.RunId(item) == null) return null;
         var parts = item.Detail.Split('|');
@@ -73,7 +64,7 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
             "discovery.patrolPreview" or "discovery.patrolUncertain" or "discovery.patrolSite" or "discovery.moving" or "discovery.reviewGlow"), _, _, ..] ||
             parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
             !int.TryParse(parts[1], out int mini) || !int.TryParse(parts[2], out int world)) return null;
-        return new(handoffPending ? "discovery.patrolHandoffPending" : parts[0], mini, world, parts.Length == 4);
+        return new(parts[0], mini, world, parts.Length == 4);
     }
 }
 
@@ -84,13 +75,15 @@ public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, 
     string? EggNestId = null, DateTimeOffset? EggTakenAt = null)
 {
     public string? PreviewKind { get; init; }
+    public WorldPoint? PreviewPosition { get; init; }
+    public string? SceneImage { get; init; }
 
     public static MappedDiscovery From(Discovery item, DiscoverySnapshot snapshot, KiboAssociation match) =>
         new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
-            item.Detail, match.Habitat, match.Association,
-            DiscoveryCounts.Read(item, snapshot.Measurements.GetValueOrDefault(item.Id)?.Proof?.PendingFrom != null), item.Review,
+            item.Detail, match.Habitat, match.Association, DiscoveryCounts.Read(item), item.Review,
             KiboResources.FarmSource(item), KiboResources.Encounter(item), snapshot.Unlocated(item))
-            { PreviewKind = snapshot.DisplayPreviewKind(item) };
+            { PreviewKind = KiboResources.PreviewKind(item), SceneImage = item.SceneImage,
+              PreviewPosition = snapshot.PreviewPoints.TryGetValue(item.Id, out var point) ? point : null };
 }
 
 public sealed partial class KiboResources
@@ -133,7 +126,7 @@ public sealed partial class KiboResources
     {
         private const double Separation = 6;
         private const double Cell = MaxMarkerShift + Separation;
-        private readonly string _map;
+        private readonly KiboMap _map;
         private readonly Dictionary<(int X, int Y), List<KiboSite>> _grid = [];
         private readonly List<WorldPoint> _bosses = [];
         private readonly Lock _lock = new();
@@ -145,7 +138,7 @@ public sealed partial class KiboResources
 
         public HabitatIndex(KiboMap map)
         {
-            _map = map.MapId;
+            _map = map;
             foreach (var site in map.Sites)
             {
                 if (site.Kind == "boss") { _bosses.Add(new(site.X, site.Y)); continue; }
@@ -176,7 +169,7 @@ public sealed partial class KiboResources
             foreach (var (id, reading) in batch.Measurements)
             {
                 var item = reading.Item;
-                if (item.MapId != _map || ConfirmedKind(item.Kind) != null) continue;
+                if (item.MapId != _map.MapId || ConfirmedKind(item.Kind) != null) continue;
                 var match = Match(reading);
                 decisions[id] = match;
                 if (match.Habitat is not { } site) continue;
@@ -202,9 +195,8 @@ public sealed partial class KiboResources
             bool intersected = reading.Quality is >= 102 and <= 108;
             if (!near && !intersected) return new("unverified");
 
-            if ((reading.ContinuationStart ?? reading.Proof?.FirstPoint) is { } entry &&
-                reading.Item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal) &&
-                (reading.ContinuationStart.HasValue || entry.DistanceTo(p) <= 14))
+            if (reading.Item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal) &&
+                reading.Proof is { FirstPoint: { } entry } && entry.DistanceTo(p) <= 14)
             {
                 var (spawn, distance, alternative) = Nearest(entry);
                 if (spawn != null && distance <= 2 && alternative >= 16 &&
@@ -229,22 +221,50 @@ public sealed partial class KiboResources
             return new("matched", new(best.Id, best.Label, best.X, best.Y, first));
         }
 
-        public WorldPoint? UniqueSite(DiscoveryProof preview, IEnumerable<DiscoveryProof> sameRun, bool live)
+        // Never snap a clipped icon to the middle of its bearing. Near observations can use
+        // the nearest nest or habitat, allowing extra displacement for a moving creature.
+        public WorldPoint? PatrolPoint(DiscoveryMeasurement reading, IEnumerable<DiscoveryProof> sameRun)
+        {
+            if (reading.Proof is not { Estimate: { } span, Unlocated: false } proof) return null;
+            string kind = reading.Item.Kind == SuspectEgg ? "egg" : "special";
+            if (span.Start != span.End) return UniqueSite(proof, sameRun, kind);
+            double radius = (kind == "egg" ? 10 : MaxMarkerShift) * _map.UnitsPerMeter;
+            WorldPoint? best = null;
+            foreach (var site in _map.Sites)
+            {
+                if (site.Kind != kind) continue;
+                WorldPoint point = new(site.X, site.Y);
+                double distance = span.Start.DistanceTo(point);
+                if (distance > radius) continue;
+                radius = distance;
+                best = point;
+            }
+            return best;
+        }
+
+        public WorldPoint? UniqueSite(DiscoveryProof preview, IEnumerable<DiscoveryProof> sameRun, string? patrolKind = null)
         {
             var span = preview.Estimate!;
+            string kind = patrolKind ?? "special";
+            double tolerance = patrolKind == null ? 4 : 4 * _map.UnitsPerMeter;
             var candidates = new List<WorldPoint>();
-            foreach (var sites in _grid.Values)
-            foreach (var site in sites)
+            foreach (var site in _map.Sites)
             {
+                if (site.Kind != kind) continue;
                 var point = new WorldPoint(site.X, site.Y);
-                if (Geometry.Distance(point, span.Start, span.End) > 4) continue;
-                if (BossCompetes(point, point, 0)) return null;
+                if (Geometry.Distance(point, span.Start, span.End) > tolerance) continue;
+                if (kind == "special" && BossCompetes(point, point, 0)) return null;
                 candidates.Add(point);
             }
-            // A provisional track has only its first bearing. Require a second
-            // direction and use the same corridor on both sides of the pair.
-            if (live || candidates.Count > 1)
-                candidates.RemoveAll(p => !sameRun.Any(other => PatrolEstimate.Corroborates(preview, other, p, live)));
+            // A moving special may be between adjacent habitats. Only the live marker
+            // can choose the closest bearing within a single tight group.
+            if (patrolKind == "special" && candidates.Count > 1)
+            {
+                var closest = candidates.MinBy(p => Geometry.Distance(p, span.Start, span.End));
+                if (candidates.All(p => closest.DistanceTo(p) <= Separation * _map.UnitsPerMeter)) return closest;
+            }
+            if (candidates.Count > 1)
+                candidates.RemoveAll(p => !sameRun.Any(other => PatrolEstimate.Corroborates(preview, other, p)));
             return candidates is [var unique] ? unique : null;
         }
 

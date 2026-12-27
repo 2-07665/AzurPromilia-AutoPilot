@@ -36,6 +36,29 @@ internal static partial class Program
             Check(Make(inactive) == null, "no automatic rejoin for holds, turns, legacy or degenerate rings");
         var sites = new StationCooldowns(0, [new("b", "boss", "", "boss", anchor.X, anchor.Y, 0, false, null, [])]);
         var auto = anchor with { Station = area with { Mode = "auto" } };
+        foreach (int seconds in new[] { 0, 30, 45 })
+        {
+            var patrol = area with { Seconds = seconds };
+            int wait = seconds == 0 ? 45 : seconds;
+            Check(patrol.StationarySeconds(true, false) == 0 && !patrol.TurnsWhileWaiting() &&
+                (patrol with { ClosedSweep = false, Combat = null }).StationarySeconds(false, false) == 0,
+                "ordinary rings never append a centre dwell, including the mixed zero fallback");
+            var automatic = patrol with { Mode = "auto" };
+            Check(automatic.StationarySeconds(true, true) == wait && automatic.StationarySeconds(true, false) == 0 &&
+                (patrol with { Mode = "boss" }).StationarySeconds(true, false) == wait,
+                "boss observation time survives explicit and automatic binding");
+            var stationary = patrol with { Sweep = null };
+            Check(stationary.StationarySeconds(true, false) == wait && stationary.TurnsWhileWaiting() &&
+                stationary.StationarySeconds(false, false) == seconds &&
+                (patrol with { Sweep = [ring[0], ring[0]] }).TurnsWhileWaiting(),
+                "missing or degenerate paths use active search with the selected dwell");
+            var hold = patrol with { Laps = 0 };
+            Check(!hold.TurnsWhileWaiting() && hold.StationarySeconds(true, false) == wait &&
+                (hold with { Search = "rotate" }).TurnsWhileWaiting() &&
+                !(stationary with { Mode = "boss" }).TurnsWhileWaiting() &&
+                !(stationary with { Combat = "s" }).TurnsWhileWaiting(),
+                "only ordinary stationary searches turn, preserving deliberate zero-lap holds");
+        }
         Check(!sites.Ordinary(auto) && sites.Ordinary(anchor) &&
             SweepCircuit.Create(route, 0, true, sites.Ordinary(auto)) == null &&
             SweepCircuit.Create(route with { Purpose = RoutePurpose.Patrol }, 0, true, true) == null,
@@ -58,9 +81,8 @@ internal static partial class Program
             var departure = line with { Points = [p with { DwellSeconds = 2 }, new(100, 0, Travel: Travel.Air)] };
             var leaving = SweepCircuit.Create(departure, 0, false, true);
             var actions = MixedRoute.Commands(departure, 0, circuit: leaving).Select(c => c.Action.Kind);
-            Check(actions.SequenceEqual(combat == "s" ? ["ground", "s", "wait", "takeoff"] :
-                ["ground", "normal", "wait", "ground", "takeoff"]),
-                "S returns once before waiting, ordinary rechecks launch after a combat-enabled dwell");
+            Check(actions.SequenceEqual(["ground", combat, "wait", "takeoff"]),
+                "both circuits return once before the authored wait and automatic takeoff");
             Check(MixedRoute.Commands(departure, 0, skipStation: true, circuit: leaving)
                 .Select(c => c.Action.Kind).SequenceEqual(["ground", "wait", "takeoff"]),
                 "a cooling departure skips all private stops without dropping wait or launch");
@@ -87,7 +109,7 @@ internal static partial class Program
                 continue;
             }
             Check(sweep is { FinishHere: false } && !Make(station with { Seconds = 15 })!.FinishHere &&
-                !MixedRoute.ShinyStops(p).Any(), "ordinary dwell requires the centre and never schedules S searches");
+                !MixedRoute.ShinyStops(p).Any(), "native ordinary rings return to centre and never schedule S searches");
             sweep!.Reached();
             sweep.Reached();
             sweep.Interrupted();
@@ -148,7 +170,7 @@ internal static partial class Program
         }
         Check(timed.VisitSeconds == 45 && timed.FinishHere && Legacy(60).VisitSeconds == 60 &&
             Make(area with { Seconds = 35 })!.VisitSeconds == 0,
-            "only imported ordinary rings use the 45 second visit floor instead of a second centre dwell");
+            "only imported ordinary rings use the 45 second visit floor");
         timed.BeginLeg(1000);
         timed.BeginLeg(38000);
         timed.Delay(1000);
@@ -181,6 +203,14 @@ internal static partial class Program
         Check(MixedRoute.Commands(waiting, 0, circuit: SweepCircuit.Create(waiting, 0, true, true))
             .Select(c => c.Action.Kind).SequenceEqual(["ground", "normal", "wait", "takeoff"]),
             "the separate non-combat wait between a timed ring and departure is preserved");
+        var native = waiting with { FarmOrigin = null };
+        Check(MixedRoute.Commands(native, 0, circuit: SweepCircuit.Create(native, 0, true, true))
+            .Select(c => c.Action.Kind).SequenceEqual(["ground", "normal", "wait", "takeoff"]),
+            "native circuits preserve the wait and take off without a second walk");
+        var still = native with { Points = [native.Points[0] with { Station = area with { Sweep = null } }] };
+        Check(MixedRoute.Commands(still, 0).Select(c => c.Action.Kind)
+            .SequenceEqual(["ground", "normal", "wait", "ground", "takeoff"]),
+            "stationary searches still verify the launch point after combat");
         var oldS = relaunch with { Points = [relaunch.Points[0] with { Station = area with { Combat = "s", ClosedSweep = false } }] };
         Check(MixedRoute.Commands(oldS, 0).Select(c => c.Action.Kind).SequenceEqual(["ground", "s", "takeoff"]) &&
             MixedRoute.ShinyStops(oldS.Points[0]).Count() == ring.Length,

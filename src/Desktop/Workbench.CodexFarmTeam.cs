@@ -12,7 +12,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private async Task<bool> SelectFarmCharactersAsync(
-        long runId, DeviceOptions dev, Mat? char1Tpl, Mat? char2McTpl, Mat? char3Tpl,
+        long runId, DeviceOptions dev, Mat? char1Tpl, Mat? char2McTpl, Mat? char2Alt, Mat? char3Tpl,
         ReadText ocr, string locale, CancellationToken cancel)
     {
         // Step 8: Click 1st character slot to open character picker (if not already open)
@@ -55,11 +55,13 @@ internal sealed partial class Workbench
 
         foreach (var (label, tpl, useContour, thresh) in targets)
         {
-            (Pixel Pos, double Score)? found = null;
+            (Pixel Pos, double Score, bool Alternate)? found = null;
             for (int scroll = 0; scroll < 2 && !found.HasValue; scroll++)
             {
                 using var frame = GrabCodexFrame(dev, cancel);
-                found = FindCharacterInGrid(frame, tpl, useContour, thresh);
+                var candidate = CodexPicker.Character(frame, tpl, useContour, char2Alt);
+                found = candidate?.Score >= thresh ? candidate : null;
+                _log.Add("codex.farmLog", $"{label} pass={scroll + 1} score={candidate?.Score:F3} alt={candidate?.Alternate} target={found?.Pos}");
                 if (!found.HasValue && scroll == 0)
                 {
                     int w = frame.Width, h = frame.Height;

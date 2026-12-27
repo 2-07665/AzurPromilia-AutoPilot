@@ -13,15 +13,21 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
     string OcrEngine = "onnx", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
-    bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false, bool HealBetweenBosses = false,
-    bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false)
+    bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false,
+    bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false,
+    bool PatrolDenoise = false, bool ChildPatrolDenoise = true,
+    bool DailyChestsCaptureViews = true)
 {
+    public bool UsePatrolDenoise(bool child) => child ? ChildPatrolDenoise : PatrolDenoise;
+
+    public bool PpOcrV6Migrated { get; init; }
+
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
 
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
-        GameBindings.Defaults());
+        GameBindings.Defaults()) { PpOcrV6Migrated = true };
 
     public Settings Normalize()
     {

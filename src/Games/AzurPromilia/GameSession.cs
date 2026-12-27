@@ -64,7 +64,7 @@ public sealed partial class GameSession : IDisposable
         if (!Settings.TravelSprint || now < _nextTravelSprint || !movement.SprintReady ||
             scene.Page != "ap.world" || scene.Overlay != null || scene.InCombat || WatchingStation ||
             ReturningFromMob || scene.Flying != (target.Travel == Travel.Air) ||
-            !rotation.SprintWindow(now, scene.Flying, here, movement.Speed)) return;
+            !rotation.SprintWindow(now, scene.Flying)) return;
 
         run.Send(new(InputKind.Tap, Settings.Bindings["sprint"], 80, ForegroundOnly: true));
         _nextTravelSprint = now + 6000;
@@ -111,10 +111,10 @@ public sealed partial class GameSession : IDisposable
     private long? _landingConfirmed;
     private byte[]? _landingHealth;
 
-    public void EnablePatrolSurvey(KiboMap? catalog)
+    public void EnablePatrolSurvey(KiboMap? catalog, bool denoiseMini = false)
     {
         _patrolling = true;
-        Scanner?.EnablePatrolSurvey(catalog);
+        Scanner?.EnablePatrolSurvey(catalog, denoiseMini);
     }
 
     internal void PatrolLanded(long now)
@@ -229,6 +229,7 @@ public sealed partial class GameSession : IDisposable
         _mapResult = CurrentMap = null;
         ClearBossEvidence();
         _party = default;
+        _vision.Revival.Reset();
         _wipeUntil = _reviveUntil = 0;
         SpecialSeen = false;
         _mobClearedAt = null;
@@ -458,7 +459,7 @@ public sealed partial class GameSession : IDisposable
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard).ConfigureAwait(false);
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         bool inTransit = position?.InTransit == true;
@@ -470,6 +471,7 @@ public sealed partial class GameSession : IDisposable
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return null;
         if ((waitingPin || readingPin && now - _waitUntil < 1050) && scene is { Page: "ap.unknown", Overlay: null }) return null;
+        if (_fight) run.ContinuousScanMeters = scene.Flying ? 0 : SiteCoverage.WalkingMeters;
         _previousPage = scene.Page;
         bool briefUnknown = CloudDelay != null && frame.Source == CaptureMode.Cloud && position?.Teleport == null && !fighting &&
             scene is { Page: "ap.unknown", Overlay: null, InCombat: false, Transition: false } && !scene.Hits.ContainsKey("danger");
@@ -552,6 +554,11 @@ public sealed partial class GameSession : IDisposable
             }
             return null;
         }
+        // Defeat can hide every HUD element at once. Never require a boss bar, prior wipe
+        // sample or an active station to handle the confirmed game dialog.
+        if (_fight && (scene.Overlay == "ap.revive" || _reviveClicks > 0) &&
+            WatchParty(frame, scene, run, cancel, scene is { Page: "ap.world", Overlay: null, MiniMap: not null } &&
+                BossBar.SkillHudVisible(frame), false)) return null;
         if (FarmScan?.Invoke(frame, scene, run) == true) return null;
         if ((fighting || checkParty && !ReturningFromMob) && WatchParty(frame, scene, run, cancel,
             scene is { Page: "ap.world", Overlay: null, MiniMap: not null, Mounted: false } &&

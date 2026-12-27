@@ -431,10 +431,14 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
     private DiscoveryArchive? _archive;
     // Only Plugins/Patrol opts in. Exploration, farms and battle alerts keep their own behaviour.
     private KiboSite[]? _patrolSites;
+    private bool _denoiseMini;
     private int _segment;
 
-    internal void EnablePatrolSurvey(KiboMap? catalog) =>
+    internal void EnablePatrolSurvey(KiboMap? catalog, bool denoiseMini)
+    {
         _patrolSites = catalog?.MapId == atlas.Id ? catalog.Sites : [];
+        _denoiseMini = denoiseMini;
+    }
     private DateTime _day;
     private Task _review = Task.CompletedTask;
     public IconHit[] LastHits { get; private set; } = [];
@@ -455,7 +459,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
     private DiscoveryVision? OpenVision(RunContext run)
     {
         if (Disabled) return null;
-        _vision ??= DiscoveryVision.Open(modelRoot);
+        _vision ??= DiscoveryVision.Open(modelRoot, denoiseMini: _denoiseMini);
         if (_vision == null)
         {
             Disabled = true;
@@ -561,7 +565,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
                     vision.WorldBoxes?.Count(b => b.Kind == DiscoveryVision.Special), _survey.Approved);
                 foreach (var hint in patrol.Add(sample))
                     run.Journal.RecordDiscovery(KiboResources.Origin(run.Id), hint.Kind, hint.Position, atlas.Id,
-                        hint.Detail, hint.Quality, hint.Proof, hint.Time, hint.Kind, refreshPreview: hint.RefreshPreview);
+                        hint.Detail, hint.Quality, hint.Proof, now, hint.Kind);
             }
             else
                 foreach (var fix in fixes)

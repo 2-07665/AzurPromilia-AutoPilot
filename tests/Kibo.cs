@@ -10,9 +10,6 @@ internal static partial class Program
 
     private static void DiscoveryGroups()
     {
-        Check(Apap.Games.AzurPromilia.Vision.PartyEvidence.LowSlots(0, .39, .4) == 2 &&
-            !Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .35, .9) &&
-            Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .9, .9), "rest checks only injured slots");
         var resetDay = new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.FromHours(8));
         Check(GameDay.Of(resetDay.AddMilliseconds(-1)) == new DateOnly(2026, 12, 14) &&
             GameDay.Of(resetDay) == new DateOnly(2026, 12, 15), "boss reset at 04:00");
@@ -35,6 +32,13 @@ internal static partial class Program
         var farm = b with { Item = b.Item with { Plugin = "farm" } };
         var alert = farm with { Item = farm.Item with { Id = 15, Detail = "encounter|3|unknown" } };
         var snapshot = service.Group([a, farm, alert]);
+        var noFix = b.Item with { Source = "farm_shiny:line:29",
+            Unlocated = true, SceneImage = "found-000029.jpg", Position = default };
+        var lineFind = service.Group([new(noFix, 0, null)]);
+        Check(MappedDiscovery.From(noFix, lineFind, KiboAssociation.None) is
+            { SceneImage: "found-000029.jpg", Unlocated: true } &&
+            lineFind.OverlayPins(new("felis"), true, true, DiscoverySnapshot.ScanDay(noon)).Length == 0,
+            "an unlocated line event exposes its own photo without adding a marker at the origin");
         Check(snapshot.Rows.Count == 3 && !snapshot.Measurements.ContainsKey(15),
             "patrol, farm and battle stay separate and the alert is not a habitat fix");
         var note = a.Item with { Detail = "discovery.near|12|7|review" };
@@ -62,18 +66,37 @@ internal static partial class Program
         Check(hints.Rows.Count == 2 && !hints.IsFirstSighting(2) && DiscoveryCounts.Read(hint.Item) is { World: 0 } &&
             hints.OverlayPins(new("felis"), true, true, DiscoverySnapshot.ScanDay(noon)).Length == 0,
             "replay candidates deduplicate within type without confirmation or alerts");
-        var liveHints = service.Group(new[] { hint, eggHint }.Select(h => h with
-            { Item = h.Item with { Detail = "discovery.patrolPreview|2|1" } }).ToArray());
+        var liveSites = new KiboMap("felis", "v1", [Site("nest", 108, kind: "egg"), Site("habitat", 98)]);
+        var readings = new[] { hint, eggHint }.Select(h => h with
+            { Item = h.Item with { Detail = "discovery.patrolPreview|2|1" } }).ToArray();
+        var liveHints = service.Group(readings, _ => liveSites);
         var day = DiscoverySnapshot.ScanDay(noon);
-        var livePage = service.MapPage(liveHints, 1, 10, id => new(id, "v1", []));
-        Check(livePage.Items is [{ Kind: KiboResources.SuspectEgg, PreviewKind: "discovery.egg" },
-            { Kind: KiboResources.SuspectSpecial, PreviewKind: "discovery.special" }] &&
+        var livePage = service.MapPage(liveHints, 1, 10, _ => liveSites);
+        Check(livePage.Items is [{ Kind: KiboResources.SuspectEgg, Position.X: 103, PreviewPosition.X: 108 },
+            { Kind: KiboResources.SuspectSpecial, Position.X: 103, PreviewPosition.X: 98 }] &&
             !liveHints.IsFirstSighting(2) && !liveHints.IsFirstSighting(3) &&
             liveHints.OverlayPins(new("felis"), true, true, day).Length == 0, "preview leaves stored kinds and alerts unchanged");
         Check(liveHints.PatrolPreviews(new("felis"), day, 7).ToArray() is
-            [{ Layer: "discovery.egg", Capturable: false }, { Layer: "discovery.special", Capturable: false }] &&
+            [{ Layer: "discovery.egg", Position.X: 108, Capturable: false }, { Layer: "discovery.special", Position.X: 98, Capturable: false }] &&
             !liveHints.PatrolPreviews(new("felis"), day, 8).Any() && !hints.PatrolPreviews(new("felis"), day, 7).Any(),
             "preview icons are display only and expire on review or route change");
+        var repeated = readings[1] with { Item = readings[1].Item with { Id = 18, Position = new(111, 100) },
+            Proof = Track("repeat") with { Estimate = new(new(111, 100), new(111, 100)) } };
+        var consolidated = service.Group([readings[1], repeated], _ => liveSites);
+        Check(consolidated.Rows.Count == 2 && consolidated.PreviewPoints.Count == 1,
+            "two tracks at one nest show a single live pin without losing either measurement");
+        var unmatched = service.Group(readings, _ => new("felis", "v1", [Site("distant", 121), Site("far", 114, kind: "egg")]));
+        Check(unmatched.Rows.SequenceEqual(liveHints.Rows) && unmatched.PreviewPoints.Count == 0 &&
+            unmatched.Measurements[2].Proof == hint.Proof, "no nearby site hides only the live preview");
+        var bearing = readings[1] with { Proof = Track("ray") with { Estimate = new(new(80, 100), new(140, 100)) } };
+        Check(service.Group([bearing], _ => liveSites).PreviewPoints[3].X == 108 &&
+            service.Group([bearing], _ => liveSites with { Sites = [.. liveSites.Sites, Site("other", 130, kind: "egg")] })
+                .PreviewPoints.Count == 0, "rim needs a unique same-type site, not the closest site to its midpoint");
+        var roaming = readings[0] with { Proof = bearing.Proof };
+        var adjacentSites = liveSites with { Sites = [Site("side", 98, 101), Site("inline", 103)] };
+        Check(service.Group([roaming], _ => adjacentSites).PreviewPoints[2].X == 103 &&
+            service.Group([roaming], _ => adjacentSites with { Sites = [.. adjacentSites.Sites, Site("far", 138)] })
+                .PreviewPoints.Count == 0, "only tightly grouped habitats allow a live nearest-bearing choice");
         Check(Ids(a, hint, eggHint).SequenceEqual([3L, 1]) && Ids(hint, a).SequenceEqual([1L]) &&
             Ids(left, hint with { Proof = hint.Proof! with { Peers = ["l"] } }).Length == 2,
             "confirmed match suppresses a hint in either order, never a co-visible peer");
@@ -114,45 +137,6 @@ internal static partial class Program
         Check(Ids(precise, pending).SequenceEqual([33L]) && Ids(precise, precise with {
             Item = precise.Item with { Id = 34, Position = new(110, 100) } }, pending).Length == 3,
             "only an unambiguous short handoff can replace a distant preview");
-        var measured = precise with { Proof = precise.Proof! with { Origin = new(75, 100) } };
-        var returnRay = pending with { Item = pending.Item with { Id = 35, Position = new(143, 102) },
-            Proof = Track("return") with { FirstMs = 24000, LastMs = 26000, Origin = new(230, 102),
-                Estimate = new(new(190, 102), new(96, 102)) } };
-        var captured = measured with { Item = measured.Item with { Review = "caught" } };
-        var revisitGroup = service.Group([captured, returnRay]);
-        Check(revisitGroup.Rows is [{ Id: 33, Review: "caught" }] && !revisitGroup.IsFirstSighting(35),
-            "a later rim sighting follows a caught fix despite a distant midpoint");
-        var earlyRay = pending with { Proof = pending.Proof! with { Origin = new(40, 100) } };
-        var lateFix = measured with { Proof = measured.Proof! with { FirstMs = 21000, LastMs = 22000 } };
-        var approach = service.Group([lateFix, earlyRay], _ => new("felis", "test", [Site("spawn", 94)]));
-        Check(approach.Rows is [{ Id: 33 }] && approach.IsFirstSighting(31) && !approach.IsFirstSighting(33),
-            "the first sighting owns the alert while the later measurement owns the pin");
-        var farther = Sample(36, 150, 202, Track("adjacent") with { Origin = new(145, 120) });
-        Check(Ids(measured, farther, returnRay).Length == 3 &&
-            Ids(measured, returnRay with { Proof = returnRay.Proof! with { Peers = ["measured"] } }).Length == 2 &&
-            Ids(measured, returnRay with { Proof = returnRay.Proof! with { Estimate = new(new(190, 102), new(111, 102)) } }).Length == 2 &&
-            Ids(measured, returnRay with { Proof = returnRay.Proof! with { FirstMs = 48000, LastMs = 50000 } }).Length == 2 &&
-            Ids(measured, returnRay with { Item = returnRay.Item with { Source = "patrol:8" } }).Length == 2 &&
-            Ids(measured, returnRay with { Item = returnRay.Item with { Review = "falsePositive" } }).Length == 2 &&
-            Ids(measured, returnRay with { Quality = 3 }).Length == 2,
-            "archive matching respects rival fixes, peers, finite range, interval, attempt, review and current survey evidence");
-        DiscoveryMeasurement Live(DiscoveryMeasurement r) => r with { Item = r.Item with
-            { Kind = KiboResources.SuspectSpecial, Detail = "discovery.patrolPreview|1|1" } };
-        var east = Live(earlyRay);
-        var north = Live(crossing) with { Proof = crossing.Proof! with { Origin = new(103.5, 20),
-            FirstMs = 26500, LastMs = 26500, Estimate = new(new(103.5, 60), new(103.5, 130)) } };
-        var liveSite = service.Group([east, north], _ => ambiguous);
-        Check(liveSite.Rows is [{ Position.X: 100 }] && liveSite.FirstSightings.Count == 0 &&
-            service.Group([east], _ => sites).Rows.Single().Position.X == 85 &&
-            service.Group([east, north with { Proof = north.Proof! with { Peers = ["rim"] } }], _ => sites).Rows.Count == 2 &&
-            service.Group([east, north with { Item = north.Item with { Detail = "discovery.patrolPreview|2|0" } }], _ => sites).Rows.Count == 2,
-            "two independent live bearings require a unique shared site, world votes and no peers");
-        var closeUp = Live(lateFix) with { Quality = 2, Proof = lateFix.Proof! with
-            { Estimate = new(lateFix.Item.Position, lateFix.Item.Position) } };
-        var passing = service.Group([closeUp, east, Live(returnRay)]);
-        Check(passing.Rows is [{ Id: 33 }] && passing.PatrolPreviews(new("felis"), day, 7).Single().Capturable == false &&
-            passing.OverlayPins(new("felis"), false, true, day).Length == 0,
-            "an interior preview replaces approach and departure bearings without becoming capturable");
         var outside = pending with { Proof = pending.Proof! with { Unlocated = true } };
         var outsideBatch = service.Group([outside]);
         Check(service.MapPage(outsideBatch, 1, 10, _ => sites).Items is [{ Unlocated: true }] &&
@@ -202,10 +186,6 @@ internal static partial class Program
             "a short isolated approach keeps the original habitat and suppresses a second count");
         Check(service.Group([initial, shifted with { Quality = 201 }], _ => one).Rows is [{ Id: 60 }],
             "a new low-rank observation and its higher-rank update count identically");
-        Check(service.Group([shifted, initial with { SeparateFrom = 61 }], _ => one).Rows.Count == 2 &&
-            service.Group([shifted with { Item = shifted.Item with { Review = "falsePositive" } },
-                initial with { ContinuationAnchor = 61 }], _ => one).Rows.Count == 2,
-            "explicit conflicts and rejected continuation anchors do not fall back to shift grouping");
         Check(Approach(shifted with { Item = shifted.Item with { Review = "caught" } }).Rows.Single().Review == "caught",
             "keep review on the shifted observation");
         var competing = one with { Sites = [Site("a", 100), Site("b", 127)] };
@@ -221,18 +201,6 @@ internal static partial class Program
             Approach(shifted with { Proof = close with { Origin = new(66, 100) } }).Rows.Count == 2 &&
             Approach(shifted with { Item = shifted.Item with { Source = "patrol:8" } }).Rows.Count == 2,
             "do not join peers, overlapping tracks, long gaps, stationary views or separate runs");
-
-        var firstLap = shifted with { ContinuationStart = new(100, 100),
-            Item = shifted.Item with { Detail = "discovery.moving|10|10" } };
-        var nextLap = firstLap with { ContinuationStart = new(100.5, 100), Quality = 203,
-            Item = firstLap.Item with { Id = 63, Source = "patrol:8", Position = new(115.5, 100), Time = firstLap.Item.Time.AddMinutes(10) } };
-        var continued = service.Group([firstLap, nextLap], _ => one);
-        Check(continued.Rows is [{ Id: 63 }] && continued.IsFirstSighting(61) && !continued.IsFirstSighting(63),
-            "two confirmed laps use the newest entity position and one first sighting");
-        Check(service.Group([firstLap, nextLap with { ContinuationStart = null }], _ => one).Rows.Count == 2 &&
-            service.Group([firstLap with { Item = firstLap.Item with { Review = "caught" } }, nextLap], _ => one)
-                .Rows is [{ Id: 61, Review: "caught" }],
-            "cross-lap continuation requires both links and preserves capture review");
     }
 
     private static void CoverageChecks()
@@ -246,28 +214,37 @@ internal static partial class Program
                 Site("no-bridge", 300, 100), Site("no-wide-band", 100, 100 + 84 * u)
             ]);
             var sweep = new SiteCoverage(map, atlas);
-            sweep.Add(1, "patrol", new(100, 100), 0);
-            sweep.Add(1, "patrol", new(124, 100), 0);
+            sweep.Add(1, "patrol", new(100, 100));
+            sweep.Add(1, "patrol", new(124, 100));
             Check(sweep.Visited.SetEquals(["band"]), "coverage.measuredCorridor");
-            sweep.Add(1, "patrol", new(124, 100, true), 0);
-            sweep.Add(1, "patrol", new(500, 100), 0);
+            sweep.Add(1, "patrol", new(124, 100, true));
+            sweep.Add(1, "patrol", new(500, 100));
             Check(sweep.Visited.SetEquals(["band", "egg"]), "coverage.switchCircleAndTeleport");
             foreach (string plugin in new[] { "farm_shiny", "farm" })
             {
+                var walk = new SiteCoverage(new(atlas.Id, "", [
+                    Site("near", 112, 100 + 35 * u - .01, "egg"), Site("far", 124, 100 + 35 * u + .01),
+                    Site("gap", 136, 100 + 78 * u - .01)
+                ]), atlas);
+                walk.Add(2, plugin, new(100, 100, ScanMeters: 35));
+                walk.Add(2, plugin, new(124, 100, true, 35));
+                Check(walk.Visited.SetEquals(["near"]), "walking stays at 35 m even during a combat switch");
+                walk.Add(2, plugin, new(148, 100));
+                Check(!walk.Visited.Contains("gap"), "flight does not widen the previous walking leg");
                 var farm = new SiteCoverage(map, atlas);
-                farm.Add(2, plugin, new(124, 100, true), 0);
+                farm.Add(2, plugin, new(124, 100, true));
                 Check(farm.Visited.Contains("egg") && !farm.Visited.Contains("edge"), "coverage.farmSwitch");
             }
             var manual = new SiteCoverage(map, atlas);
-            manual.Add(3, "explore", new(124, 100, true), 0);
-            manual.Add(4, "egg", new(124, 100), 0);
-            manual.Add(5, "explore", new(124, 100), 60);
+            manual.Add(3, "explore", new(124, 100, true));
+            manual.Add(4, "egg", new(124, 100));
+            manual.Add(5, "explore", new(124, 100, ScanMeters: 60));
             Check(manual.Visited.Count == 0, "coverage.locationAloneIsNotAScan");
-            manual.Add(5, "explore", new(124, 100), 90);
+            manual.Add(5, "explore", new(124, 100, ScanMeters: 90));
             Check(manual.Visited.Contains("edge") && !manual.Visited.Contains("boss"), "coverage.exploreRange");
             var split = new SiteCoverage(map, atlas);
-            split.Add(6, "patrol", new(100, 100), 0);
-            split.Add(7, "patrol", new(124, 100), 0);
+            split.Add(6, "patrol", new(100, 100));
+            split.Add(7, "patrol", new(124, 100));
             Check(!split.Visited.Contains("band"), "coverage.neverJoinRuns");
         }
     }

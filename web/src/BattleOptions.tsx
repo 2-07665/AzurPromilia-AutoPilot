@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { FarmOverrides, Route } from './model'
 import { t } from './text'
 import { Segments } from './ui'
-import { battleKeys } from './workflowPlan'
+import { battleKeys, skillRecovery } from './workflowPlan'
 import './farm.css'
 
 function tone(key: string) {
@@ -64,7 +64,7 @@ export function BattleFields({ preset, options, patch, option, children }: {
   const chosen = options.smart_mash_chars
   const selected = Array.isArray(chosen) ? [...new Set(chosen.map(Number).filter(n => slots.includes(n)))] : [1]
   const party = selected.length ? selected : [1]
-  const cooldowns = (options.skill_cooldowns ?? {}) as Record<number, Record<string, number>>
+  const recovery = skillRecovery(options.skill_cooldowns)
   const combo = Number(options.smart_mash_combo_char ?? 0)
   const comboKeys = readCombo(options.smart_mash_combo)
   function slotSelect(key: string, label: string) {
@@ -77,6 +77,7 @@ export function BattleFields({ preset, options, patch, option, children }: {
   function number(key: string, value: number, min: number, max: number, step = 1, slot?: number) {
     return <label key={key}>{slot ? key.toUpperCase() : t('farm.' + key)}
       <input type="number" key={String(value)} min={min} max={max} step={step} defaultValue={value}
+        aria-label={slot ? t('farm.slotNumber', { n: slot }) + ' ' + key.toUpperCase() : undefined}
         onBlur={e => {
           const input = e.currentTarget
           const n = input.valueAsNumber
@@ -84,7 +85,7 @@ export function BattleFields({ preset, options, patch, option, children }: {
           const next = Math.min(max, Math.max(min, step === 1 ? Math.round(n) : n))
           input.value = String(next)
           if (next === value) return
-          if (slot) option('skill_cooldowns', { ...cooldowns, [slot]: { ...cooldowns[slot], [key]: next } })
+          if (slot) option('skill_cooldowns', { ...recovery, [slot]: { ...recovery[slot], [key]: next } })
           else if (key === 'delay') patch({ delay: next })
           else option(key, next)
         }}/>
@@ -102,15 +103,6 @@ export function BattleFields({ preset, options, patch, option, children }: {
       </div>
       {preset.smart ? <small>{t('farm.simple')}</small> :
         <BattleAxis axis={preset.axis} onChange={axis => patch({axis})}/>}
-      {!preset.smart && <section className="axis-section">
-        <h3>{t('farm.slotTimes')}</h3>
-        <small>{t('farm.slotTimesHint')}</small>
-        {slots.map(i => <div key={i} className="farm-strip slot-times">
-          <span>{t('farm.slotNumber', { n: i })}</span>
-          {['q', 'e', 'r'].map(skill => number(skill,
-            Number(cooldowns[i]?.[skill] ?? 5), 0, 600, .1, i))}
-        </div>)}
-      </section>}
       {preset.smart && <section className="axis-section">
         <h3>{t('farm.rotation')}</h3>
         <div className="farm-options">
@@ -118,8 +110,13 @@ export function BattleFields({ preset, options, patch, option, children }: {
             <label key={i}><input type="checkbox" checked={party.includes(i)} disabled={party.length === 1 && party[0] === i}
               onChange={e => option('smart_mash_chars', e.target.checked ? [...party, i] : party.filter(v => v !== i))}/>{i}</label>)}</div>
           <div className="farm-strip">
-            {number('smart_mash_main_char', Number(options.smart_mash_main_char ?? 1), 1, 3)}
-            {number('smart_mash_main_s', Number(options.smart_mash_main_s ?? 24), 2, 600, .5)}
+            <label>{t('farm.smart_mash_main_char')}
+              <select value={Number(options.smart_mash_main_char ?? 1)}
+                onChange={e => option('smart_mash_main_char', Number(e.target.value))}>
+                {slots.map(i => <option key={i} value={i}>{i}</option>)}
+              </select>
+            </label>
+            {number('smart_mash_main_s', Number(options.smart_mash_main_s ?? 18), 2, 600, .5)}
             {number('smart_mash_sub_s', Number(options.smart_mash_sub_s ?? 5), 1, 600, .5)}
           </div>
           {slotSelect('smart_mash_combo_char', 'farm.comboSlot')}
@@ -132,6 +129,16 @@ export function BattleFields({ preset, options, patch, option, children }: {
           </>}
         </div>
       </section>}
+      <section className="axis-section axis-recovery">
+        <h3>{t('farm.slotTimes')}</h3>
+        <small>{t('farm.slotTimesHint')}</small>
+        <div className="slot-grid">{slots.map(i =>
+          <div key={i} className="farm-strip slot-times">
+            <span>{t('farm.slotNumber', { n: i })}</span>
+            {number('e', recovery[i].e, 0, 10, .1, i)}
+            {number('r', recovery[i].r, 0, 10, .1, i)}
+          </div>)}</div>
+      </section>
       <section className="axis-section axis-common">
         <h3>{t('farm.axisCommon')}</h3>
         <div className="farm-strip">
