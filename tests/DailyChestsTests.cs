@@ -355,57 +355,61 @@ internal static partial class Program
         Check(waitOffMount.Intent == ChestIntent.WaitNextFrame && waitOffMount.Note == "awaiting_dismount_visual_confirm",
             "waits for off-mount visual confirmation instead of double toggling T");
 
-        // Visual off-mount confirmed -> double-W body-snap for >75deg/initial turn -> opening skill E -> rapid light LMB -> single-W after small turn.
+        // Visual off-mount confirmed -> high-confidence mimic aligns front & taps W once before opening LMB, then weaves E and auto-aim LMB.
         var snapOffMount = snapStillMounted with { FrameSequence = 33, CapturedMs = 11200, MountHudVisible = false };
-        var faceSnap1 = policy.Step(ctx0 with { ElapsedSeconds = 1.2, HeadingDeg = 0, CameraDeg = 170 }, snapOffMount);
-        Check(faceSnap1.Intent == ChestIntent.NudgeWasd && faceSnap1.NudgeKey == "W",
-            "initial/170deg mimic combat sends first brief W tap to start turning body");
-
-        var snapFace2 = snapOffMount with { FrameSequence = 34, CapturedMs = 11320 };
-        var faceSnap2 = policy.Step(ctx0 with { ElapsedSeconds = 1.32, HeadingDeg = 85, CameraDeg = 170 }, snapFace2);
-        Check(faceSnap2.Intent == ChestIntent.NudgeWasd && faceSnap2.NudgeKey == "W",
-            "initial/170deg mimic combat sends second brief W tap to complete 180deg body turn");
-
-        var snapSkill = snapOffMount with { FrameSequence = 35, CapturedMs = 11440 };
-        var openSkill = policy.Step(ctx0 with { ElapsedSeconds = 1.44, HeadingDeg = 170, CameraDeg = 170 }, snapSkill);
-        Check(openSkill.Intent == ChestIntent.CastSkillE, "front-zone mimic casts opening skill E after double-W body snap");
+        var openFaceW = policy.Step(ctx0 with { ElapsedSeconds = 1.2, HeadingDeg = 0, CameraDeg = 170 }, snapOffMount);
+        Check(openFaceW is { Intent: ChestIntent.NudgeWasd, NudgeKey: "W", Note: "combat_opening_face_w" },
+            "confirmed high-confidence mimic taps W once to face forward before opening attack");
+        var openAttack = policy.Step(ctx0 with { ElapsedSeconds = 1.3, HeadingDeg = 0, CameraDeg = 170 }, snapOffMount with { FrameSequence = 34, CapturedMs = 11300 });
+        Check(openAttack.Intent == ChestIntent.AttackLmb && openAttack.AttackBurstSeconds <= 0.12,
+            "after opening align+W, mimic opens with light LMB attack");
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 1.45 }, snapOffMount with { FrameSequence = 35, CapturedMs = 11450 }).Intent == ChestIntent.CastSkillE,
+            "mimic combat weaves skill E right after opening LMB");
 
         var closeUpMimic = mimicBox with { CenterY = 0.65 };
         var snapCloseUp = snapOffMount with { FrameSequence = 36, CapturedMs = 11600, BestMimic = closeUpMimic };
-        var attack = policy.Step(ctx0 with { ElapsedSeconds = 1.6, HeadingDeg = 170, CameraDeg = 170 }, snapCloseUp);
-        Check(attack.Intent == ChestIntent.AttackLmb && attack.AttackBurstSeconds <= 0.12,
-            "close-up mimic (CenterY=0.65) receives rapid light LMB attack instead of turning endlessly");
+        var attack = policy.Step(ctx0 with { ElapsedSeconds = 1.6 }, snapCloseUp);
+        Check(attack.Intent == ChestIntent.AttackLmb && attack.AttackBurstSeconds <= 0.12, "close-up mimic receives rapid light LMB attack");
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 1.75 }, snapOffMount with { FrameSequence = 37, CapturedMs = 11750, BestMimic = closeUpMimic with { CenterX = 0.85 } }).Intent == ChestIntent.AttackLmb,
+            "off-center mimic in view continues auto-aim LMB without stopping to turn after opening align");
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 1.90 }, snapOffMount with { FrameSequence = 38, CapturedMs = 11900, BestMimic = closeUpMimic with { CenterX = 0.50, CenterY = 0.78 } }).Intent == ChestIntent.AttackLmb,
+            "mimic behind character back but still visible continues auto-aim LMB");
 
-        // Small camera tracking turn (<=75deg) sends only 1 brief W tap before resuming attacks.
-        var offRightMimic = closeUpMimic with { CenterX = 0.85 };
-        var snapTurn = snapOffMount with { FrameSequence = 37, CapturedMs = 11750, BestMimic = offRightMimic };
-        Check(policy.Step(ctx0 with { ElapsedSeconds = 1.75, HeadingDeg = 170, CameraDeg = 185 }, snapTurn).Intent == ChestIntent.TurnYaw,
-            "off-center mimic triggers visual TurnYaw");
-        var snapRecentered = snapOffMount with { FrameSequence = 38, CapturedMs = 11900, BestMimic = closeUpMimic };
-        var reface = policy.Step(ctx0 with { ElapsedSeconds = 1.9, HeadingDeg = 170, CameraDeg = 195 }, snapRecentered);
-        Check(reface.Intent == ChestIntent.NudgeWasd && reface.NudgeKey == "W",
-            "re-centering camera after small TurnYaw triggers 1 brief W body-facing snap");
-        var snapResumeAttack = snapOffMount with { FrameSequence = 39, CapturedMs = 12020, BestMimic = closeUpMimic };
-        Check(policy.Step(ctx0 with { ElapsedSeconds = 2.02, HeadingDeg = 195, CameraDeg = 195 }, snapResumeAttack).Intent == ChestIntent.AttackLmb,
-            "after single W snap from small turn, combat immediately resumes LMB attack");
-
-        var snapFlicker = snapCloseUp with { FrameSequence = 40, CapturedMs = 12150, BestMimic = null, EnemyHpBars = [] };
-        var flickerAttack = policy.Step(ctx0 with { ElapsedSeconds = 2.15 }, snapFlicker);
-        Check(flickerAttack.Intent == ChestIntent.AttackLmb, "brief visual flicker continues light LMB combo");
-
-        // Mimic slipping behind character's back (CenterY > 0.68) triggers turn-around instead of walking further past it.
-        var behindBackMimic = closeUpMimic with { CenterX = 0.50, CenterY = 0.78 };
-        var snapBehind = snapOffMount with { FrameSequence = 41, CapturedMs = 12220, BestMimic = behindBackMimic };
-        var flip = policy.Step(ctx0 with { ElapsedSeconds = 2.22 }, snapBehind);
-        Check(flip.Intent == ChestIntent.TurnYaw && flip.Note == "turn_around_mimic_behind_back",
-            "mimic behind character back (CenterY=0.78) triggers turn-around instead of attacking forward");
-
-        // Essence payout finishes mimic chest.
-        var essence = new RewardEvidence(RewardKind.Essence, EssenceCount: 1, ConfirmedAtMs: 12250, EvidenceSource: "4k");
-        var snapMimicDone = snapOffMount with { FrameSequence = 42, CapturedMs = 12300, Reward = essence };
-        var mimicWin = policy.Step(ctx0 with { ElapsedSeconds = 2.3 }, snapMimicDone);
+        // Brief visual flicker continues LMB; extended sight loss visually searches; essence finishes mimic chest.
+        var snapFlicker = snapCloseUp with { FrameSequence = 39, CapturedMs = 12100, BestMimic = null, EnemyHpBars = [] };
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 2.1 }, snapFlicker).Intent == ChestIntent.AttackLmb, "brief visual flicker continues light LMB combo");
+        var searchTurn = policy.Step(ctx0 with { ElapsedSeconds = 2.7 }, snapFlicker with { FrameSequence = 40, CapturedMs = 12700 });
+        Check(searchTurn.Intent == ChestIntent.TurnYaw && searchTurn.Note == "combat_search_turn", "extended sight loss triggers visual search turn");
+        var essence = new RewardEvidence(RewardKind.Essence, EssenceCount: 1, ConfirmedAtMs: 12800, EvidenceSource: "4k");
+        var mimicWin = policy.Step(ctx0 with { ElapsedSeconds = 2.85 }, snapOffMount with { FrameSequence = 41, CapturedMs = 12850, Reward = essence });
         Check(mimicWin.Intent == ChestIntent.Finish && mimicWin.Outcome is { Status: ChestOutcomeStatus.CollectedMimic, MimicTriggered: true },
             "essence reward finishes mimic chest");
+
+        // Sustained sight loss (>= 8s) without reward aborts combat cleanly to fly to next chest.
+        policy.Begin(spec, 20000);
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 0.1 }, snapAtF with { FrameSequence = 50, CapturedMs = 20100 }).Intent == ChestIntent.PressF &&
+              policy.Step(ctx0 with { ElapsedSeconds = 0.6 }, snapMimicMounted with { FrameSequence = 51, CapturedMs = 20600 }).Intent == ChestIntent.DismountT &&
+              policy.Step(ctx0 with { ElapsedSeconds = 1.0 }, snapOffMount with { FrameSequence = 52, CapturedMs = 21000 }).Note == "combat_opening_face_w" &&
+              policy.Step(ctx0 with { ElapsedSeconds = 1.1 }, snapOffMount with { FrameSequence = 53, CapturedMs = 21100 }).Intent == ChestIntent.AttackLmb &&
+              policy.Step(ctx0 with { ElapsedSeconds = 1.8 }, snapFlicker with { FrameSequence = 54, CapturedMs = 21800 }).Intent == ChestIntent.TurnYaw,
+            "lost-target flow enters visual search after opening attack");
+        var lostAbort = policy.Step(ctx0 with { ElapsedSeconds = 9.9 }, snapFlicker with { FrameSequence = 55, CapturedMs = 29900 });
+        Check(lostAbort.Intent == ChestIntent.Finish && lostAbort.Outcome?.Reason == "combat_target_lost_timeout",
+            "sustained 8s mimic sight loss aborts combat cleanly to fly to next chest");
+
+        // Post-F >= 3s without reward scans 360deg to catch off-screen/edge mimics and pauses on first hit to confirm pair.
+        policy.Begin(spec, 30000);
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 0.1 }, snapAtF with { FrameSequence = 60, CapturedMs = 30100, MountHudVisible = false }).Intent == ChestIntent.PressF &&
+              policy.Step(ctx0 with { ElapsedSeconds = 0.5 }, snapFlicker with { FrameSequence = 61, CapturedMs = 30500, MountHudVisible = false }).Intent == ChestIntent.WaitNextFrame,
+            "post-F waits calmly before 3s scan threshold");
+        var scanTurn = policy.Step(ctx0 with { ElapsedSeconds = 3.6 }, snapFlicker with { FrameSequence = 62, CapturedMs = 33600, MountHudVisible = false });
+        Check(scanTurn.Intent == ChestIntent.TurnYaw && scanTurn.Note == "await_reward_search_mimic",
+            "post-F >= 3s without reward starts 360deg mimic scan");
+        var edgeMimicSnap = snapOffMount with { FrameSequence = 63, CapturedMs = 33950, EnemyHpBars = [] };
+        Check(policy.Step(ctx0 with { ElapsedSeconds = 3.95 }, edgeMimicSnap).Note == "await_reward_confirming_mimic" &&
+              policy.Step(ctx0 with { ElapsedSeconds = 4.15 }, edgeMimicSnap with { FrameSequence = 64, CapturedMs = 34150 }).Note == "combat_opening_face_w" &&
+              policy.Step(ctx0 with { ElapsedSeconds = 4.30 }, edgeMimicSnap with { FrameSequence = 65, CapturedMs = 34300 }).Intent == ChestIntent.AttackLmb,
+            "first mimic hit during post-F scan confirms 2-frame pair, faces W once, and opens combat");
 
         var defaultPolicyCfg = new ChestCheckpointPolicyConfig();
         var defaultPlannerOpts = new ChestPlannerOptions();

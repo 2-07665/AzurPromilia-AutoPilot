@@ -124,7 +124,7 @@ function readDraft(): Draft {
 }
 
 export default function DailyChestsWorkspace() {
-  const { home, enqueue, go, start, starting } = useWorkspace()
+  const { home, enqueue, go, start, starting, saveSettings, savingSettings } = useWorkspace()
   const active = useTaskActive()
   const running = useRunningPlugin() === 'daily-chests'
   const runId = useRunId()
@@ -214,7 +214,15 @@ export default function DailyChestsWorkspace() {
     {photos.preview}
     <aside className="inspector patrol-panel">
       <div className="patrol-top">
-        <div className="caption"><h2>{t('task.dailyChests')}</h2></div>
+        <div className="caption">
+          <h2>{t('task.dailyChests')}</h2>
+          <Switch label={t('dailyChests.captureViews')}
+            checked={home?.settings.dailyChestsCaptureViews ?? true}
+            disabled={locked || savingSettings || !home}
+            onChange={dailyChestsCaptureViews => {
+              if (home) void run(() => saveSettings({ ...home.settings, dailyChestsCaptureViews }))
+            }} />
+        </div>
         <div className="segments patrol-maps" aria-label={t('atlas.title')}>
           {atlases.map(a => <button key={a.id} aria-pressed={a.id === atlas?.id}
             onClick={() => changeMap(a.id)}>

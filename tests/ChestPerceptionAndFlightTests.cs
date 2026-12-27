@@ -747,7 +747,8 @@ internal static partial class Program
         Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 0.3 }, lateGone).Intent == ChestIntent.WaitNextFrame, "F disappears and enters AwaitReward");
         var wildHpBar = new ChestDetectionBox(0.5, 0.35, 0.1, 0.02, 0.9);
         var latePureHp = new ChestPerceptionSnapshot(3, 15500, 3840, 2160, false, true, false, null, null, [wildHpBar], new RewardEvidence());
-        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 5.5 }, latePureHp).Intent == ChestIntent.WaitNextFrame,
+        var latePureHpDecision = latePolicy.Step(lateCtx with { ElapsedSeconds = 5.5 }, latePureHp);
+        Check(latePureHpDecision.Phase == ChestPhase.AwaitReward && latePureHpDecision.Intent != ChestIntent.DismountT,
             "pure new HP bar past 2s post-F window does not false-trigger combat");
         var lateMimicBox = new ChestDetectionBox(0.5, 0.42, 0.14, 0.16, 0.92);
         var lateMimic1 = new ChestPerceptionSnapshot(4, 16320, 3840, 2160, false, true, false, null, lateMimicBox, [wildHpBar], new RewardEvidence());

@@ -145,6 +145,7 @@ export type Settings = {
   launcherExe: string
   sessionClean: boolean
   sessionPads?: boolean
+  dailyChestsCaptureViews?: boolean
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
