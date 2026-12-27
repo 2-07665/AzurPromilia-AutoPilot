@@ -26,6 +26,9 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
     DiscoverySpan? Estimate = null)
 {
     public string[]? Aliases { get; init; }
+    // Carry the other original circle centres into the later map-wide review.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorldPoint[]? OverlapPoints { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SceneImage { get; init; }
     // A second proximity-only pass must not erase an unmatched icon from a counted frame.

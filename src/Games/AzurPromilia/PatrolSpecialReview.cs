@@ -8,6 +8,7 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
 {
     private const string Special = "discovery.special";
     private const double ObserveMeters = 70, VisibleAfterSightingMeters = 100, BearingMeters = 7, RoamMeters = 12;
+    private const double MaxDiameterMeters = 30, DirectMeters = 6;
     private readonly Dictionary<(string Source, int Segment, string Track), long> _firstSeen = [];
     private readonly List<Sight> _sights = [];
     private readonly record struct Sight(string Source, double Scale, PatrolSample Frame);
@@ -72,10 +73,10 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
     private bool Single(Target a, List<Target> group)
     {
         var b = group[0];
-        int votes = 0, contact = 0;
+        int contact = 0;
+        var votes = new List<Sight>();
         var images = new HashSet<string>();
-        bool moved = false, sawA = false, sawB = false;
-        WorldPoint first = default;
+        bool sawA = false, sawB = false;
         foreach (var sight in _sights)
         {
             var frame = sight.Frame;
@@ -83,13 +84,14 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             PatrolMark? single = null;
             foreach (var mark in frame.Marks)
             {
-                double tolerance = mark.Direct ? 6 : BearingMeters;
-                if (mark.Kind != Special || !Supports(sight, mark, a.Point, tolerance) &&
+                if (mark.Kind != Special || !Reliable(frame, mark)) continue;
+                double tolerance = mark.Direct ? DirectMeters : BearingMeters;
+                if (!Supports(sight, mark, a.Point, tolerance) &&
                     !Supports(sight, mark, b.Point, tolerance)) continue;
                 if (single != null) return false;
                 single = mark;
             }
-            if (single == null || !Reliable(frame, single) || frame.WorldSpecials > frame.Specials) continue;
+            if (single == null || frame.WorldSpecials > frame.Specials) continue;
             bool ownA = a.Source == sight.Source && a.Owns(single.Track);
             bool ownB = group.Any(t => !t.Hint && t.Source == sight.Source && t.Owns(single.Track));
             if (!ownA && !ownB) continue;
@@ -97,10 +99,9 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             sawA |= ownA && single.Direct;
             sawB |= ownB && single.Direct;
             if (ownB && single.Direct && Supports(sight, single, a.Point, 3)) contact++;
-            if (votes++ == 0) first = frame.Position;
-            else moved |= atlas.DistanceMeters(first, frame.Position) >= 2;
+            votes.Add(sight);
         }
-        if (votes < 3 || !moved || !sawB || !sawA) return false;
+        if (!sawB || !sawA || !Consistent(votes, votes.Count)) return false;
         return !a.Hint || contact >= 3 ||
             group.Any(p => !p.Hint && atlas.DistanceMeters(a.Point, p.Point) <= 6);
     }
@@ -151,17 +152,68 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
         return continuous && count * 5 >= total * 4;
     }
 
+    // Restrict only spatial merges. A corrected bearing's display midpoint
+    // was never a measured position. Include earlier route groups on map review.
+    private static IEnumerable<WorldPoint> Centres(Target t) =>
+        (t.Proof.OverlapPoints ?? []).Prepend(t.Point);
+
+    private bool WithinDiameter(IEnumerable<WorldPoint> left, IEnumerable<WorldPoint> right) =>
+        left.All(a => right.All(b => atlas.DistanceMeters(a, b) <= MaxDiameterMeters));
+
+    // A lingering icon may point at a known target outside these circles.
+    // Track IDs take precedence over geometric guesses. Never use a frame
+    // containing only unassigned or unrelated icons as a vote for merging.
+    private int LocalCount(Sight sight, Target[] local, Dictionary<Target, WorldPoint[]> positions,
+        Dictionary<(string Source, string Track), Target> owners)
+    {
+        int count = 0;
+        foreach (var mark in sight.Frame.Marks)
+        {
+            if (mark.Kind != Special || !Reliable(sight.Frame, mark)) continue;
+            bool Matches(Target t) => positions[t].Any(p => Supports(sight, mark, p,
+                mark.Direct ? DirectMeters : BearingMeters));
+            if (owners.TryGetValue((sight.Source, mark.Track), out var owner))
+            {
+                if (local.Contains(owner) && Matches(owner)) count++;
+            }
+            else if (local.Any(Matches))
+            {
+                // A replayed icon with both local and remote explanations
+                // cannot establish a shortage in this frame.
+                if (positions.Keys.Any(t => !local.Contains(t) && Matches(t))) return 0;
+                count++;
+            }
+        }
+        return count;
+    }
+
     // Only simultaneous coverage counts. AB and BC on different stretches
     // cannot establish a limit for ABC. Include frames inside additional
     // circles when checking the peak for any subset.
-    private void ReviewOverlap(Target[] ranked, Dictionary<long, long> links,
-        HashSet<long> uncertain, CancellationToken cancel)
+    private void ReviewOverlap(Target[] ranked, Dictionary<long, long> links, HashSet<long> uncertain,
+        CancellationToken cancel, Dictionary<long, WorldPoint[]>? routePoints)
     {
         var candidates = ranked.Where(t => !links.ContainsKey(t.Id))
-            .OrderBy(t => t.Hint || uncertain.Contains(t.Id)).ToArray();
-        if (candidates.Length < 2) return;
-
+            .OrderBy(t => t.Hint || uncertain.Contains(t.Id)).ThenByDescending(t => t.Quality)
+            .ThenBy(t => t.Point.X).ThenBy(t => t.Point.Y).ToArray();
         var fragments = ranked.ToLookup(t => links.GetValueOrDefault(t.Id, t.Id));
+        var positions = new Dictionary<Target, WorldPoint[]>();
+        var owners = new Dictionary<(string, string), Target>();
+        void Register(Target owner, IEnumerable<Target> parts)
+        {
+            foreach (var p in parts)
+                foreach (string id in (p.Proof.Aliases ?? []).Append(p.Proof.Track))
+                    owners[(p.Source, id)] = owner;
+        }
+        var centres = new Dictionary<Target, List<WorldPoint>>();
+        foreach (var t in candidates)
+        {
+            var parts = fragments[t.Id].ToList();
+            centres[t] = parts.Where(p => p == t || p.Proof.FirstPoint != null || p.Proof.OverlapPoints != null)
+                .SelectMany(Centres).Distinct().ToList();
+            positions[t] = t.Quality >= 200 ? MeasuredPoints(parts) : [t.Point];
+            Register(t, parts);
+        }
         var frames = _sights.Where(s => s.Frame.Confidence >= .55 && (s.Frame.WorldSpecials ?? 0) <= s.Frame.Specials)
             .Select(s => (Sight: s, Inside: candidates.Where(t =>
                 atlas.DistanceMeters(s.Frame.Position, t.Point) <= ObserveMeters).ToArray()))
@@ -172,33 +224,45 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             cancel.ThrowIfCancellationRequested();
             var members = fragments[t.Id].ToList();
             var shared = frames.Where(v => v.Inside.Contains(t)).ToArray();
-            var circles = shared.Select(v => v.Inside.Where(kept.ContainsKey).ToArray())
+            var nearby = kept.Keys.Where(p => WithinDiameter(centres[t], centres[p])).ToHashSet();
+            var circles = shared.Select(v => v.Inside.Where(nearby.Contains).ToArray())
                 .Where(g => g.Length > 0).DistinctBy(g => string.Join(',', g.Select(p => p.Id)))
                 .OrderByDescending(g => g.Length);
             foreach (var group in circles)
             {
-                var common = shared.Where(v => group.All(v.Inside.Contains)).Select(v => v.Sight).ToArray();
-                // One extra icon in a single shared frame protects the extra
-                // individual, even if every other frame has a smaller count.
-                int peak = common.Max(s => s.Frame.Specials);
-                if (peak >= group.Length + 1) continue;
-                var images = new HashSet<string>();
-                var usable = common.Where(s => s.Frame.Marks.Any(m => m.Kind == Special && Reliable(s.Frame, m)) &&
-                    (s.Frame.Image is not { Length: > 0 } image || images.Add(image))).ToArray();
-                if (!Consistent(usable, usable.Length)) continue;
-
-                // Keep all original same-frame exclusions, including earlier
-                // fragments. Flatten every link to a surviving representative.
                 var anchor = group.Where(p => !members.Any(m => kept[p].Any(m.Separate)))
                     .MinBy(p => atlas.DistanceMeters(t.Point, p.Point));
                 if (anchor == null) continue;
+                Target[] local = [.. group, t];
+                var images = new HashSet<string>();
+                var usable = new List<Sight>();
+                int peak = 0;
+                foreach (var (sight, inside) in shared)
+                {
+                    if (!group.All(inside.Contains)) continue;
+                    int count = LocalCount(sight, local, positions, owners);
+                    if (count == 0) continue;
+                    peak = Math.Max(peak, count);
+                    if (peak >= local.Length) break;
+                    if (sight.Frame.Image is not { Length: > 0 } image || images.Add(image)) usable.Add(sight);
+                }
+                if (peak >= local.Length || !Consistent(usable, usable.Count)) continue;
+
                 foreach (var m in members) links[m.Id] = anchor.Id;
                 kept[anchor].AddRange(members);
+                centres[anchor].AddRange(centres[t]);
+                positions[anchor] = [.. positions[anchor], .. positions[t]];
+                Register(anchor, members);
+                positions.Remove(t);
                 uncertain.Remove(t.Id);
                 break;
             }
             if (!links.ContainsKey(t.Id)) kept[t] = members;
         }
+        if (routePoints != null)
+            foreach (var t in kept.Keys)
+                if (centres[t].Count > 1)
+                    routePoints[t.Id] = centres[t].Where(p => p != t.Point).Distinct().ToArray();
     }
 
     private void AssignBearings(List<List<Target>> groups, Target[] outer, Dictionary<long, long> links,
@@ -227,7 +291,7 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             }
             bool Projects(PatrolMark m, List<Target> g, double meters) =>
                 positions[g].Any(p => Supports(sight, m, p, meters));
-            PatrolSurvey.AssignUnique(remaining.Where(m => m.Direct), free, (m, g) => Projects(m, g, 6));
+            PatrolSurvey.AssignUnique(remaining.Where(m => m.Direct), free, (m, g) => Projects(m, g, DirectMeters));
             var assigned = PatrolSurvey.AssignUnique(remaining.Where(m => !m.Direct), free,
                 (m, g) => Projects(m, g, BearingMeters));
             foreach (var mark in remaining)
@@ -250,7 +314,8 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             var images = new HashSet<string>();
             var votes = observations.Where(v => v.Sight.Frame.Image is not { Length: > 0 } image || images.Add(image)).ToArray();
             var owners = votes.Where(v => v.Owner != null).GroupBy(v => v.Owner!)
-                .Where(g => supported.TryGetValue(g.Key, out var group) && !group.Any(t.Separate)).ToArray();
+                .Where(g => supported.TryGetValue(g.Key, out var group) && !group.Any(t.Separate) &&
+                    (t.Proof.OverlapPoints == null || WithinDiameter(Centres(t), group.SelectMany(Centres)))).ToArray();
             var match = owners.SingleOrDefault(g => Consistent(g.Select(v => v.Sight), votes.Length));
             if (match != null)
             {
@@ -261,7 +326,8 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
         }
     }
 
-    private Dictionary<long, long> Match(IEnumerable<Target> targets, HashSet<long> uncertain, CancellationToken cancel)
+    private Dictionary<long, long> Match(IEnumerable<Target> targets, HashSet<long> uncertain, CancellationToken cancel,
+        Dictionary<long, WorldPoint[]>? routePoints = null)
     {
         var groups = new List<List<Target>>();
         var links = new Dictionary<long, long>();
@@ -275,7 +341,8 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             bool Fits(List<Target> group)
             {
                 if (group.Any(t.Separate)) return false;
-                return group.All(p => p.Hint || atlas.DistanceMeters(t.Point, p.Point) <= RoamMeters);
+                return group.All(p => p.Hint || atlas.DistanceMeters(t.Point, p.Point) <= RoamMeters) &&
+                    WithinDiameter(Centres(t), group.SelectMany(Centres));
             }
             var choices = groups.Where(g => Fits(g) && Single(t, g)).Take(2).ToArray();
             if (choices is [var only])
@@ -286,7 +353,7 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
             else if (!t.Hint && t.Quality >= 200) groups.Add([t]);
         }
         AssignBearings(groups, ranked.Where(t => !Measured(t)).ToArray(), links, uncertain, cancel);
-        ReviewOverlap(ranked, links, uncertain, cancel);
+        ReviewOverlap(ranked, links, uncertain, cancel, routePoints);
         return links;
     }
 
@@ -299,9 +366,15 @@ internal sealed class PatrolSpecialReview(AtlasInfo atlas)
         var review = new PatrolSpecialReview(atlas);
         review.Add("", scale, samples);
         var uncertain = new HashSet<long>();
+        var routePoints = new Dictionary<long, WorldPoint[]>();
         var links = review.Match(fixes.Select((f, i) => (f, i))
             .Where(x => x.f.Kind is Special or KiboResources.SuspectSpecial && !x.f.Proof.Unlocated)
-            .Select(x => new Target(x.i, "", x.f.Position, x.f.Quality, x.f.Proof, x.f.Kind != Special)), uncertain, default);
+            .Select(x => new Target(x.i, "", x.f.Position, x.f.Quality, x.f.Proof, x.f.Kind != Special)), uncertain, default, routePoints);
+        foreach (var (id, points) in routePoints)
+        {
+            var fix = fixes[(int)id];
+            fixes[(int)id] = fix with { Proof = fix.Proof with { OverlapPoints = points } };
+        }
         foreach (int index in uncertain)
             fixes[index] = fixes[index] with
             {

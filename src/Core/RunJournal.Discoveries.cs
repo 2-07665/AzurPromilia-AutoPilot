@@ -68,7 +68,10 @@ public sealed partial class RunJournal
         await FlushAsync(cancel).ConfigureAwait(false);
     }
 
-    public IEnumerable<DiscoveryMeasurement> ReadDiscoveries(long? batch = null)
+    // A repeated review needs the original members too. Normal reads still
+    // hide linked rows unless a manual review has restored their visibility.
+    public IEnumerable<DiscoveryMeasurement> ReadDiscoveries(long? batch = null,
+        (string Confirmed, string Hint)? replayKinds = null)
     {
         using var db = Open();
         var finds = new Dictionary<string, (bool Caught, string Image, bool Unlocated)>(StringComparer.Ordinal);
@@ -85,9 +88,10 @@ public sealed partial class RunJournal
             LEFT JOIN discovery_review v ON v.id=d.id
             LEFT JOIN discovery_matches m ON m.hint=d.id
             LEFT JOIN discovery_review a ON a.id=m.anchor
-            WHERE ($0 IS NULL OR r.batch=$0) AND (m.hint IS NULL OR v.id IS NOT NULL OR a.state='falsePositive')
+            WHERE ($0 IS NULL OR r.batch=$0)
+              AND (m.hint IS NULL OR v.id IS NOT NULL OR a.state='falsePositive' OR d.kind IN ($1,$2))
             ORDER BY COALESCE(q.rank,0) DESC,d.id
-            """, batch);
+            """, batch, replayKinds?.Confirmed, replayKinds?.Hint);
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {

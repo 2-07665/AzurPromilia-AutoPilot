@@ -211,45 +211,99 @@ internal static partial class Program
             "ambiguous map evidence keeps the outer measurement and its proof without another confirmation");
 
         var possible = rim with { Item = rim.Item with { Kind = KiboResources.SuspectSpecial,
-            Detail = "discovery.patrolUncertain|3|2", Position = new(160, 100) } };
+            Detail = "discovery.patrolUncertain|3|2", Position = new(130, 100) } };
         var loose = new[] { bearings[0], bearings[1], At(600, 49, 110, Mark("rim", 69, 0, special)) };
         var spare = At(900, 96, 100, Mark("a", 8, 0, special), Mark("jpeg", 69, 0, special));
+        var edge = At(0, 60, 100, Mark("a", 69, 0, special));
         Check(Combined(near, loose, possible) && Combined(near, loose, possible with {
                 Item = possible.Item with { Kind = special } }) &&
-            !Combined(near, loose, possible with { Item = possible.Item with { Position = new(160.1, 100) } }) &&
+            !Combined(near, loose, possible with { Item = possible.Item with { Position = new(130.1, 100) } }) &&
+            Combined([edge, near[1], near[2]], loose, possible) &&
+            !Combined([edge with { Position = new(59.9, 100) }, near[1], near[2]], loose, possible) &&
             !Combined([.. near, spare], loose, possible) &&
             Combined([.. near, spare with { DuringSwitch = true }], loose, possible) &&
             !Combined([near[0], near[1], near[2] with { Segment = 2 }], loose, possible) &&
             !Combined(near, loose, possible with { Item = possible.Item with { Review = "caught" } }),
-            "70 m circle intersection respects its boundary, JPEG peaks, segments, switching and manual reviews");
+            "70 m footprint and 30 m diameter respect their boundaries, peaks, segments, switching and reviews");
         var split = new PatrolSpecialReview(atlas);
         split.Add(a.Item.Source, .5, near[..2]);
         split.Add("patrol:100", .5, [near[2]]);
         split.Add(possible.Item.Source, .5, loose);
         var separateRuns = new Dictionary<long, long>();
         split.MatchMap([a, possible], separateRuns, default);
-        Check(separateRuns.Count == 0, "different routes cannot supply each other with a continuous count");
+        Check(separateRuns.Count == 0 && !Combined(near[..2], [shifted], b),
+            "different routes cannot supply each other with a continuous count or a direct match");
 
         bool ThreeCircles(bool shared, bool thirdIcon)
         {
-            var right = b with { Item = b.Item with { Source = a.Item.Source, Position = new(200, 100) },
-                Proof = new("b", ["a"], 0, 600, new(200, 100), new(200, 100)) };
-            var middle = possible with { Item = possible.Item with { Id = 13, Position = new(150, 115) } };
+            var right = b with { Item = b.Item with { Source = a.Item.Source, Position = new(150, 100) },
+                Proof = new("b", ["a"], 0, 600, new(150, 100), new(150, 100)) };
+            var middle = possible with { Item = possible.Item with { Id = 13, Position = new(125, 100) } };
             var review = new PatrolSpecialReview(atlas);
             var views = new List<PatrolSample>();
-            foreach (int x in shared ? new[] { 148, 150, 152 } : [118, 120, 122, 178, 180, 182])
+            foreach (int x in shared ? new[] { 120, 122, 124 } : [74, 76, 78, 172, 174, 176])
+            {
+                var leftMark = Mark("a", 100 - x, 0, special);
+                var rightMark = Mark("b", 150 - x, 0, special);
+                var middleMark = Mark("extra", 125 - x, 0, special);
                 views.Add(At(views.Count * 300, x, 100,
-                    Mark("a", Math.Max(-69, 100 - x), 0, special), Mark("b", Math.Min(69, 200 - x), 0, special)));
-            if (thirdIcon) views.Add(At(900, 151, 100, Mark("a", -51, 0, special),
-                Mark("b", 49, 0, special), Mark("extra", -1, 15, special)));
+                    x > 170 ? middleMark : leftMark, x < 80 ? middleMark : rightMark));
+            }
+            if (thirdIcon) views.Add(At(900, 121, 100, Mark("a", -21, 0, special),
+                Mark("b", 29, 0, special), Mark("extra", 4, 0, special)));
             review.Add(a.Item.Source, 1, views);
-            review.Add(middle.Item.Source, 1, [At(0, 245, 115, Mark("rim", -69, 0, special))]);
+            review.Add(middle.Item.Source, 1, [At(0, 245, 100, Mark("rim", -69, 0, special))]);
             var links = new Dictionary<long, long>();
             review.MatchMap([middle, right, a], links, default);
             return links.Count == 1 && links.ContainsKey(13);
         }
         Check(ThreeCircles(true, false) && !ThreeCircles(true, true) && !ThreeCircles(false, false),
             "three circles with a shared two-icon peak retain two targets, but pairwise overlaps cannot invent a triple");
+
+        var noise = spare with { Marks = [spare.Marks[0], spare.Marks[1] with { Score = .65 }] };
+        var elsewhere = spare with { Marks = [spare.Marks[0], Mark("north", 0, -69, special)] };
+        Check(Combined([.. near, noise], loose, possible) && Combined([.. near, elsewhere], loose, possible),
+            "a weak hit or a bearing in another direction cannot inflate the local peak");
+        var foreign = new PatrolSpecialReview(atlas);
+        foreign.Add(a.Item.Source, .5, near[..1]);
+        foreign.Add(possible.Item.Source, .5, loose[..1]);
+        foreign.Add("patrol:outside", .5, Enumerable.Range(0, 3).Select(i =>
+            At(1000 + 300 * i, 105 + 2 * i, 100, Mark("remote", 0, -69, special))));
+        var foreignLinks = new Dictionary<long, long>();
+        foreign.MatchMap([a, possible], foreignLinks, default);
+        Check(foreignLinks.Count == 0, "three views of an unrelated icon cannot merge two points 30 m apart");
+
+        var aligned = new PatrolSpecialReview(atlas);
+        var distant = a with { Item = a.Item with { Id = 17, Source = "patrol:far", Position = new(155, 100) },
+            Proof = new("far", [], 0, 1200, new(155, 100), new(155, 100)) };
+        aligned.Add(a.Item.Source, .5, near[..1]);
+        aligned.Add(possible.Item.Source, .5, loose[..1]);
+        aligned.Add(distant.Item.Source, .5, [Seen(0, 165, "far", 155),
+            At(300, 60, 100, Mark("far", 69, 0, special)),
+            At(600, 62, 100, Mark("far", 69, 0, special)),
+            At(900, 64, 100, Mark("far", 69, 0, special))]);
+        var alignedLinks = new Dictionary<long, long>();
+        aligned.MatchMap([a, possible, distant], alignedLinks, default);
+        Check(alignedLinks.Count == 0, "a known remote icon cannot vote in a collinear local group");
+
+        // First merge the two nearer positions. The third point is only 25 m
+        // from the stronger middle fix, but 50 m from the other end.
+        PatrolFix Fixed(string track, double x, int quality) => new(special, new(x, 100), quality, "discovery.moving|3|3",
+            new(track, [], 0, 600, new(x, 100), new(x, 100)), DateTimeOffset.UnixEpoch);
+        var chain = new List<PatrolFix> { Fixed("middle", 125, 205), Fixed("west", 100, 201), Fixed("east", 150, 201) };
+        var chainViews = new List<PatrolSample>();
+        foreach (var fix in chain)
+            for (int i = 0; i < 3; i++)
+                chainViews.Add(Seen(chainViews.Count * 300, fix.Position.X - 10 + 2 * i, fix.Proof.Track, fix.Position.X));
+        PatrolSpecialReview.Reconcile(atlas, .5, chainViews, chain);
+        Check(chain is [{ Proof.Track: "middle", Proof.OverlapPoints: [{ X: 100 }] }, { Proof.Track: "east" }],
+            "a 25 + 25 m chain cannot form a 50 m group");
+        var mapChain = new PatrolSpecialReview(atlas);
+        mapChain.Add(a.Item.Source, .5, chainViews);
+        var chainLinks = new Dictionary<long, long>();
+        mapChain.MatchMap(chain.Select((fix, i) => new DiscoveryMeasurement(
+            a.Item with { Id = 100 + i, Position = fix.Position }, fix.Quality, fix.Proof)).ToArray(), chainLinks, default);
+        Check(chainLinks.Count == 0, "map review keeps the original route members when checking group diameter");
 
         var isolated = new PatrolSurvey(atlas, .5, [Site("habitat", 130), Site("nest", 145, kind: "egg")]);
         foreach (var sample in bearings)

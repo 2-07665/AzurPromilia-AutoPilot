@@ -23,9 +23,10 @@ public sealed partial class KiboResources
             var runs = journal.BatchMaps(batch, RoutePurpose.Patrol);
             if (runs.Count == 0) return;
             log.Add("discovery.mapReviewStart", $"batch={batch} runs={runs.Count}");
-            var rows = journal.ReadDiscoveries(batch).Where(r => r.Proof != null &&
-                RunId(r.Item) is long id && runs.GetValueOrDefault(id) == r.Item.MapId &&
-                r.Item.Source == Origin(id) && ScanKinds.Contains(r.Item.Kind)).ToArray();
+            var rows = journal.ReadDiscoveries(batch, replayKinds: ("discovery.special", SuspectSpecial))
+                .Where(r => r.Proof != null && RunId(r.Item) is long id &&
+                    runs.GetValueOrDefault(id) == r.Item.MapId && r.Item.Source == Origin(id) &&
+                    ScanKinds.Contains(r.Item.Kind)).ToArray();
             var directory = Path.Combine(root, "minimap-review");
             if (!Directory.Exists(directory) || !Regular(root) || !Regular(directory))
             {
