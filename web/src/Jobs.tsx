@@ -94,6 +94,8 @@ export function Progress({ data, preview = false, view = 'full' }: {
 }) {
   const current = Math.min(data.goalIndex, data.goalCount)
   const home = view === 'home'
+  const remaining = data.remainingSeconds && ['farm.waiting', 'farm.routeWait', 'farm.respawn'].includes(data.status)
+    ? t('farm.remaining', { sec: data.remainingSeconds }) : ''
   const height = data.heightObservation
   const panel = height?.speedSource === 'estimate' ? height.effectivePanel : null
   const target = data.target && current < data.goalCount
@@ -114,9 +116,10 @@ export function Progress({ data, preview = false, view = 'full' }: {
       {t('home.millProgress', { n: data.millProgress.completed, all: data.millProgress.total, slots: data.millProgress.occupied })}
     </small>}
     {data.plugin === 'farm' && <small>{t('farm.confirmedCount', { n:data.completedActions ?? 0 })}{!home && !data.status.startsWith('nav.returnManual') && ' · ' + t(data.status)}
-      {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
+      {remaining}
     </small>}
-    {!home && data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
+    {data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && (!home || remaining) &&
+      <small>{!home && t(data.status)}{remaining}</small>}
     {data.plugin === 'egg' && <small>{t('egg.collected', { n: data.completedActions ?? 0 })}{!home && ' · ' + t(data.status)}</small>}
     {!home && data.plugin === 'worldLevel' && <small>{t(data.status)}</small>}
     {data.plugin === 'home' && !!data.nests?.length && <NestTimes data={data} />}

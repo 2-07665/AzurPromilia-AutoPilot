@@ -35,7 +35,7 @@ internal sealed partial class Workbench
             foreach (var sample in _journal.DailySamples(mapId, profile, day, entry.Cursor))
             {
                 if (cancel.IsCancellationRequested) break;
-                entry.Coverage.Add(sample.Run, sample.Plugin, sample.Point, sample.ScanMeters);
+                entry.Coverage.Add(sample.Run, sample.Plugin, sample.Point);
                 entry.Cursor = sample.Id;
             }
             _visits[mapId] = entry;
@@ -84,6 +84,9 @@ internal sealed partial class Workbench
     }
 
     public byte[]? KiboImage(string urlPath) => _kiboResources.Image(_root, urlPath, BundledGameContent);
+
+    public byte[]? FoundPreview(string name, bool mini) =>
+        _shots.Preview(name, mini, BundledGameContent, _settings.GameLocale);
 
     public async Task<(byte[] Bytes, string ContentType)?> CursorImage(string id, CancellationToken cancel)
     {

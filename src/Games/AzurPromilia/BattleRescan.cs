@@ -20,7 +20,7 @@ public sealed partial class GameSession
         run.Log.Add("farm.relock");
     }
 
-    private bool FaceBoss(Scene scene, RunContext run, WorldPoint position, WorldPoint boss, ref int turns)
+    internal bool FaceBoss(Scene scene, RunContext run, WorldPoint position, WorldPoint boss, ref int turns)
     {
         if (position.DistanceTo(boss) >= 1.5)
         {
@@ -37,27 +37,49 @@ public sealed partial class GameSession
         return true;
     }
 
-    public bool CheckSpawn(Frame frame, Scene scene, RunContext run, WorldPoint site, ref int turns,
-        CancellationToken cancel)
+    private int _returnSteps;
+    private long _nextBossStep;
+
+    // Call only after a fresh position and a negative lock check. Never delay
+    // the next capture for the duration of a step: defense may interrupt it.
+    internal int StepToBoss(Frame frame, Scene scene, RunContext run, Waypoint anchor, WorldPoint[][]? fences,
+        WorldPoint here, WorldPoint site, CancellationToken cancel)
     {
-        if (!Foreground || !IsCurrent(frame) || scene.Mounted || scene.Transition || scene.MiniMap == null)
-            return false;
-        if (BossBar.Read(frame, bossSite: true) is { Ratio: > 0 }) return true;
-        if (!scene.InCombat && turns < 3 && MeasureFence(frame, scene, site, run, cancel).HasValue &&
-            run.Live.Pose is { } here && Foreground && IsCurrent(frame))
-            FaceBoss(scene, run, here, site, ref turns);
-        return false;
+        if (scene is not { Page: "ap.world", Overlay: null, MiniMap: not null, Transition: false,
+                Mounted: false, Flying: false, CameraDeg: { } yaw } || !IsCurrent(frame)) return 0;
+        if (CombatGround.TowardBoss(anchor, fences, here, site, yaw, cancel) is not { } move) return 0;
+        cancel.ThrowIfCancellationRequested();
+        if (!IsCurrent(frame) || run.NowMs - frame.CapturedMs > 500) return 0;
+        string key = Settings.Bindings[move.Binding];
+        Act(run, scene, new(InputKind.Hold, key, move.Ms), 0);
+        long until = run.NowMs + move.Ms;
+        _nextBossStep = until + 120;
+        CombatGround.Sent(here, yaw, move, until);
+        run.Log.Add("farm.returnSite", $"distance={here.DistanceTo(site):F1}m key={key} ms={move.Ms} detour={move.Detour}");
+        return move.Ms;
     }
 
-    public void ProbeBoss(Frame frame, Scene scene, RunContext run, WorldPoint position, ref int turns,
-        bool probe, CancellationToken cancel)
+    public bool SpawnVisible(Frame frame) => IsCurrent(frame) && BossBar.Read(frame, bossSite: true) is { Ratio: > 0 };
+
+    public void ProbeBoss(Frame frame, Scene scene, RunContext run, Waypoint anchor, WorldPoint[][]? fences,
+        WorldPoint position, WorldPoint boss, ref int turns, bool probe, CancellationToken cancel)
     {
-        if (_watchedBoss is not { } boss || scene.Mounted || scene.Transition || !IsCurrent(frame)) return;
+        if (scene.Mounted || scene.Flying || scene.Transition || scene.MiniMap == null || !IsCurrent(frame)) return;
         cancel.ThrowIfCancellationRequested();
-        if (!FaceBoss(scene, run, position, boss, ref turns) || !probe) return;
+        if (frame.CapturedMs < _nextBossStep || !FaceBoss(scene, run, position, boss, ref turns)) return;
+        turns = 0;
+        // The normal camp reserves every due probe for a real lock attempt.
+        if (!probe && (scene.InCombat || position.DistanceTo(boss) <= CombatGround.BossRadius)) return;
         if (!BossBar.SkillHudVisible(frame) || BossMarks(frame) is not { Combo: false } marks) return;
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return;
+        if (!probe)
+        {
+            if (marks.Locked) return;
+            CombatGround.Observe(position, frame.CapturedMs);
+            if (!CombatGround.Stalled) StepToBoss(frame, scene, run, anchor, fences, position, boss, cancel);
+            return;
+        }
         if (marks.Locked)
         {
             if (!BossInView) return;
@@ -86,7 +108,8 @@ public sealed partial class GameSession
         if (marks.Locked || marks.Combo)
         {
             _lockMissing = _retryLockAt = 0;
-            _relockTurns = 0;
+            if (_returnSteps > 0) run.Release();
+            _relockTurns = _returnSteps = 0;
             if (marks.Locked)
             {
                 _bossLocked = true;
@@ -98,9 +121,10 @@ public sealed partial class GameSession
         if (now - _lockMissing < 220 || !searching && !_sequence.FreeToLock(run.NowMs)) return false;
         if (!searching && now - _lockMissing < 650 && now >= _retryLockAt && !_vision.Fury(frame) && now > _phaseUntil)
             return false;
-        if (now < _retryLockAt) return _relockTurns > 0 || _retryLockAt - now > 1250;
+        if (now < _retryLockAt) return _returnSteps > 0 || _relockTurns > 0 || _retryLockAt - now > 1250;
         _retryLockAt = now + 1800;
-        if (!MeasureFence(frame, scene, site, run, cancel).HasValue || run.Live.Pose is not { } here ||
+        if ((_positionFrame != frame.Sequence && !MeasureFence(frame, scene, site, run, cancel).HasValue) ||
+            run.Live.Pose is not { } here ||
             !area.AtBoss(here, site, _sites)) return false;
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return true;
@@ -113,6 +137,23 @@ public sealed partial class GameSession
             return true;
         }
         _relockTurns = 0;
+        // Keep probing between pairs of steps, even if the path is blocked.
+        bool returning = searching || now < _phaseUntil || now - _lockMissing >= 1800;
+        if (returning && _returnSteps < 2 && !_sequence.WatchingHud)
+        {
+            if (_positionFrame != frame.Sequence) CombatGround.Observe(here, frame.CapturedMs);
+            int ms = StepToBoss(frame, scene, run, anchor, _battleFences, here, site, cancel);
+            if (ms > 0)
+            {
+                _returnSteps++;
+                _retryLockAt = _nextBossStep;
+                return true;
+            }
+        }
+        if (_returnSteps > 0) _retryLockAt = run.NowMs + 700;
+        _returnSteps = 0;
+        cancel.ThrowIfCancellationRequested();
+        if (!IsCurrent(frame)) return true;
         LockTarget(frame, scene, run);
         return true;
     }

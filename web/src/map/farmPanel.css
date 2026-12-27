@@ -84,7 +84,9 @@
 .farm-settings .axis-common .switch-field { display: flex; gap: 9px; }
 .farm-settings .axis-common .field { display: grid; }
 .farm-settings .axis-common .farm-setting { grid-template-columns: max-content auto; justify-content: start; }
-.farm-settings .route-battle .slot-times { justify-content: flex-start; gap: 16px; margin-top: 0; }
+.farm-settings .slot-grid { grid-column: 1/-1; display: grid; gap: 8px; }
+.farm-settings .route-battle .slot-times { justify-content: flex-start; gap: 10px; margin-top: 0; }
+.farm-settings .slot-times > span { color: var(--sub); white-space: nowrap; }
 .farm-settings .farm-strip.axis-skills { gap: 7px; }
 .farm-settings .axis-caption { display: flex; gap: 10px; align-items: center; margin: 0; }
 .farm-settings .axis-caption span { font-weight: 400; color: var(--sub); }
@@ -114,8 +116,9 @@
 .farm-settings .axis-sequence button span { opacity: .8; font-size: 11px; }
 .farm-settings .axis-sequence button:disabled { opacity: 1; cursor: default; }
 @media (min-width: 720px) {
-  .farm-settings .axis-section:has(.slot-times) { grid-template-columns: auto 1fr; align-items: center; column-gap: 14px; }
-  .farm-settings .slot-times { grid-column: 1/-1; }
+  .farm-settings .axis-recovery { grid-template-columns: auto 1fr; align-items: center; column-gap: 14px; }
+  .farm-settings .slot-grid { grid-template-columns: repeat(3, 1fr); }
+  .farm-settings .slot-times + .slot-times { border-left: 1px solid var(--stroke); padding-left: 12px; }
   .farm-settings .axis-section:not(.axis-common) > .farm-options { grid-template-columns: max-content 1fr; align-items: center; column-gap: 28px; }
   .farm-settings .axis-section:not(.axis-common) > .farm-options > :not(:first-child,label) { grid-column: 1/-1; }
   .farm-settings .axis-section:not(.axis-common) > .farm-options > label { grid-area: 1/2; }

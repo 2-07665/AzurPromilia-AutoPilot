@@ -17,7 +17,7 @@ export type Page = 'egg' | 'farm_shiny' | 'farm' | 'dailyChests' | 'codex' | 'to
 export type Preferences = 'about' | 'appearance' | 'device' | 'cloud' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
-type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
+type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery; records?: boolean }
 
 export function workflowResult(started: number, result: WorkflowResult, count: number, source?: Job['sourcePack'] | 'exportWorkflow' | 'exportPlaylist') {
   if (desktop) void request('workflowResult', { result, count, durationMs: Math.round(performance.now() - started),
@@ -182,9 +182,9 @@ export function useWorkspaceState() {
     setTab(view === 'atlas' ? 'map' : view)
     go('settings')
   }
-  function showDiscoveries(mapId?: string, mark?: Discovery) {
-    setDiscoveryTarget({ mapId, mark, group: (mark ? isFarm(mark) : page === 'farm' || page === 'farm_shiny') ? 'farm' : 'patrol' })
-    setAllDates(!!mark && Date.parse(mark.time) < scanStart())
+  function showDiscoveries(mapId?: string, mark?: Discovery, records = false) {
+    setDiscoveryTarget({ mapId, mark, records, group: (mark ? isFarm(mark) : page === 'farm' || page === 'farm_shiny') ? 'farm' : 'patrol' })
+    setAllDates(records || !!mark && Date.parse(mark.time) < scanStart())
     setHistoryTab('discoveries')
     setHighlight(undefined)
     go('history')

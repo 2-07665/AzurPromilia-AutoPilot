@@ -563,8 +563,8 @@ internal static class FarmGuard
         return fighting ? TargetState.Rescan : TargetState.Clear;
     }
 
-    public static bool Cast(bool? ready, long elapsed, int fallbackMs) =>
-        ready == true ? elapsed >= 1200 : ready == null && elapsed >= fallbackMs;
+    public static string Skill(bool? e, bool? r, bool recovering) =>
+        recovering ? "attack" : r == true ? "R" : e == true ? "E" : "attack";
 
     // Keep the original first bias; try the other side if that escape didn't work.
     public static bool Left(int index, int attempt, int firstSideAttempt) =>

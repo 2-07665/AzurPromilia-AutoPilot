@@ -12,7 +12,7 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
 
     public static long ScanStartMs(DateTimeOffset time) => GameDay.Start(GameDay.Of(time)).ToUnixTimeMilliseconds();
 
-    public bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
+    public bool Unlocated(Discovery item) => item.Unlocated || Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
         item.Detail.StartsWith("encounter|", StringComparison.Ordinal) &&
         item.Detail.EndsWith("|unknown", StringComparison.Ordinal);
 

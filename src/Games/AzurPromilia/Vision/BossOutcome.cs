@@ -110,24 +110,27 @@ public struct BossContact
 public struct BossPhase
 {
     private double? _lastMulti;
-    private bool _extraPip;
+    private bool _extraPip, _sawFinalRefill;
     public bool AwaitingRefill { get; private set; }
 
-    // In the fixed strip an extra pip can flash for a single sample while
-    // the fill stays on exactly the same column. Keep the multi-bar veto
-    // until the next adjacent sample shows the original single pip again.
+    // After a confirmed final refill the fill can still move a few columns
+    // during a one-frame pip flash. Never bridge gaps or two multi-pip frames.
     public bool ObserveStation(BossReading? previous, BossReading bar)
     {
-        bool unchanged = previous is { Ratio: > 0 } last && last.Ratio == bar.Ratio;
-        if (_extraPip && unchanged && previous is { Dots: 2 } && bar.Dots == 1)
+        bool stable = previous?.Ratio is double before && before > 0 && bar.Ratio is double after &&
+            (before == after || _sawFinalRefill && before > .25 && after > .25 && Math.Abs(before - after) <= .02);
+        if (_extraPip && stable && previous is { Dots: 2 } && bar.Dots == 1)
         {
-            this = default;
+            _extraPip = AwaitingRefill = false;
+            _lastMulti = null;
             return false;
         }
         bool multi = AwaitingRefill;
-        _extraPip = !multi && unchanged && previous is { Dots: 1 } && bar.Dots == 2;
+        _extraPip = !multi && stable && previous is { Dots: 1 } && bar.Dots == 2;
         Observe(bar.Dots, bar.Ratio);
-        return multi && !AwaitingRefill;
+        if (!multi || AwaitingRefill) return false;
+        _sawFinalRefill = true;
+        return true;
     }
 
     public void Observe(int dots, double? ratio)
@@ -214,6 +217,41 @@ public struct ShinyBossEvidence
             checkedLock: _opening.Hit, panelHit: _opening.Hit);
 }
 
+// Per-session timing applies only to the optional read. Normal screen matches
+// remain authoritative on every observation, including during the cooldown.
+internal sealed class RevivalProbe
+{
+    private const int EarlyIntervalMs = 2500, PanelIntervalMs = 1200;
+    private long _riskUntil, _nextHud;
+    private long? _lastRead;
+
+    public void Reset()
+    {
+        _riskUntil = _nextHud = 0;
+        _lastRead = null;
+    }
+
+    public void Observe(long at, bool atRisk) => _riskUntil = atRisk ? at + 4000 : 0;
+
+    public bool CheckHud(long at)
+    {
+        if (at >= _riskUntil || at < _nextHud || _lastRead is long last && at - last < EarlyIntervalMs) return false;
+        _nextHud = at + 500;
+        return true;
+    }
+
+    public bool TryRead(long at, bool panel = false, bool missingHud = false, bool title = false,
+        bool button = false, bool blocked = false)
+    {
+        if (blocked || title && button) return false;
+        bool likely = panel || title || button;
+        if (!likely && (!missingHud || at >= _riskUntil)) return false;
+        if (_lastRead is long last && at - last < (likely ? PanelIntervalMs : EarlyIntervalMs)) return false;
+        _lastRead = at;
+        return true;
+    }
+}
+
 public struct PartyEvidence
 {
     public static bool Recovered(double first, double second, double third) =>
@@ -221,38 +259,46 @@ public struct PartyEvidence
 
     private int _known;
     private int _pending;
-    private long _firstSample, _firstAt;
+    private long _lastSample, _firstAt, _lastAt;
+    private int _samples, _survivors;
+    public int HealingSlots { get; private set; }
     public readonly bool CheckingPartial => _pending != 0;
     public int Fallen { get; private set; }
     public readonly bool Alive => _known != Fallen;
-    public static int LowSlots(double a, double b, double c) =>
-        (a is > .03 and < .40 ? 1 : 0) | (b is > .03 and < .40 ? 2 : 0) | (c is > .03 and < .40 ? 4 : 0);
-
-    public static bool Restored(int slots, double a, double b, double c) =>
-        slots != 0 && (slots & Mask(a, b, c, .65)) == slots;
-
+    public bool NearWipe { get; private set; }
     public static bool RecoveredSlots(int slots, double first, double second, double third) =>
         slots != 0 && (slots & Mask(first, second, third, .20)) == slots;
 
-    public readonly bool Partial(int count) => count is 1 or 2 && Alive &&
-        System.Numerics.BitOperations.PopCount((uint)Fallen) >= count;
-
-    public void CancelPartial() => _pending = 0;
-
-    public bool ConfirmPartial(int count, long sample, long at)
+    public readonly bool Partial(int count, int members = 7, int main = 0)
     {
-        if (!Partial(count))
+        // Teleport is only safe with positive evidence of a surviving party member.
+        // An actual wipe must wait for the game's revival dialog.
+        int lost = Fallen & members;
+        return count >= 0 && _survivors != 0 && lost != 0 && (lost == members || (lost & main) != 0 ||
+            count is 1 or 2 && System.Numerics.BitOperations.PopCount((uint)lost) >= count);
+    }
+
+    public void CancelPartial() => _pending = _samples = HealingSlots = 0;
+
+    public bool ConfirmPartial(int count, long sample, long at, int members = 7, int main = 0)
+    {
+        if (!Partial(count, members, main))
         {
             CancelPartial();
             return false;
         }
-        if (_pending != Fallen)
+        if (_pending != 0 && (sample <= _lastSample || at <= _lastAt)) return false;
+        int lost = Fallen & members;
+        if (_pending != lost || at - _lastAt > 1500)
         {
-            (_pending, _firstSample, _firstAt) = (Fallen, sample, at);
-            return false;
+            _pending = lost;
+            _firstAt = at;
+            _samples = 0;
         }
-        if (sample <= _firstSample || at - _firstAt < 320) return false;
+        (_lastSample, _lastAt) = (sample, at);
+        if (++_samples < 4 || at - _firstAt < 1800) return false;
         CancelPartial();
+        HealingSlots = lost;
         return true;
     }
 
@@ -261,8 +307,13 @@ public struct PartyEvidence
 
     public bool SuspectWipe(double first, double second, double third)
     {
-        _known |= Mask(first, second, third, .08);
-        Fallen = _known & ~Mask(first, second, third, .03);
+        _survivors = Mask(first, second, third, .08);
+        _known |= _survivors;
+        int remaining = Mask(first, second, third, .03);
+        Fallen = _known & ~remaining;
+        // Use the whole HUD, not the rotation. A single known slot may just be a solo party.
+        NearWipe = remaining == 0 || System.Numerics.BitOperations.IsPow2((uint)remaining) &&
+            (Fallen != 0 || Mask(first, second, third, .25) == 0);
         return _known == 0 ? Mask(first, second, third, .02) == 0 : Fallen == _known;
     }
 

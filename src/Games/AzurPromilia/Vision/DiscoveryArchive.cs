@@ -145,9 +145,20 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         }
         catch (Exception ex) when (IsFailure(ex)) { Failed(ex); }
         _queue.Writer.TryComplete();
+        var retained = frame.Retain();
         return Task.Run(async () =>
         {
-            try { await WriteAsync().ConfigureAwait(false); }
+            using var scene = retained;
+            try
+            {
+                await WriteAsync().ConfigureAwait(false);
+                if (scene != null)
+                {
+                    string name = Farm.FarmShots.KeepEncounter(scene, Path.GetDirectoryName(journal.DirectoryPath)!);
+                    if (name.Length > 0) proof = proof with { SceneImage = name };
+                    else log.Add("farmShiny.pictureFailed");
+                }
+            }
             finally
             {
                 journal.RecordDiscovery(KiboResources.Origin(runId), hit.Kind, position ?? default,

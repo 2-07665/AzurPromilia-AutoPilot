@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changeTravel, changeCombat, editWaypoint, hasCircuit, newWaypoint, routesFor, searchHint, searchLabel, searchStep, sweepPath, farmStops } from '../src/routes.ts'
+import { changeTravel, changeCombat, editWaypoint, hasCircuit, newWaypoint, ordinaryCircuitTiming, routesFor, searchHint, searchLabel, searchStep, sweepPath, farmStops } from '../src/routes.ts'
 
 test('switching a generated flight to ground cleans both ends in one immutable edit', () => {
   const station = { combat: 'normal', sweep: [{ x: 5, y: 1 }] }
@@ -84,12 +84,23 @@ test('station captions and drawn circuits describe effective search, including d
   const normal = { search: 'sweep', combat: 'normal', closedSweep: true, sweep: [a, a] }
   assert.equal(hasCircuit(normal), false)
   assert.deepEqual(sweepPath({ station: normal }), [])
-  assert.equal(searchLabel(normal), 'mixed.hold')
+  assert.equal(searchLabel(normal), 'mixed.rotate')
+  assert.equal(searchLabel({ ...normal, laps: 0 }), 'mixed.hold')
+  assert.equal(searchLabel({ ...normal, mode: 'boss' }), 'mixed.hold')
   assert.equal(searchLabel({ ...normal, combat: 's' }), 'mixed.rotate')
   assert.equal(searchLabel({ ...normal, combat: 's', laps: 0 }), 'mixed.hold')
   assert.equal(searchLabel({ ...normal, sweep: [a, b] }), 'mixed.sweep')
   assert.equal(searchLabel({ ...normal, sweep: [a, b], combat: 's' }), 'mixed.vertexSearch')
   assert.equal(hasCircuit({ ...normal, closedSweep: false }), true)
+})
+
+test('ordinary rings skip dwell while imported rings retain their time budget', () => {
+  const site = { search: 'sweep', combat: 'normal', closedSweep: true, sweep: [{ x: 1, y: 2 }, { x: 2, y: 3 }] }
+  const route = { farmVersion: 1 }
+  assert.equal(ordinaryCircuitTiming(route, site), 'patrol')
+  assert.equal(ordinaryCircuitTiming({ ...route, farmOrigin: 'v92-farm' }, site), 'visit')
+  for (const change of [{ laps: 0 }, { search: 'rotate' }, { mode: 'boss' }, { combat: 's' }, { sweep: [] }])
+    assert.equal(ordinaryCircuitTiming(route, { ...site, ...change }), null)
 })
 
 test('search help distinguishes a missing path, explicit zero laps and each combat style', () => {

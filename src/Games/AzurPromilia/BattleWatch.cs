@@ -59,7 +59,8 @@ public sealed partial class GameSession
         _previousBar = null;
         _bossFought = _bossLocked = BossInView = false;
         _lockMissing = _retryLockAt = _measuredAt = 0;
-        _relockTurns = 0;
+        _relockTurns = _returnSteps = 0;
+        _nextBossStep = 0;
         _defeated = null;
         _reviewClock = default;
         _reviewUntil = _lockCheckAfter = 0;
@@ -103,7 +104,7 @@ public sealed partial class GameSession
         long now = frame.CapturedMs;
         if (_reviewUntil != 0 && run.NowMs >= _reviewUntil)
         {
-            run.Log.Add("farm.bossLost");
+            run.Log.Add("farm.bossLost", $"review=expired clear={_reviewClock.ClearMs}ms refill={_bossPhase.AwaitingRefill} locked={_bossLocked}");
             ClearBossEvidence(keepPhase: true);
             if (!current.HasValue) return;
         }
@@ -200,7 +201,10 @@ public sealed partial class GameSession
             MeasureFence(frame, scene, site, run, cancel).HasValue && run.Live.Pose is { } here &&
             area.AtBoss(here, site, _sites) && run.NowMs < _reviewUntil)
             defeated = site;
-        if (defeated == null) run.Log.Add(candidate ? "farm.bossPending" : "farm.bossLost");
+        if (defeated == null) run.Log.Add(candidate ? "farm.bossPending" : "farm.bossLost",
+            $"review={candidate} expired={expired} clear={_reviewClock.ClearMs}ms refill={_bossPhase.AwaitingRefill} " +
+            $"dots={last.Dots} hp={last.Ratio:P1} fought={_bossFought} locked={_bossLocked} visible={visible} " +
+            $"marks={marks.HasValue} alive={_party.Alive} partial={CheckingPartial}");
         else if (_bossOpening.Hit && !BossOutcome.Terminal(last.Dots, last.Ratio))
             run.Log.Add("farm.bossBurst", $"hp={last.Ratio:F3} clear={_reviewClock.ClearMs}ms");
         ClearBossEvidence(keepPhase: defeated == null);
@@ -217,8 +221,6 @@ public sealed partial class GameSession
     public bool InStationBattle => _station != null && (_battleStart != 0 || _pullUntil != 0 || _rescanUntil != 0);
     public bool WatchingStation => _station != null;
     public bool EngagedOrdinary => _sawMobBar || _rescanUntil != 0;
-    internal bool CanRefreshGround => !ReturningFromMob && !InStationBattle && _lookStep == 0 && _watchedBoss == null &&
-        _station?.Station?.Mode != "boss" && _wipeUntil == 0 && _reviveUntil == 0;
     public bool Patrolling { private get; set; }
     public bool SpecialSeen { get; private set; }
     public string? BattleError { get; private set; }
@@ -229,8 +231,9 @@ public sealed partial class GameSession
         _battleFences = route.Fences;
         // A mixed station borrows a one-point route without the departure pin.
         // Its line has already configured both combat styles from the real route.
-        if (route.Purpose != RoutePurpose.Mixed) _retryAfter = job.DeathRetryCount;
+        if (route.Purpose != RoutePurpose.Mixed) _retryAfter = route.HealingPin(null) == null ? -1 : job.DeathRetryCount;
         _plan = new BattlePlan(job, route.V92Profile, route.Purpose == RoutePurpose.Mixed, route.FarmOptions?.Rotation);
+        RecoveryRoster(_plan);
         _delay = _plan.Delay;
         _ = FarmView;
         if (FarmScan != null) return;
@@ -256,7 +259,8 @@ public sealed partial class GameSession
     }
 
     // While patrolling only a positive lock takes control from movement.
-    public bool ProbeOrdinary(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    public bool ProbeOrdinary(Frame frame, Scene scene, RunContext run, CancellationToken cancel,
+        Base.ActionScript? stationarySearch = null)
     {
         if (_station?.Station is not { Mode: not "boss" } || _watchedBoss.HasValue || scene.Mounted ||
             scene.MiniMap == null || !BossBar.SkillHudVisible(frame)) return false;
@@ -294,6 +298,12 @@ public sealed partial class GameSession
             return true;
         }
         _probeAfter = _lookAt + 1020;
+        // Turn once per fully missed probe and let the view settle.
+        if (stationarySearch != null && !Patrolling && !InStationBattle && _station.Station.TurnsWhileWaiting())
+        {
+            QueueSearchTurn(stationarySearch);
+            return true;
+        }
         return false;
     }
 

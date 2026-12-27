@@ -23,7 +23,7 @@ import { MixedFields } from './MixedFields'
 import { EditorHelp } from './EditorHelp'
 import { SpawnPicker } from './SpawnPicker'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
-import { airStop, changeTravel, changeCombat, changePointKind, flightDefaults, flightDraft, hasCircuit, insideAtlas, editorRoutes, searchHint, searchLabel, validDefaults, validVertical } from '../routes'
+import { airStop, changeTravel, changeCombat, changePointKind, flightDefaults, flightDraft, hasCircuit, insideAtlas, editorRoutes, ordinaryCircuitTiming, searchHint, searchLabel, validDefaults, validVertical } from '../routes'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['station', Flag], ['insert', CornerDownRight], ['teleport', Signpost],
@@ -154,8 +154,9 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   const shiny = mixed && station?.combat === 's'
   const boss = station?.mode === 'boss'
   const circuit = station && hasCircuit(station)
-  const timedRing = mixed && route.farmOrigin === 'v92-farm' && !shiny && !boss && station?.closedSweep && circuit
-  const secondsLabel = timedRing ? 'mixed.visitSeconds' : shiny ? 'mixed.searchSeconds' : 'editor.secondsLabel'
+  const timing = station && ordinaryCircuitTiming(route, station)
+  const secondsLabel = timing === 'visit' ? 'mixed.visitSeconds' : timing === 'patrol' ? 'mixed.bossSeconds'
+    : shiny ? 'mixed.searchSeconds' : 'editor.secondsLabel'
   function patch(change: Partial<NonNullable<Waypoint['station']>>, group?: string) {
     if (station) ed.patch({ station: { ...station, ...change } }, group)
   }
@@ -183,9 +184,9 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
       </label>
       {station && <EditorHelp label={t('editor.stationHelp')}>
         {mixed && <p>{t(searchHint(station))}</p>}
-        {timedRing && <p>{t('mixed.visitHelp', { sec: Math.max(45, station.seconds) })}</p>}
+        {timing === 'visit' && <p>{t('mixed.visitHelp', { sec: Math.max(45, station.seconds) })}</p>}
         {station.mode !== 'normal' && <p>{t(shiny ? 'mixed.modeHelpS' : 'farm.modeHelp')}</p>}
-        {mixed && <p>{t(shiny ? 'mixed.searchHelp' : 'mixed.normalHelp', { m: FIGHT_LEASH_M })}</p>}
+        {mixed && (!timing || station.mode !== 'normal') && <p>{t(shiny ? 'mixed.searchHelp' : 'mixed.normalHelp', { m: FIGHT_LEASH_M })}</p>}
         <p>{t('mixed.fenceHelp')}</p>
         {station.search !== 'rotate' && <p>{t('farm.drawHelp')}</p>}
         {!shiny && station.mode !== 'normal' && <p>{t('farm.campHelp')}</p>}
@@ -208,7 +209,7 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
       </div>}
       {mixed && station.search === 'sweep' && !circuit && <small className="station-policy">{t(searchHint(station))}</small>}
       <div className="station-values">
-        {(['seconds', 'soft'] as const).map(k =>
+        {(['seconds', 'soft'] as const).map(k => k === 'seconds' && timing === 'patrol' && station.mode === 'normal' ? null :
           <Field key={k} label={t(k === 'seconds' ? secondsLabel : 'editor.' + k)}>
           <Numeric min={k === 'seconds' && !mixed ? 1 : 0} max={k === 'seconds' ? 600 : 500} step={1}
             value={station[k]} onChange={value => patch({ [k]: value }, 'station-' + k)}/>

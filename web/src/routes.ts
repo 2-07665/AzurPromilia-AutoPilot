@@ -135,7 +135,12 @@ export function searchLabel(site: Station) {
   const step = searchStep(site)
   if (step !== 'sweep') return 'mixed.' + step
   if (site.combat === 's') return 'mixed.vertexSearch'
-  return hasCircuit(site) ? 'mixed.sweep' : 'mixed.hold'
+  return hasCircuit(site) ? 'mixed.sweep' : site.mode === 'boss' ? 'mixed.hold' : 'mixed.rotate'
+}
+
+export function ordinaryCircuitTiming(route: Route, site: Station) {
+  if (site.mode === 'boss' || site.combat === 's' || !hasCircuit(site)) return null
+  return route.farmVersion === 1 && route.farmOrigin === 'v92-farm' && site.closedSweep ? 'visit' : 'patrol'
 }
 
 export function searchHint(site: Station) {
@@ -145,7 +150,8 @@ export function searchHint(site: Station) {
     if (step === 'hold') return 'mixed.holdS'
     return site.search === 'sweep' ? 'mixed.noPathS' : 'mixed.lockFirst'
   }
-  if (step === 'rotate') return site.mode === 'boss' ? 'mixed.probeBoss' : 'mixed.turnFirst'
+  if (site.mode === 'boss') return 'mixed.probeBoss'
+  if (step === 'rotate') return 'mixed.turnFirst'
   if (step === 'hold') return 'mixed.holdNormal'
   return hasCircuit(site) ? 'mixed.ringNormal' : 'mixed.noPathNormal'
 }

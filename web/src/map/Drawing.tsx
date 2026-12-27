@@ -1,7 +1,7 @@
 import L from 'leaflet'
 import { createPortal } from 'react-dom'
 import { PlayerCursor, usePlayer } from './PlayerCursor'
-import { corridor, pulseRadius, segments } from './track'
+import { corridor, pulseRadius, segments, walkingRadius, footprint, walking, coverageBands } from './track'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
 import { followView, type FollowView } from './followView'
 import { useRouteRelief } from './TerrainMap'
@@ -61,7 +61,7 @@ export function fitTrack(map: L.Map, focus: Highlight, coverage: boolean) {
   if (!coverage) return fitPoints(map, ...pages.map(page => page.points))
   const bounds = L.latLngBounds([])
   for (const page of pages) for (const p of page.points) {
-    const r = (p.pulse ? pulseRadius : corridor) * (map.options.unitsPerMeter ?? 1)
+    const r = footprint(p) * (map.options.unitsPerMeter ?? 1)
     bounds.extend([-p.y - r, p.x - r])
     bounds.extend([-p.y + r, p.x + r])
   }
@@ -492,18 +492,23 @@ function MeasuredTrack({ map, points, stroke, cover, color }: {
   const lines = useMemo(() => ({
     band: L.polyline([], { pane: mapPanes.coverage, color, interactive: false, noClip: true,
       smoothFactor: 0, lineCap: 'round', lineJoin: 'round' }),
+    ground: L.polyline([], { pane: mapPanes.coverage, color, interactive: false, noClip: true,
+      smoothFactor: 0, lineCap: 'round', lineJoin: 'round' }),
     path: L.polyline([], { pane: mapPanes.track, interactive: false, color, weight: 3.5 }),
   }), [map, color])
   useEffect(() => {
     if (stroke) group.addLayer(lines.path)
-    if (cover) group.addLayer(lines.band)
-    const unbind = cover && scaleBand(map, lines.band, corridor)
-    return () => { if (unbind) unbind(); group.clearLayers() }
+    if (cover) group.addLayer(lines.band).addLayer(lines.ground)
+    const unbind = cover ? [scaleBand(map, lines.band, corridor), scaleBand(map, lines.ground, walkingRadius)] : []
+    return () => { unbind.forEach(fn => fn()); group.clearLayers() }
   }, [map, group, lines, cover, stroke])
   useEffect(() => {
-    const parts = segments(points).map(part => part.map(latLng))
-    if (stroke) lines.path.setLatLngs(parts)
-    if (cover) lines.band.setLatLngs(parts)
+    if (stroke) lines.path.setLatLngs(segments(points).map(part => part.map(latLng)))
+    if (cover) {
+      const { air, ground } = coverageBands(points)
+      lines.band.setLatLngs(air.map(part => part.map(latLng)))
+      lines.ground.setLatLngs(ground.map(part => part.map(latLng)))
+    }
   }, [points, stroke, cover, lines])
   const marks = useGroup(map)
   const displayed = useRef(new Map<TrackPoint, L.LayerGroup>())
@@ -513,7 +518,7 @@ function MeasuredTrack({ map, points, stroke, cover, color }: {
   }, [marks])
   useEffect(() => {
     const shown = displayed.current
-    const pulses = new Set(cover ? points.filter(p => p.pulse) : [])
+    const pulses = new Set(cover ? points.filter(p => p.pulse && !walking(p)) : [])
     for (const [point, layer] of shown) {
       if (pulses.has(point)) continue
       marks.removeLayer(layer)

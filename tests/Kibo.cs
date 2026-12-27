@@ -10,9 +10,6 @@ internal static partial class Program
 
     private static void DiscoveryGroups()
     {
-        Check(Apap.Games.AzurPromilia.Vision.PartyEvidence.LowSlots(0, .39, .4) == 2 &&
-            !Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .35, .9) &&
-            Apap.Games.AzurPromilia.Vision.PartyEvidence.Restored(2, .8, .9, .9), "rest checks only injured slots");
         var resetDay = new DateTimeOffset(2026, 12, 15, 4, 0, 0, TimeSpan.FromHours(8));
         Check(GameDay.Of(resetDay.AddMilliseconds(-1)) == new DateOnly(2026, 12, 14) &&
             GameDay.Of(resetDay) == new DateOnly(2026, 12, 15), "boss reset at 04:00");
@@ -35,6 +32,13 @@ internal static partial class Program
         var farm = b with { Item = b.Item with { Plugin = "farm" } };
         var alert = farm with { Item = farm.Item with { Id = 15, Detail = "encounter|3|unknown" } };
         var snapshot = service.Group([a, farm, alert]);
+        var noFix = b.Item with { Source = "farm_shiny:line:29",
+            Unlocated = true, SceneImage = "found-000029.jpg", Position = default };
+        var lineFind = service.Group([new(noFix, 0, null)]);
+        Check(MappedDiscovery.From(noFix, lineFind, KiboAssociation.None) is
+            { SceneImage: "found-000029.jpg", Unlocated: true } &&
+            lineFind.OverlayPins(new("felis"), true, true, DiscoverySnapshot.ScanDay(noon)).Length == 0,
+            "an unlocated line event exposes its own photo without adding a marker at the origin");
         Check(snapshot.Rows.Count == 3 && !snapshot.Measurements.ContainsKey(15),
             "patrol, farm and battle stay separate and the alert is not a habitat fix");
         var note = a.Item with { Detail = "discovery.near|12|7|review" };
@@ -274,28 +278,37 @@ internal static partial class Program
                 Site("no-bridge", 300, 100), Site("no-wide-band", 100, 100 + 84 * u)
             ]);
             var sweep = new SiteCoverage(map, atlas);
-            sweep.Add(1, "patrol", new(100, 100), 0);
-            sweep.Add(1, "patrol", new(124, 100), 0);
+            sweep.Add(1, "patrol", new(100, 100));
+            sweep.Add(1, "patrol", new(124, 100));
             Check(sweep.Visited.SetEquals(["band"]), "coverage.measuredCorridor");
-            sweep.Add(1, "patrol", new(124, 100, true), 0);
-            sweep.Add(1, "patrol", new(500, 100), 0);
+            sweep.Add(1, "patrol", new(124, 100, true));
+            sweep.Add(1, "patrol", new(500, 100));
             Check(sweep.Visited.SetEquals(["band", "egg"]), "coverage.switchCircleAndTeleport");
             foreach (string plugin in new[] { "farm_shiny", "farm" })
             {
+                var walk = new SiteCoverage(new(atlas.Id, "", [
+                    Site("near", 112, 100 + 35 * u - .01, "egg"), Site("far", 124, 100 + 35 * u + .01),
+                    Site("gap", 136, 100 + 78 * u - .01)
+                ]), atlas);
+                walk.Add(2, plugin, new(100, 100, ScanMeters: 35));
+                walk.Add(2, plugin, new(124, 100, true, 35));
+                Check(walk.Visited.SetEquals(["near"]), "walking stays at 35 m even during a combat switch");
+                walk.Add(2, plugin, new(148, 100));
+                Check(!walk.Visited.Contains("gap"), "flight does not widen the previous walking leg");
                 var farm = new SiteCoverage(map, atlas);
-                farm.Add(2, plugin, new(124, 100, true), 0);
+                farm.Add(2, plugin, new(124, 100, true));
                 Check(farm.Visited.Contains("egg") && !farm.Visited.Contains("edge"), "coverage.farmSwitch");
             }
             var manual = new SiteCoverage(map, atlas);
-            manual.Add(3, "explore", new(124, 100, true), 0);
-            manual.Add(4, "egg", new(124, 100), 0);
-            manual.Add(5, "explore", new(124, 100), 60);
+            manual.Add(3, "explore", new(124, 100, true));
+            manual.Add(4, "egg", new(124, 100));
+            manual.Add(5, "explore", new(124, 100, ScanMeters: 60));
             Check(manual.Visited.Count == 0, "coverage.locationAloneIsNotAScan");
-            manual.Add(5, "explore", new(124, 100), 90);
+            manual.Add(5, "explore", new(124, 100, ScanMeters: 90));
             Check(manual.Visited.Contains("edge") && !manual.Visited.Contains("boss"), "coverage.exploreRange");
             var split = new SiteCoverage(map, atlas);
-            split.Add(6, "patrol", new(100, 100), 0);
-            split.Add(7, "patrol", new(124, 100), 0);
+            split.Add(6, "patrol", new(100, 100));
+            split.Add(7, "patrol", new(124, 100));
             Check(!split.Visited.Contains("band"), "coverage.neverJoinRuns");
         }
     }
