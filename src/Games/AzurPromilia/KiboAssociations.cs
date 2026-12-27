@@ -206,7 +206,25 @@ public sealed partial class KiboResources
             }
             var (best, first, next) = Nearest(p);
             double radius = near ? 6 : 4;
-            if (best == null || first > (near ? 8 : 4)) return new("far");
+            if (best == null || first > (near ? 8 : 4))
+            {
+                // A reviewed moving target keeps its measured endpoint. The earlier circle
+                // centres can still identify its spawn when the endpoint is outside it.
+                if (!near || reading.Proof is not { Peers.Length: 0, OverlapPoints.Length: > 0 } proof ||
+                    !reading.Item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal)) return new("far");
+                KiboSite? spawn = null;
+                foreach (var centre in proof.OverlapPoints)
+                {
+                    var (candidate, distance, runnerUp) = Nearest(centre);
+                    if (candidate == null || distance > 2 * _map.UnitsPerMeter) continue;
+                    if (runnerUp < 16 * _map.UnitsPerMeter || spawn != null && spawn.Id != candidate.Id)
+                        return new("ambiguous");
+                    if (BossCompetes(centre, new(candidate.X, candidate.Y), distance)) return new("boss");
+                    spawn = candidate;
+                }
+                if (spawn == null) return new("far");
+                return new("matched", new(spawn.Id, spawn.Label, spawn.X, spawn.Y, p.DistanceTo(new(spawn.X, spawn.Y))));
+            }
             var location = new WorldPoint(best.X, best.Y);
             if (BossCompetes(p, location, first)) return new("boss");
             bool extended = near && first > radius;
