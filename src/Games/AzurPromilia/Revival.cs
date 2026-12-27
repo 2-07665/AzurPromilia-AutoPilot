@@ -165,7 +165,7 @@ public sealed partial class GameSession
             if (!wipe || PartyEvidence.LiveCombatHud(scene.InCombat, bossBar, scene.Transition,
                 wipe && !scene.Mounted && scene.Overlay == null ? PartyHealth.Active(frame) : 0))
                 _wipeUntil = 0;
-            else if (_wipeUntil == 0 && (scene.InCombat || bossBar || _battleStart != 0 || _lastBoss != null || FallenParty != 0))
+            else if (_wipeUntil == 0 && (scene.InCombat || bossBar || _battleStart != 0 || _boss.Watching || FallenParty != 0))
             {
                 _wipeUntil = now + 7500;
                 run.Log.Add("farm.partyUnclear");

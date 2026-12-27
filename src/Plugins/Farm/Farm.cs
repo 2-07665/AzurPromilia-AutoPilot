@@ -27,7 +27,7 @@ public sealed class Farm : IActivity
     private bool _logged;
     private long _until;
     private long? _returnUntil;
-    private int _next, _missed, _revivals;
+    private int _next, _missed, _revivals, _unverified;
     private bool _target, _continuous;
     private WorldPoint? _hint;
     private readonly bool _borrowed;
@@ -362,6 +362,11 @@ public sealed class Farm : IActivity
         run.Update(run.Live with { GoalIndex = _borrowed ? run.Live.GoalIndex : _next, Target = null, Prediction = null, Rejoin = null, WaitUntilMs = 0 });
         if (_next < Count) return StepResult.Continue;
         if (_missed == Count) return StepResult.Unavailable;
+        if (_unverified > 0)
+        {
+            run.Fail("farm.bossUnconfirmed", $"count={_unverified}");
+            return StepResult.Partial;
+        }
         return _missed > 0 ? StepResult.Partial : StepResult.Done;
     }
 
@@ -407,6 +412,14 @@ public sealed class Farm : IActivity
                 _game.StartHealing(_healing, pin, _game.FallenParty, run);
                 return StepResult.Continue;
             }
+            if (_game.BossUnconfirmed && _camp != null)
+            {
+                run.Release();
+                _game.Farming.UnverifiedBoss(_camp.Anchor, _camp.Subject, "normal");
+                if (_borrowed) return StepResult.Partial;
+                _unverified++;
+                return FinishCamp(run);
+            }
             if (_game.TakeDefeat() is { } site && _camp is { } camp && camp.Site == site)
                 return RecordKill(run, camp);
             return null;
@@ -435,7 +448,7 @@ public sealed class Farm : IActivity
         bool restart = _route.Points[0].Teleport.HasValue;
         if (restart)
         {
-            _next = _missed = 0;
+            _next = _missed = _unverified = 0;
             _camp = null;
         }
         else if (_camp != null) _camp.Turns = 0;

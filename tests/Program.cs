@@ -178,7 +178,7 @@ internal static partial class Program
         Check(BossOutcome.MayReview(0,.7,true,true,false,3000,true), "rechecked single bar permits review");
         Check(BossOutcome.MayReview(1,.7,true,true,false,3000,true), "rechecked final bar permits review");
         Check(!BossOutcome.MayReview(2,null,true,true,false,3500,true), "relock never invents missing health");
-        Check(!BossOutcome.MayReview(0,.7,true,true,false,6800,true), "late recheck cannot qualify");
+        Check(!BossOutcome.MayReview(0,.7,true,true,false,BossOutcome.ReviewMs,true), "late recheck cannot qualify");
         Check(!BossOutcome.MayReview(1,.7,true,true,true,3600,true), "combat cancels rechecked candidate");
         Check(Geometry.TurnPixels(Geometry.Turn(10,350),3.2) == -64, "turn toward boss across north");
         CheckTurnLearning();
@@ -186,7 +186,7 @@ internal static partial class Program
         Check(BossOutcome.MayReview(1,.02,true,true,false,1600), "terminal HP permits review");
         Check(BossOutcome.MayReview(1,.25,true,true,false,1600), "last bar quarter boundary");
         Check(!BossOutcome.MayReview(1,.251,true,true,false,1600), "higher health needs separate verification");
-        Check(!BossOutcome.MayReview(1,.02,true,true,false,5401), "lost observation timeout");
+        Check(!BossOutcome.MayReview(1,.02,true,true,false,BossOutcome.ReviewMs), "lost observation timeout");
         Check(!BossOutcome.MayReview(2,.01,true,true,false,2000), "multi-bar transition excluded");
         Check(!BossOutcome.MayReview(0,null,true,true,false,2000), "unknown health excluded");
         Check(!BossOutcome.MayReview(1,.02,true,false,false,2000), "interrupted evidence excluded");
