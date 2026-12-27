@@ -57,9 +57,11 @@ public sealed partial class KiboResources
                     var rays = new Dictionary<double, List<PatrolSurvey.MapRay>>();
                     var specials = new PatrolSpecialReview(map);
                     var daily = rows.Where(r => r.Item.MapId == group.Key && GameDay.Of(r.Item.Time) == day).ToArray();
-                    var known = daily.Where(r => ConfirmedKind(r.Item.Kind) == null && r.Item.Review != "falsePositive" &&
+                    // Only eggs use stationary-site projection. All patrol specials
+                    // (including uncertain bearings) go through the measured tracks.
+                    var known = daily.Where(r => r.Item.Kind == "discovery.egg" && r.Item.Review != "falsePositive" &&
                         r.Proof is { Unlocated: false } p && (p.Estimate == null || p.Estimate.Start == p.Estimate.End)).ToArray();
-                    var hints = daily.Where(r => ConfirmedKind(r.Item.Kind) != null && r.Item.Review == null &&
+                    var hints = daily.Where(r => r.Item.Kind == SuspectEgg && r.Item.Review == null &&
                         !r.Item.Detail.StartsWith("discovery.patrolPreview|", StringComparison.Ordinal)).ToLookup(r => r.Item.Source);
                     maps++;
                     foreach (var (id, _, folder) in group)
@@ -97,7 +99,7 @@ public sealed partial class KiboResources
                         catch (Exception e) when (Missing(e) || e is InvalidDataException or OpenCvSharp.OpenCVException)
                         { skipped++; }
                     }
-                    specials.MatchMap(daily, links, cancel);
+                    specials.MatchMap(daily, links, cancel, refinements);
                     foreach (var (scale, bearings) in rays)
                         refinements.AddRange(new PatrolSurvey(map, scale, sites).CrossEggs(bearings, links));
                 }

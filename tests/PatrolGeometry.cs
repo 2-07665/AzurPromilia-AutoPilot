@@ -63,8 +63,8 @@ internal static partial class Program
         var reviewed = new PatrolSurvey(atlas, 1, []);
         reviewed.Add(At(0, 100, 100, Mark("still", 70, 0, special, true)));
         reviewed.Add(At(3000, 100, 100) with { Approved = ["still"] });
-        Check(reviewed.Solve() is [{ Kind: special, Proof.Estimate: not null }],
-            "successful review preserved without a final visible mark");
+        Check(reviewed.Solve() is [{ Kind: KiboResources.SuspectSpecial, Proof.Estimate: not null }],
+            "a verified icon without parallax is preserved, but cannot prove an independent target");
         Check(unique.ReviewEggSite(new(100, 100), 69, 0) == new WorldPoint(180, 100) &&
             unique.ReviewEggSite(new(100, 100), -69, 0) == null &&
             unique.ReviewEggSite(new(100, 100), 62, 0) == null &&
@@ -169,13 +169,112 @@ internal static partial class Program
             !Combined(near.Select(s => s with { WorldSpecials = 2 }).ToArray(), [shifted], b) &&
             !Combined(near, [shifted], b with { Item = b.Item with { Review = "caught" } }),
             "near count needs independent views and respects JPEG peers, missing icons and manual review");
-        var rim = b with { Quality = 3, Item = b.Item with { Position = new(148.5, 100) },
+        // Keep the displayed midpoint outside the common coverage for these
+        // direction-only tests. Circle constraints are exercised separately.
+        var rim = b with { Quality = 3, Item = b.Item with { Position = new(171, 100) },
             Proof = new("rim", [], 0, 600, null, null, Estimate: new(new(77, 100), new(220, 100))) };
         var bearings = Enumerable.Range(0, 3).Select(i => At(300 * i, 45 + 2 * i, 100,
             Mark("rim", 69, 0, special))).ToArray();
+        var drift = Enumerable.Range(0, 4).Select(i => At(300 * i, 45 + 2 * i, 106.5,
+            Mark("rim", 69, 0, special))).ToArray();
+        var reversed = At(1200, 52, 100, Mark("rim", -69, 0, special));
         Check(Combined(near, bearings, rim) && !Combined(near, bearings[..1], rim) &&
-            !Combined(near, [.. bearings, At(900, 52, 100, Mark("rim", -69, 0, special))], rim) &&
-            !Combined(near.Select(s => Seen((int)s.CapturedMs, s.Position.X - 10, "a", 100)).ToArray(), bearings, rim),
-            "consistent bearings and a shared 60 metre observation area required for an outer-ring estimate");
+            !Combined(near, [.. bearings, reversed], rim) && Combined(near, [.. drift, reversed], rim) &&
+            !Combined(near, [bearings[0], bearings[1], bearings[2] with { Segment = 1 }], rim) &&
+            !Combined(near, bearings.Select(s => s with { Image = "same" }).ToArray(), rim) &&
+            !Combined(near, bearings.Select(s => s with { Marks = [s.Marks[0] with { Range = 30 }] }).ToArray(), rim),
+            "rim needs three distinct moving views in one segment, 80% agreement, and compatible range");
+        PatrolSample Back(double distance, int time = 900) => At(time, 100 + distance, 100, Mark("a", -69, 0, special));
+        Check(Combined([Back(70, -300), near[0], near[1]], bearings, rim) &&
+            !Combined([Back(71, -300), near[0], near[1]], bearings, rim) &&
+            Combined([near[0], near[1], Back(100)], bearings, rim) &&
+            !Combined([near[0], near[1], Back(101)], bearings, rim) &&
+            !Combined([near[0], near[1], Back(90) with { Segment = 1 }], bearings, rim) &&
+            !Combined([near[0] with { DuringSwitch = true }, Back(90, 100), near[1], near[2]], bearings, rim),
+            "only a prior eligible sighting in the same segment extends the count range from 70 to 100 metres");
+        var triangulated = rim with { Quality = 108, Proof = rim.Proof! with { Estimate = null } };
+        var savedSite = rim with { Quality = 50,
+            Proof = rim.Proof! with { Estimate = new(rim.Item.Position, rim.Item.Position) } };
+        Check(Combined(near, bearings, triangulated) && Combined(near, bearings, savedSite),
+            "raw outer observations take precedence over an earlier intersection or catalog assignment");
+        var crowded = bearings.Select(s => s with { Marks = [s.Marks[0], Mark("other", 69, 1, special)] }).ToArray();
+        Check(!Combined(near, crowded, rim) && !Combined(near, bearings,
+            rim with { Proof = rim.Proof! with { Peers = ["a"] }, Item = rim.Item with { Source = a.Item.Source } }),
+            "two competing bearings cannot both consume a slot, and observed peers remain distinct");
+
+        var mixed = new PatrolSpecialReview(atlas);
+        mixed.Add(a.Item.Source, .5, near);
+        mixed.Add(rim.Item.Source, .5, [.. bearings, reversed]);
+        var revised = new List<DiscoveryMeasurement>();
+        mixed.MatchMap([a, triangulated], [], default, revised);
+        Check(revised is [{ Item.Kind: KiboResources.SuspectSpecial, Quality: 108, Proof.Track: "rim" }],
+            "ambiguous map evidence keeps the outer measurement and its proof without another confirmation");
+
+        var possible = rim with { Item = rim.Item with { Kind = KiboResources.SuspectSpecial,
+            Detail = "discovery.patrolUncertain|3|2", Position = new(160, 100) } };
+        var loose = new[] { bearings[0], bearings[1], At(600, 49, 110, Mark("rim", 69, 0, special)) };
+        var spare = At(900, 96, 100, Mark("a", 8, 0, special), Mark("jpeg", 69, 0, special));
+        Check(Combined(near, loose, possible) && Combined(near, loose, possible with {
+                Item = possible.Item with { Kind = special } }) &&
+            !Combined(near, loose, possible with { Item = possible.Item with { Position = new(160.1, 100) } }) &&
+            !Combined([.. near, spare], loose, possible) &&
+            Combined([.. near, spare with { DuringSwitch = true }], loose, possible) &&
+            !Combined([near[0], near[1], near[2] with { Segment = 2 }], loose, possible) &&
+            !Combined(near, loose, possible with { Item = possible.Item with { Review = "caught" } }),
+            "70 m circle intersection respects its boundary, JPEG peaks, segments, switching and manual reviews");
+        var split = new PatrolSpecialReview(atlas);
+        split.Add(a.Item.Source, .5, near[..2]);
+        split.Add("patrol:100", .5, [near[2]]);
+        split.Add(possible.Item.Source, .5, loose);
+        var separateRuns = new Dictionary<long, long>();
+        split.MatchMap([a, possible], separateRuns, default);
+        Check(separateRuns.Count == 0, "different routes cannot supply each other with a continuous count");
+
+        bool ThreeCircles(bool shared, bool thirdIcon)
+        {
+            var right = b with { Item = b.Item with { Source = a.Item.Source, Position = new(200, 100) },
+                Proof = new("b", ["a"], 0, 600, new(200, 100), new(200, 100)) };
+            var middle = possible with { Item = possible.Item with { Id = 13, Position = new(150, 115) } };
+            var review = new PatrolSpecialReview(atlas);
+            var views = new List<PatrolSample>();
+            foreach (int x in shared ? new[] { 148, 150, 152 } : [118, 120, 122, 178, 180, 182])
+                views.Add(At(views.Count * 300, x, 100,
+                    Mark("a", Math.Max(-69, 100 - x), 0, special), Mark("b", Math.Min(69, 200 - x), 0, special)));
+            if (thirdIcon) views.Add(At(900, 151, 100, Mark("a", -51, 0, special),
+                Mark("b", 49, 0, special), Mark("extra", -1, 15, special)));
+            review.Add(a.Item.Source, 1, views);
+            review.Add(middle.Item.Source, 1, [At(0, 245, 115, Mark("rim", -69, 0, special))]);
+            var links = new Dictionary<long, long>();
+            review.MatchMap([middle, right, a], links, default);
+            return links.Count == 1 && links.ContainsKey(13);
+        }
+        Check(ThreeCircles(true, false) && !ThreeCircles(true, true) && !ThreeCircles(false, false),
+            "three circles with a shared two-icon peak retain two targets, but pairwise overlaps cannot invent a triple");
+
+        var isolated = new PatrolSurvey(atlas, .5, [Site("habitat", 130), Site("nest", 145, kind: "egg")]);
+        foreach (var sample in bearings)
+            isolated.Add(sample with { Marks = [sample.Marks[0] with { Verified = true }] });
+        Check(isolated.Solve() is [{ Kind: special, Site: null, Proof.Estimate: { } range }] &&
+            range.Start != range.End, "neither a habitat nor a nest supplies distance to a lone special bearing");
+
+        PatrolFix[] Project(KiboSite[] sites, bool paired)
+        {
+            var route = new PatrolSurvey(atlas, .5, sites);
+            foreach (var sample in near) route.Add(sample);
+            for (int i = 0; i < 5; i++)
+            {
+                var mark = Mark("outer", 69, 0, special, true) with { Verified = true };
+                route.Add(At(1000 + 300 * i, 40 + 2 * i, 100, paired ?
+                    [mark, Mark("a", 69, 1, special, true)] : [mark]));
+            }
+            return [.. route.Solve()];
+        }
+        var alone = Project([], false);
+        var catalogued = Project([Site("far", 160)], false);
+        Check(alone is [{ Kind: special, Proof.Aliases: ["outer"] }] &&
+            catalogued is [{ Kind: special, Proof.Aliases: ["outer"], Site: null }] &&
+            alone[0].Position == catalogued[0].Position &&
+            Project([Site("far", 160)], true).Count(f => f.Kind == special) == 2,
+            "an inner fix claims one icon per frame independent of habitats, leaving a repeated extra visible");
     }
 }

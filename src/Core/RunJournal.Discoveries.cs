@@ -33,11 +33,13 @@ public sealed partial class RunJournal
             {
                 if (cancel.IsCancellationRequested) return;
                 var d = fix.Item;
+                // A map-wide classification may change without changing measurement quality.
                 using var update = Query(db, """
                     UPDATE discoveries SET kind=$0,x=$1,y=$2,note=$3 WHERE id=$4 AND map=$5 AND origin=$6
                     AND NOT EXISTS (SELECT 1 FROM discovery_review WHERE id=$4)
                     AND EXISTS (SELECT 1 FROM discovery_proof WHERE id=$4 AND track=$7)
-                    AND EXISTS (SELECT 1 FROM discovery_quality WHERE id=$4 AND rank<$8)
+                    AND EXISTS (SELECT 1 FROM discovery_quality WHERE id=$4
+                        AND (rank<$8 OR (rank=$8 AND discoveries.kind<>$0)))
                     """, d.Kind, d.Position.X, d.Position.Y, d.Detail, d.Id, d.MapId, d.Source, fix.Proof!.Track, fix.Quality);
                 update.Transaction = tx;
                 if (update.ExecuteNonQuery() != 1) { unavailable.Add(d.Id); continue; }

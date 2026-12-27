@@ -159,11 +159,6 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         return candidate;
     }
 
-    // Project stationary eggs back into each observation of this attempt. A nearby
-    // egg is a possible explanation, never proof that it was visible in that frame.
-    internal Dictionary<string, string> ProjectEggs(IReadOnlyList<PatrolFix> fixes, PatrolSample frame) =>
-        ProjectMarks(fixes, frame, "discovery.egg");
-
     // Each attempt keeps its own time line. Reproject other routes' fixes into
     // its original frames, including any extra icons recovered from those JPGs.
     internal sealed record MapRay(DiscoveryMeasurement Hint, PatrolSample Frame, PatrolMark Mark, WorldPoint Site);
@@ -193,14 +188,11 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         {
             cancel.ThrowIfCancellationRequested();
             if (frame.DuringSwitch) continue;
-            foreach (var kind in frame.Marks.Select(m => m.Kind).Distinct())
+            var matches = ProjectEggs(anchors, frame);
+            foreach (var mark in frame.Marks.Where(m => m.Kind == "discovery.egg"))
             {
-                var matches = ProjectMarks(anchors, frame, kind);
-                foreach (var mark in frame.Marks.Where(m => m.Kind == kind))
-                {
-                    if (!evidence.TryGetValue(mark.Track, out var list)) evidence[mark.Track] = list = [];
-                    list.Add((new(frame, mark), matches.GetValueOrDefault(mark.Track)));
-                }
+                if (!evidence.TryGetValue(mark.Track, out var list)) evidence[mark.Track] = list = [];
+                list.Add((new(frame, mark), matches.GetValueOrDefault(mark.Track)));
             }
         }
         foreach (var hint in candidates)
@@ -251,8 +243,10 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         }
     }
 
-    private Dictionary<string, string> ProjectMarks(IReadOnlyList<PatrolFix> fixes, PatrolSample frame, string kind)
+    // A nearby egg can explain an observation, never prove it was visible.
+    internal Dictionary<string, string> ProjectEggs(IReadOnlyList<PatrolFix> fixes, PatrolSample frame)
     {
+        const string kind = "discovery.egg";
         var day = GameDay.Of(frame.Time);
         var known = fixes.Where(f => f.Kind == kind && !f.Proof.Unlocated &&
             (f.Proof.Estimate is not { } span || span.Start == span.End) &&
@@ -260,7 +254,7 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
             atlas.DistanceMeters(frame.Position, f.Position) <= PatrolEstimate.MaxRangeMeters &&
             (!_tracks.TryGetValue(f.Proof.Track, out var owner) ||
              owner.Views.Any(v => v.Frame.Segment == frame.Segment))).ToList();
-        if (kind == "discovery.egg") frame.ProjectedEggs = known.Count;
+        frame.ProjectedEggs = known.Count;
         var matched = new Dictionary<string, string>();
         var marks = frame.Marks.Where(m => m.Kind == kind && m.Radius is >= 1 and <= 74).ToArray();
         // Reserve the original track and all its fragments before considering other icons.
@@ -271,35 +265,40 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
             matched[mark.Track] = own.Proof.Track;
             known.Remove(own);
         }
-        // Accept only forced pairs. Two equally plausible bearings cannot consume
-        // the same slot, nor can an occupied slot be spent again by JPEG review.
-        while (known.Count > 0 && matched.Count < marks.Length)
+        foreach (var (mark, fix) in AssignUnique(marks.Where(m => !matched.ContainsKey(m.Track)), known,
+            (mark, fix) => Explains(new(frame, mark), fix)))
+            matched[mark.Track] = fix.Proof.Track;
+        frame.ExplainedEggs = matched.Count;
+        return matched;
+    }
+
+    // Consume an icon and an available target together. A tie stays unresolved
+    // until a different, unambiguous pair removes one of the alternatives.
+    internal static Dictionary<PatrolMark, T> AssignUnique<T>(IEnumerable<PatrolMark> marks,
+        List<T> available, Func<PatrolMark, T, bool> supports) where T : notnull
+    {
+        var remaining = marks.ToList();
+        var assigned = new Dictionary<PatrolMark, T>();
+        while (available.Count > 0 && remaining.Count > 0)
         {
-            var choices = new List<(PatrolMark Mark, PatrolFix Egg)>();
-            foreach (var mark in marks)
-            {
-                if (matched.ContainsKey(mark.Track)) continue;
-                var options = known.Where(f => Explains(new(frame, mark), f)).Take(2).ToArray();
-                if (options is [var only]) choices.Add((mark, only));
-            }
-            var pairs = choices.GroupBy(c => c.Egg.Proof.Track).Where(g => g.Count() == 1).Select(g => g.First()).ToArray();
+            var choices = new List<(PatrolMark Mark, T Target)>();
+            foreach (var mark in remaining)
+                if (available.Where(t => supports(mark, t)).Take(2).ToArray() is [var only])
+                    choices.Add((mark, only));
+            var pairs = choices.GroupBy(c => c.Target).Where(g => g.Count() == 1).Select(g => g.First()).ToArray();
             if (pairs.Length == 0) break;
-            foreach (var (mark, egg) in pairs)
+            foreach (var (mark, target) in pairs)
             {
-                matched[mark.Track] = egg.Proof.Track;
-                known.Remove(egg);
+                assigned[mark] = target;
+                remaining.Remove(mark);
+                available.Remove(target);
             }
         }
-        if (kind == "discovery.egg") frame.ExplainedEggs = matched.Count;
-        return matched;
+        return assigned;
     }
 
     private bool Explains(View v, PatrolFix egg)
     {
-        // A creature can roam. A distant bearing alone cannot establish its
-        // identity across routes, even with only one known target in range.
-        if (v.Mark.Kind == "discovery.special")
-            return v.Mark.Direct && Point(v).DistanceTo(egg.Position) <= 3 && !egg.Proof.Peers.Contains(v.Mark.Track);
         if (egg.Proof.Peers.Contains(v.Mark.Track) ||
             _tracks.TryGetValue(v.Mark.Track, out var track) &&
             (track.Peers.Contains(egg.Proof.Track) || track.Peers.Overlaps(egg.Proof.Aliases ?? []) ||
@@ -374,20 +373,18 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         if (Intersect(rays) is { } fix && RangeConsistent(views, fix))
             return new(fix, "discovery.bearings", views.Where(v => Supports(v, fix)).ToArray());
 
-        // Nearly parallel rays cannot supply depth. Retain only a unique compatible site.
-        // Evaluate the whole candidate set, never the nearest site to a projected midpoint.
-        string kind = track.Kind == "discovery.egg" ? "egg" : "special";
+        // An outer special supplies a bearing even if it happens to point
+        // at a unique habitat. Only a stationary egg can use a catalog fix.
+        if (track.Kind != "discovery.egg") return null;
         // A simultaneously seen, independently measured icon already accounts for its site.
         var occupied = usePeers ? track.Peers.Select(id => _tracks.GetValueOrDefault(id)?.Fit)
             .Where(f => f != null && f.Site == null).Select(f => f!.Position).ToArray() : [];
-        var candidates = sites.Where(s => s.Kind == kind && atlas.Contains(new(s.X, s.Y)))
+        var candidates = sites.Where(s => s.Kind == "egg" && atlas.Contains(new(s.X, s.Y)))
             .Where(s => !occupied.Any(p => p.DistanceTo(new(s.X, s.Y)) < 2))
             .Where(s => rays.All(v => Supports(v, new(s.X, s.Y))) && RangeConsistent(views, new(s.X, s.Y)))
             .Take(2).ToArray();
         if (candidates is not [var site]) return null;
         WorldPoint location = new(site.X, site.Y);
-        if (kind == "special" && sites.Any(b => b.Kind == "boss" && new WorldPoint(b.X, b.Y).DistanceTo(location) <= 6))
-            return null;
         return new(location, "discovery.patrolSite", views.Where(v => Supports(v, location)).ToArray(), site.Id);
     }
 
@@ -436,31 +433,12 @@ internal sealed class PatrolSurvey(AtlasInfo atlas, double scale, KiboSite[] sit
         Math.Max(a.Views[0].Frame.CapturedMs, b.Views[0].Frame.CapturedMs) -
         Math.Min(a.Views[^1].Frame.CapturedMs, b.Views[^1].Frame.CapturedMs);
 
-    // The earlier measured point and a unique nearby habitat constrain identity only.
-    // Resolve the merged track again so the final coordinate follows the last direct sighting.
-    private bool Roaming(Track a, Track b)
-    {
-        if (a.Kind != "discovery.special" || a.Fit is not { Method: "discovery.moving" } near ||
-            a.Views[0].Frame.Segment != b.Views[0].Frame.Segment || Gap(a, b) is not (>= 0 and <= 3500) ||
-            !a.Passed || !b.Passed) return false;
-        var next = b.Views[0];
-        if (a.Views[^1].Frame.CapturedMs > next.Frame.CapturedMs) return false;
-        var p = near.Position;
-        if (b.Fit is { } other)
-        {
-            if (other.Method != "discovery.moving" || p.DistanceTo(other.Position) > 12 ||
-                !next.Mark.Direct || next.Origin.DistanceTo(p) > 20 || Point(next).DistanceTo(p) > 7) return false;
-        }
-        else if (b.Views.Any(v => v.Mark.Direct || v.Along(p) < PatrolMark.ClipRadius * scale || v.Along(p) > 85 ||
-            v.Offset(p) > 8 || v.Offset(p) > v.Along(p) * .16)) return false;
-        var nearby = sites.Where(s => s.Kind == "special" && p.DistanceTo(new(s.X, s.Y)) < 16).Take(2).ToArray();
-        return nearby is [var only] && p.DistanceTo(new(only.X, only.Y)) <= 2;
-    }
-
     private bool CanJoin(Track anchor, Track other)
     {
         if (Separate(anchor, other)) return false;
-        if (Roaming(anchor, other)) return true;
+        // Leave all direct-to-rim assignments to the frame-wide pass, including
+        // cases where the original track ID changed during the approach.
+        if (anchor.Kind == "discovery.special" && anchor.Fit?.Method == "discovery.moving") return false;
         if (anchor.Fit is not { } fit) return false;
         if (other.Fit is { } b && (fit.Position.DistanceTo(b.Position) > 4 ||
             fit.Site != null && b.Site != null && fit.Site != b.Site)) return false;
