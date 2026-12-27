@@ -8,7 +8,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
     public string Label => "ap.harvest";
     public int Count => 2;
     private int _completed = harvest ? 0 : 2, _escapes;
-    private bool _returning;
+    private bool _returning, _confirmed, _retried;
     private bool _homeSettled;
     private bool _starting = true;
     private int _menuAttempts;
@@ -32,6 +32,10 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
         var scene = await game.ObserveAsync(frame, run, cancel, homeTarget: scanning ? "ap.buildings" : "ap.home", returningFromHarvest: _starting || _returning)
             .ConfigureAwait(false);
         if (game.BlockedReason is { } blocked) return Fail(run, blocked);
+        // The shared session handles receipt popups before returning a scene.
+        if (_returning && _escapes == 0 && frame != null && frame.Sequence != _sentFrame && game.IsCurrent(frame) &&
+            game.ReceiptFrame == frame.Sequence)
+            _confirmed = true;
         if (frame == null || scene == null || scene.FrameId == _sentFrame) return StepResult.Continue;
         cancel.ThrowIfCancellationRequested();
         if (_starting)
@@ -107,11 +111,21 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
             return StepResult.Continue;
         }
 
+        if (_escapes == 0 && scene.Overlay == "ap.settlement") _confirmed = true;
+        if (!_confirmed && !_retried && _escapes == 0 && scene is { Page: "ap.home", Overlay: null })
+        {
+            _retried = true;
+            _returning = false;
+            _homeSettled = true;
+            _sentFrame = scene.FrameId;
+            return StepResult.Continue;
+        }
         var action = HomeHarvest.ReturnStep(scene.Page, scene.Overlay, _escapes);
         if (action == HomeHarvest.ReturnAction.Arrived)
         {
             _returning = false;
             _deadline = 0;
+            _confirmed = _retried = false;
             _completed++;
             run.Stage(run.Live with { GoalIndex = _completed, Status = "harvest.menu" }, $"{_completed + 1}/3");
             if (_completed < Count) return StepResult.Continue;

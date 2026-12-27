@@ -242,6 +242,9 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        _watchRow = BuildingRowMoved = false;
+        ReceiptFrame = -1;
+        _arrival.Reset();
         Farming.Break();
         _stationTeam.Reset();
         _pendingClearAt = null;
@@ -284,6 +287,7 @@ public sealed partial class GameSession : IDisposable
 
     public void Act(RunContext run, Scene scene, InputAction action, int settleMs)
     {
+        WatchBuildingRow(scene, action);
         if (action.Kind is InputKind.Click or InputKind.Scroll)
             settleMs = Math.Max(MinimumSettleMs, settleMs);
         run.Send(action);
@@ -329,6 +333,7 @@ public sealed partial class GameSession : IDisposable
 
     private void Interrupt(RunContext run, string reason, bool frozen = false)
     {
+        _watchRow = BuildingRowMoved = false;
         _card.Reset();
         ResetStationSweep();
         if (reason != "farm.fighting")
@@ -416,6 +421,7 @@ public sealed partial class GameSession : IDisposable
             if (resumed) _pageRecovery.Begin(run.NowMs, frame.Sequence);
         }
         long now = run.NowMs;
+        if (_watchRow) ObserveBuildingRow(frame);
         if (now < _waitUntil) return false;
         if (_pageRecovery.Waiting(now, frame.Sequence))
         {
@@ -435,7 +441,8 @@ public sealed partial class GameSession : IDisposable
         bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
-        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false, bool stationaryProbe = false)
+        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
+        bool stationaryProbe = false, bool insideProduction = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -578,6 +585,7 @@ public sealed partial class GameSession : IDisposable
         var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
         if (delivery != DeliveryPopup.Decision.Other)
         {
+            if (scene.Overlay == "ap.receipt" && delivery != DeliveryPopup.Decision.Review) ReceiptFrame = scene.FrameId;
             Interrupt(run, delivery == DeliveryPopup.Decision.Review ? "session.needsReview" :
                 scene.Overlay == "ap.monthlyReceipt" ? "session.monthlyReceipt" :
                 scene.Overlay == "ap.subscription" ? "session.subscription" : "session.receipt");
@@ -664,17 +672,11 @@ public sealed partial class GameSession : IDisposable
         }
         // A temporary OCR miss must not invalidate an in-flight submission or trigger Escape.
         if (identifyingBuilding && scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger")) return scene;
-        if (homeTarget == "ap.smelt" && MillView.ShouldWait(scene.Page, scene.Overlay, false))
+        if ((homeTarget == "ap.smelt" && insideProduction || insideMill) && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
         {
-            run.Status("smelt.recheck");
-            _waitUntil = now + 350;
-            return null;
-        }
-        if (insideMill && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
-        {
-            if (run.Live.Status != "mill.recheck")
+            if (insideMill && run.Live.Status != "mill.recheck")
                 run.Log.Add("mill.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
-            run.Status("mill.recheck");
+            run.Status(insideMill ? "mill.recheck" : "smelt.recheck");
             _waitUntil = run.NowMs + 350;
             return null;
         }

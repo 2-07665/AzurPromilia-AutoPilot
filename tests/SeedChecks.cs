@@ -11,6 +11,12 @@ internal static partial class Program
     private static void SeedChecks(DateTimeOffset now)
     {
         var seedAlarm = new HomeAlarm();
+        var approach = new SeedApproach();
+        Check(!approach.Stable(0, true) && !approach.Stable(500, true) && !approach.Stable(900, false) &&
+            !approach.Stable(1000, true) && !approach.Stable(1800, true) && approach.Stable(2000, true),
+            "camera movement restarts the home arrival stability window");
+        Check(approach.TryReenter() && approach.TryReenter() && !approach.TryReenter(),
+            "a missing shop prompt allows at most two reentries");
         var cart = new SeedSelection();
         cart.Sent(100);
         Check(cart.Retry(650, true, false, true, false) == null && cart.Retry(1900, true, false, true, false) == "max",

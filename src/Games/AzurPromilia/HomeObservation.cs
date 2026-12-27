@@ -5,6 +5,27 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed partial class GameSession
 {
+    private bool _watchRow;
+    public bool BuildingRowMoved { get; private set; }
+    public long ReceiptFrame { get; private set; } = -1;
+    private readonly OverlayStillness _arrival = new();
+
+    private void WatchBuildingRow(Scene scene, InputAction action)
+    {
+        BuildingRowMoved = false;
+        _watchRow = action is { Kind: InputKind.Scroll, Value: < 0 } && scene.Page == "ap.buildings" &&
+            scene.Hits.Keys.Any(k => k.StartsWith("buildingBottom.", StringComparison.Ordinal));
+    }
+
+    // The list springs back before settled OCR. Sample just the first cell while waiting.
+    private void ObserveBuildingRow(Frame frame)
+    {
+        if (frame.Sequence <= _afterFrame || ScreenAnalysis.BuildingBase(frame, 0, 749) ||
+            !ScreenAnalysis.BuildingBase(frame, 0, 649)) return;
+        BuildingRowMoved = true;
+        _watchRow = false;
+    }
+
     // Small price and quantity labels need the bundled reader even with system OCR selected.
     private ValueTask<IReadOnlyList<TextHit>> ReadSeedText(Frame frame, PixelRect area, string locale, CancellationToken token)
     {
@@ -22,6 +43,7 @@ public sealed partial class GameSession
         if (!ReadyFrame(frame, run, token, true) || frame == null || !IsCurrent(frame)) return null;
         if (travelling && _vision.TeleportCrest(frame))
         {
+            _arrival.Reset();
             Interrupt(run, "session.loading");
             _waitUntil = run.NowMs + 1000;
             return null;
@@ -29,6 +51,10 @@ public sealed partial class GameSession
         var hits = await SeedShopVision.ReadAsync(frame, ReadSeedText, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return null;
+        // Allow idle character and foliage animation while rejecting the arrival fade and camera pan.
+        if (!travelling || !hits.TryGetValue("homeInside", out var hud)) _arrival.Reset();
+        else if (_arrival.Ready(frame.Pixels, frame.Width, frame.Height, frame.Stride, frame.CapturedMs, changePercent: 15))
+            hits["homeStable"] = hud;
         string page = hits.ContainsKey("shop") ? "seed.buy" : hits.ContainsKey("homeInside") ? "seed.approach" : "ap.unknown";
         run.Update(run.Live with { Page = page, Overlay = "", PageCapture = frame.CaptureId,
             PageMs = frame.CapturedMs, PageSource = frame.Source });

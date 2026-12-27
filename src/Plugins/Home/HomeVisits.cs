@@ -13,8 +13,9 @@ public sealed partial class HomeTask
     private int _number, _slot;
     private int[] _times = [], _eggs = [];
     private long _retryUntil, _settleUntil;
-    private bool _reading;
+    private int _readingClicks;
     private NestPlan[] Plans => schedule.Index.Nests ?? [];
+    private readonly Dictionary<int, NestPlan> _measuredPlans = [];
 
     private void BeginVisit(RunContext run)
     {
@@ -22,10 +23,11 @@ public sealed partial class HomeTask
         bool initial = !_started;
         bool refresh = initial && job.Rescan;
         _started = true;
-        _buildings = _scrolls = _stationary = 0;
-        _lastList = null;
+        _buildings = _scrolls = 0;
+        _lastBottom = null;
         _scanComplete = _partial = false;
         _visited.Clear();
+        _measuredPlans.Clear();
         _targets = null;
         var index = schedule.Index;
         if (!_hatch && index.Mill > 0 && now - index.MillChecked < TimeSpan.FromHours(6))
@@ -48,7 +50,6 @@ public sealed partial class HomeTask
             _targets = [job.Building];
             _surveyTargets = true;
         }
-        else if (_hatch && _targets == null) schedule.Index = index with { Scanned = default, Nests = [] };
         run.Update(run.Live with { GoalIndex = 0, Status = _targets == null ? "home.scanning" : "home.locating" });
         Next(Phase.Search, run, 90000);
     }
@@ -67,12 +68,12 @@ public sealed partial class HomeTask
     {
         _surveyTargets = false;
         run.Stage("home.rescan");
-        if (_hatch) schedule.Index = schedule.Index with { Scanned = default, Nests = [] };
-        else schedule.Index = schedule.Index with { Mill = 0 };
+        _scanComplete = false;
         _targets = null;
         _visited.Clear();
-        _buildings = _scrolls = _stationary = 0;
-        _lastList = null;
+        _measuredPlans.Clear();
+        _buildings = _scrolls = 0;
+        _lastBottom = null;
         Next(inside ? Phase.Leave : Phase.Search, run, 90000);
         return StepResult.Continue;
     }
@@ -109,7 +110,7 @@ public sealed partial class HomeTask
         _times = new int[4 - free];
         if (_times.Length == 0) return SavePlan(run);
         _slot = -1;
-        _reading = false;
+        _readingClicks = 0;
         _retryUntil = run.NowMs + 1800;
         Next(Phase.Measure, run, 22000);
         run.Status("hatch.measuring");
@@ -141,9 +142,13 @@ public sealed partial class HomeTask
             if (egg >= 0 && run.NowMs < _retryUntil)
             {
                 if (!Has(badge)) return StepResult.Continue;
-                if (!_reading)
+                if (_readingClicks == 0 || _readingClicks == 1 && !Has("selectedEgg" + egg) && run.NowMs >= _retryAt)
                 {
-                    _reading = game.Click(run, scene, badge, 1000);
+                    if (game.Click(run, scene, badge, 1000))
+                    {
+                        _readingClicks++;
+                        _retryAt = run.NowMs + 1600;
+                    }
                     return StepResult.Continue;
                 }
                 if (!Has("selectedEgg" + egg) || Has("incubate")) return StepResult.Continue;
@@ -153,7 +158,7 @@ public sealed partial class HomeTask
                 _times[_slot] = time;
             }
             _slot++;
-            _reading = false;
+            _readingClicks = 0;
             _retryUntil = run.NowMs + 3500;
         }
         return SavePlan(run);
@@ -162,10 +167,22 @@ public sealed partial class HomeTask
     private StepResult SavePlan(RunContext run)
     {
         var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured, lead: job.AutoVisit ? 0 : 30);
-        schedule.Index = schedule.Index with { Nests = Plans.Where(p => p.Number != _number).Append(plan).OrderBy(p => p.Number).ToArray() };
-        if (job.AutoVisit) armVisit(_number, _times.Length == 0 ? default : plan.Ends ?? plan.Visit, plan.Ends == null);
+        _measuredPlans[_number] = plan;
         run.Stage(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
         return Finish(run, _idle > 0 ? "home.partial" : null);
+    }
+
+    private void PublishPlans()
+    {
+        bool full = job.Building == 0 && (_targets == null || _surveyTargets);
+        var index = schedule.Index;
+        var plans = full ? _measuredPlans.Values.AsEnumerable() :
+            Plans.Where(p => !_measuredPlans.ContainsKey(p.Number)).Concat(_measuredPlans.Values);
+        schedule.Index = index with { Scanned = full ? DateTimeOffset.UtcNow : index.Scanned,
+            Nests = plans.OrderBy(p => p.Number).ToArray() };
+        if (job.AutoVisit)
+            foreach (var p in _measuredPlans.Values)
+                armVisit(p.Number, p.Seconds.Length == 0 ? default : p.Ends ?? p.Visit, p.Ends == null);
     }
 }
