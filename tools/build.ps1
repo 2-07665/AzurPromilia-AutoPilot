@@ -71,6 +71,7 @@ try {
     if ($LocalOnly) {
         Get-ChildItem -LiteralPath $folder -File -Filter 'apap_child_session_host.*' | Remove-Item
     }
+    & "$PSScriptRoot/publish-layout.ps1" -Path $folder
 
     # Import libraries and IntelliSense XML are for development only.
     Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -like 'onnxruntime*.lib' -or $_.Name -like 'Microsoft.Web.WebView2.*.xml' } | ForEach-Object {
