@@ -116,7 +116,7 @@ export default function KiboCodex() {
     <div className="page page-scroll" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
       {showNotice && <Dialog title={t('nav.codex')} close={dismissNotice}
         footer={<button className="button primary" onClick={dismissNotice}>{t('dialog.acknowledge')}</button>}>
-        <p style={{ fontSize: '1.1em', fontWeight: 600 }}>{t('codex.startNotice')}</p>
+        <p style={{ fontSize: '1.1em', fontWeight: 600, whiteSpace: 'pre-line' }}>{t('codex.startNotice')}</p>
       </Dialog>}
       <section className="panel" style={{ padding: '12px 14px', display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: '1 1 200px' }}>
