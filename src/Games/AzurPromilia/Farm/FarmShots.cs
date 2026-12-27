@@ -52,6 +52,7 @@ public sealed class FarmShots : IDisposable
         using var area = view.Crop(frame.Content);
         using var bgr = new Mat();
         Cv2.CvtColor(area, bgr, ColorConversionCodes.BGRA2BGR);
+        UidMask.Paint(bgr, new(0, 0, bgr.Width, bgr.Height));
         var jpeg = bgr.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, 88)]);
         string name = $"{kind}-{Interlocked.Increment(ref _sequence):D22}.jpg";
         if (kind == Found)

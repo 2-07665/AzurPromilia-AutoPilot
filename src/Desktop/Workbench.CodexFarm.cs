@@ -44,9 +44,8 @@ internal sealed partial class Workbench
             using var suliuTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_suliu_btn.png"));
             using var clearTeamTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_clear_team_btn.png"));
             using var char1Tpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char1.png"));
-            using var char2McTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char2_mc.png"));
-            using var char2Alt = LoadTemplateMat(Path.Combine(tplDir, "farm_char2_mc_alt.png"), ImreadModes.Grayscale);
-            using var char3Tpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char3.png"));
+            using var char2Tpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char3.png"));
+            using var char3Tpl = LoadTemplateMat(Path.Combine(tplDir, "farm_char_hanyouyou.png"));
             using var nextHouseTpl = LoadTemplateMat(Path.Combine(tplDir, "farm_kibo_next_house.png"));
 
             using var vision = new GameVision(Path.Combine(BundledGameContent, "visual"), locale,
@@ -133,8 +132,8 @@ internal sealed partial class Workbench
                     return;
                 }
 
-                // Step 8 & 9: Open character picker and deploy the 3 target characters (including contour-matched protagonist)
-                bool deployed = await SelectFarmCharactersAsync(runId, dev, char1Tpl, char2McTpl, char2Alt, char3Tpl, ocr, locale, cancel).ConfigureAwait(false);
+                // Step 8 & 9: Open character picker and deploy the 3 target characters (忒拉拉 -> 艾妮丝 -> 寒悠悠)
+                bool deployed = await SelectFarmCharactersAsync(runId, dev, char1Tpl, char2Tpl, char3Tpl, ocr, locale, cancel).ConfigureAwait(false);
                 if (!deployed)
                 {
                     _log.Add("codex.farmLog", "team=incomplete");

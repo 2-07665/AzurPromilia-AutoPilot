@@ -164,6 +164,21 @@ internal static partial class Program
             "001 stronger second lap must not split the original handoff or replay the alert");
         KiboMap one = new("felis", "test", [Site("a", 100)]);
         KiboMap two = one with { Sites = [Site("a", 100), Site("b", 106)] };
+        var lap1 = Sample(90, 119, 208, Track("first") with { OverlapPoints = [new(100, 100)] });
+        lap1 = lap1 with { Item = lap1.Item with { Detail = "discovery.moving|17|16" } };
+        var lap2 = lap1 with { Item = lap1.Item with { Id = 91, Source = "patrol:8", Position = new(114.5, 100) },
+            Proof = Track("second") with { OverlapPoints = [new(100.5, 100)] } };
+        var revisitGroup = service.Group([lap1, lap2], _ => one);
+        Check(revisitGroup.Rows.Single().Position == lap1.Item.Position && !revisitGroup.IsFirstSighting(91),
+            "a reviewed spawn identifies two displaced fixes across laps without moving the pin");
+        Check(service.Group([lap1, lap2], _ => two).Rows.Count == 2 &&
+            service.Group([lap1, lap2 with { Proof = lap2.Proof! with { Peers = ["other"] } }], _ => one).Rows.Count == 2 &&
+            service.Group([lap1, lap2 with { Item = lap2.Item with { Time = noon.AddDays(1) } }], _ => one).Rows.Count == 2,
+            "competing sites, simultaneous icons and different game days keep separate fixes");
+        var nextPin = readings[0] with { Item = readings[0].Item with { Source = "patrol:8" } };
+        Check(service.Group([lap1, nextPin], _ => one).PreviewPoints.Count == 0 &&
+            service.Group([lap1, nextPin with { Proof = nextPin.Proof! with { Peers = ["other"] } }], _ => one)
+                .PreviewPoints.Count == 1, "only a unique reviewed owner can stand in for a later live pin");
         Check(Ids(best, first).Length == 2 &&
             service.Group([best, first], _ => one).Rows.Count == 1 &&
             service.Group([best, first], _ => two).Rows.Count == 2,

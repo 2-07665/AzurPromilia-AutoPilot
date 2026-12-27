@@ -15,6 +15,7 @@ public sealed partial class GameSession : IDisposable
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
     private readonly bool _fight;
+    public FarmDiary Farming { get; } = new();
     private readonly Func<Scene, InputAction?>? _combat;
     private long _afterFrame = -1;
     private long _waitUntil;
@@ -108,6 +109,16 @@ public sealed partial class GameSession : IDisposable
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
     private bool _patrolling;
+    private readonly MeasuredTravel _travelMeter;
+
+    internal void MeasureTravel(RunContext run, Frame frame, WorldPoint point, bool flying)
+    {
+        if (!_patrolling) return;
+        var delta = _travelMeter.Add(frame.CaptureId, frame.CapturedMs, Discontinuity, point, flying);
+        run.ObserveMotion(DateTimeOffset.Now, delta.Elapsed, delta.Flight);
+    }
+
+    internal void BreakTravel() => _travelMeter.Reset();
     private long? _landingConfirmed;
     private byte[]? _landingHealth;
 
@@ -121,6 +132,7 @@ public sealed partial class GameSession : IDisposable
     {
         if (!_patrolling) return;
         Scanner?.Reset();
+        _travelMeter.Reset();
         _landingConfirmed = now;
         _landingHealth = null;
     }
@@ -206,6 +218,7 @@ public sealed partial class GameSession : IDisposable
         Hud = new(text, settings.GameLocale, sprint);
         Spatial = new(assets.Relief, assets.Atlas, assets.NavMesh) { ClearPanel = Hud.ClearPanel };
         TargetMap = assets.Atlas.Id;
+        _travelMeter = new(assets.Atlas);
         NavigationPolicy = navigation;
         _teleports = assets.Teleports;
         _bossStarts = assets.BossStarts;
@@ -229,6 +242,7 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        Farming.Break();
         _stationTeam.Reset();
         _pendingClearAt = null;
         CloudDelay?.Reset();
@@ -486,7 +500,12 @@ public sealed partial class GameSession : IDisposable
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return null;
         if ((waitingPin || readingPin && now - _waitUntil < 1050) && scene is { Page: "ap.unknown", Overlay: null }) return null;
-        if (_fight) run.ContinuousScanMeters = scene.Flying ? 0 : SiteCoverage.WalkingMeters;
+        if (_fight)
+        {
+            run.ContinuousScanMeters = scene.Flying ? 0 : SiteCoverage.WalkingMeters;
+            Farming.Observe(frame.CaptureId, frame.CapturedMs, scene is
+                { Page: "ap.world", Overlay: null, Transition: false, MiniMap: not null });
+        }
         _previousPage = scene.Page;
         bool briefUnknown = CloudDelay != null && frame.Source == CaptureMode.Cloud && position?.Teleport == null && !fighting &&
             scene is { Page: "ap.unknown", Overlay: null, InCombat: false, Transition: false } && !scene.Hits.ContainsKey("danger");
@@ -756,6 +775,7 @@ public sealed partial class GameSession : IDisposable
 
     public void Dispose()
     {
+        Farming.End("ended");
         if (_travelLog != null && CloudDelay is { } delay)
             _travelLog.Add("nav.cloudDecisions", delay.Decisions.Summary(delay));
         _watch?.Dispose();

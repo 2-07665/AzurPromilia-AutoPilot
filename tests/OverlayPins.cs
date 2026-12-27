@@ -9,6 +9,10 @@ internal static partial class Program
 {
     private static void OverlayPins()
     {
+        Check(OverlayRegion.UidBounds(new(0, 0, 1920, 1080)) == new PixelRect(104, 1042, 232, 38) &&
+            OverlayRegion.UidBounds(new(-1280, 36, 1280, 720)) is { X: -1211, Right: -1056, Bottom: 756 } &&
+            OverlayRegion.UidBounds(new(0, 0, 2560, 1080)) is { X: 104, Right: 448, Bottom: 1080 },
+            "UID masking follows the content origin and covers both HUD scaling conventions");
         Check(OverlayEdge.Project(20, 40, 320, 16, 24) == null && OverlayEdge.Project(0, 0, 320, 16, 24) == null, "visible pins stay in place");
         Check(OverlayEdge.Project(0, -288, 320, 16, 24) == (0, -144), "north edge relative to player");
         Check(OverlayEdge.Project(-288, 144, 320, 16, 24) == (-144, 72), "preserve bearing at west edge");

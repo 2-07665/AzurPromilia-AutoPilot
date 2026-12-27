@@ -151,6 +151,7 @@ export type Settings = {
   miniPixelsPerMeter: number
   moveMetersPerSecond: number
   showPreview: boolean
+  maskUid: boolean
   autoElevate: boolean
   excludeFirstCore: boolean
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
@@ -269,6 +270,7 @@ export type Snapshot = {
   overlayOptions?: OverlayOptions
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
+  uidOverlayFailed?: boolean
   screenshot?: { sequence: number; file?: string; error?: string }
   feedbackMark?: { sequence: number; file?: string | null; complete: boolean; reason?: string | null }
   screenshotKeyReady?: boolean
@@ -437,6 +439,47 @@ export type Work = {
   remoteHash: string
   remoteType: string
   description: string
+}
+export type ArchiveFilter = {
+  from: string | null; to: string | null; map: string; plugin: string; unassigned: boolean
+  page: number; kind: string; state: string; farmGroup: string; farmPage: number
+}
+export type FarmTotals = {
+  activeMs: number; searches: number; found: number; dry: number; clears: number; bossKills: number
+  legacyBossKills: number; interrupted: number; unobserved: number
+  clearsPerHour?: number; searchesPerHour?: number; bossPerHour?: number
+}
+export type FarmGroup = {
+  key: string; name: string; map: string; position?: Point; layer: number; version?: string; totals: FarmTotals
+}
+export type FarmReport = {
+  total: FarmTotals; lines: FarmGroup[]; stations: FarmGroup[]; legacyRuns: number; earlierClears: number
+  timeline: PageResult<{
+    time: string; map: string; line: string; site?: string; position?: Point; mode?: string; result: string
+    activeMs: number; durationMs: number; cooldownMs: number; interval?: number; discovery?: Discovery
+  }>
+}
+export type ExplorationTotals = {
+  specials: number; eggs: number; caught: number; missed: number; pending: number
+  manual: number; attempts: number; duration: number; missingDuration: number
+}
+export type ExplorationReport = {
+  farm: FarmReport
+  name: string; names: string[]; today: string; earliest?: string; updated: string; retained: number
+  total: ExplorationTotals
+  maps: { map: string; totals: ExplorationTotals }[]
+  days: { day: string; totals: ExplorationTotals }[]
+  routes: {
+    plugin: string; map: string; route: string; label: string; version: string; legacy: boolean
+    attempts: number; settled: number; firstDone: number; done: number; failed: number; partial: number
+    stopped: number; unavailable: number; interrupted: number; running: number
+    median?: number; p90?: number; failureMs: number; timed: number; scans: number; scansPerHour?: number
+  }[]
+  finds: PageResult<{ discovery: Discovery; state: string; timestamp: number; searches?: number }>
+  scans: {
+    activeMs: number; flightMeters: number; frames: number; specialSites: number; eggSites: number
+    hits: number; unmatched: number; openSearch: number; skipped: number; since?: string
+  }
 }
 type PageQuery = { page: number; size: number }
 export type PageResult<T> = { total: number; items: T[] }
@@ -611,6 +654,9 @@ export interface Commands {
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny'; combined?: boolean }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, { plans: SavedPlan[]; missing: boolean } | null]
+  explorationArchive: [ArchiveFilter, ExplorationReport]
+  selectArchive: [{ name: string }, boolean]
+  archiveAnnotation: [{ id: number; source: string; timestamp: number; assign: boolean; missed: boolean }, boolean]
   history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
@@ -627,7 +673,7 @@ export interface Commands {
     id: string; cutoff: string; count: number; bytes: number
     history?: {
       batches: number; runs: number; defaultRuns: number; japaneseRuns: number
-      samples: number; moduleLogs: number; discoveries: number; reviewed: number
+      samples: number; moduleLogs: number; discoveries: number; reviewed: number; archiveRows: number
     } | null
   }]
   cleanStorage: [{ id: string }, { count: number; bytes: number; skipped: number }]

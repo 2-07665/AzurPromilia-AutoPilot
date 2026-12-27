@@ -211,7 +211,7 @@ public sealed partial class FarmEngine
         var live = run.Live;
         var here = live.PoseCapture == frame.CaptureId && frame.CapturedMs - live.PoseMs is >= 0 and <= 500
             ? live.Pose : null;
-        var scan = _game.Scanner is { } scanner ? scanner.ScanFarm(frame, scene, here, run) : default;
+        var scan = _game.Scanner is { } scanner ? scanner.ScanFarm(frame, scene, here, run, _game.Farming) : default;
         if (scan.Reused)
         {
             _vision.ResetVotes();

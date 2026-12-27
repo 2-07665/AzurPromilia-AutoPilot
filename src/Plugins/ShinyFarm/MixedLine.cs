@@ -73,8 +73,10 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         }
         string subject = FarmStation.BossSubject(route.MapId, _boss.Id);
         if (run.CompletedHere(run.Live.GoalIndex, subject) >= point.Station!.BossCampKills) return true;
-        int today = run.CompleteAction(run.Live.GoalIndex, subject, DateTimeOffset.Now);
-        run.Journal.NoteCleared(FarmBatch.Id, route.Id, point.Position);
+        var time = DateTimeOffset.Now;
+        int today = run.CompleteAction(run.Live.GoalIndex, subject, time);
+        game.Farming.Boss(point, subject, time, "s", (long)(point.Station.BossRespawnS * 1000));
+        run.Journal.NoteCleared(FarmBatch.Id, route.Id, point.Position, run.Id);
         if (!point.Station.DailyFull(today) && run.CompletedHere(run.Live.GoalIndex, subject) < point.Station.BossCampKills)
             _bossDue = run.NowMs + (long)(point.Station.BossRespawnS * 1000);
         run.Stage("farmShiny.bossKill", $"#{Reached + 1} · {_boss.Label} · {today}");
@@ -85,9 +87,11 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     {
         var anchor = route.Points[Reached];
         long now = run.NowMs;
+        if (cooldowns.Ordinary(anchor)) game.Farming.Cleared();
         long until = cooldowns.Start(route, anchor, run.Id, at, now);
         if (until == 0) return;
-        if (anchor.Station!.Combat == "s") run.Journal.NoteCleared(FarmBatch.Id, route.Id, anchor.Position);
+        if (anchor.Station!.Combat == "s") run.Journal.NoteCleared(FarmBatch.Id, route.Id, anchor.Position, run.Id);
+        game.Farming.Leave(true, until - now);
         var key = anchor.Station.Combat == "normal" ? "farm.normalCooldown" : "farm.sCooldown";
         run.Stage(key, $"#{Reached + 1} {anchor.PointId} · {(until - now + 999) / 1000}s");
         run.Journal.NoteCooldown(FarmBatch.Id, route.Id, anchor.Position, key);
@@ -189,11 +193,13 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                         _moving.Resume(releasedAt, run.Live.Pose);
                     break;
                 case "normal":
+                    game.Farming.Enter(route.Points[Reached], "normal");
                     _normal = station(game, route, Reached, _ground, _sweep);
                     break;
                 case "s" or "land" or "dismount":
                     if (action.Kind == "s")
                     {
+                        game.Farming.Enter(route.Points[Reached], "s", _boss == null ? null : FarmStation.BossSubject(route.MapId, _boss.Id));
                         _stops = [.. MixedRoute.ShinyStops(route.Points[Reached])];
                         _nextStop = 0;
                     }
@@ -432,6 +438,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         // Keep the first eligible time, but publish only after the whole station
         // succeeds. A later special sighting or failed sweep must win.
         if (_refreshAt is long observed) RecordRefresh(run, observed);
+        game.Farming.Leave(true);
         _refreshAt = null;
         _commands = [];
         Reached++;

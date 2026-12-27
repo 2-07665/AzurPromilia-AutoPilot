@@ -15,11 +15,13 @@ internal sealed class FarmLine : IActivity
     private readonly GameSession _game;
     private readonly RunJournal _journal;
     private readonly Route _route;
+    private readonly string _version;
     private readonly bool _held;
     private readonly FarmEngine? _engine;
     private readonly MixedLine? _mixed;
     private bool _checked, _missingPicture;
     private Func<bool>? _saveFind;
+    private string? _savedOrigin;
     private Task<bool>? _saving;
     private Positioning? _returning;
 
@@ -40,12 +42,13 @@ internal sealed class FarmLine : IActivity
     /// <param name="onCleared">Centre and monotonic deadline for the map overlay.</param>
     /// <param name="goalOffset">Where this line's goals start counting among the lines of a batch.</param>
     /// <exception cref="DataError">The route needs its start and at least one point after it.</exception>
-    public FarmLine(Route route, GameSession game, RunJournal journal, FarmShots shots,
+    public FarmLine(Route route, string version, GameSession game, RunJournal journal, FarmShots shots,
         AtlasInfo atlas, Func<GameSession, Route, int, GroundTravel, SweepCircuit?, IActivity> station,
         StationCooldowns cooldowns, Action<WorldPoint, long> onCleared,
         int goalOffset = 0, (WorldPoint Pin, int Slots)? healing = null, bool lastLine = false)
     {
         _route = route;
+        _version = version;
         _game = game;
         _journal = journal;
         // A held line is skipped every time. Its engine is never built.
@@ -70,7 +73,7 @@ internal sealed class FarmLine : IActivity
                 string picture = shots.Keep(frame, FarmShots.Found);
                 _missingPicture = picture.Length == 0;
                 _saveFind = () => _journal.FoundSpecial(FarmBatch.Id, route.Id, DiscoveryVision.Special,
-                    hit.Channel, at, picture, route.MapId);
+                    hit.Channel, at, picture, route.MapId, origin => _savedOrigin = origin);
                 return _saveFind();
             });
         };
@@ -83,7 +86,7 @@ internal sealed class FarmLine : IActivity
         // its single centre event only after the corresponding evidence passes.
         if (_mixed == null) engine.SpotCleared += at =>
         {
-            _journal.NoteCleared(FarmBatch.Id, route.Id, at);
+            _journal.NoteCleared(FarmBatch.Id, route.Id, at, game.Farming.RunId);
             if (cooldowns.IntervalSec > 0)
                 onCleared(at, Environment.TickCount64 + cooldowns.IntervalSec * 1000L);
         };
@@ -103,6 +106,7 @@ internal sealed class FarmLine : IActivity
                 run.Stage(run.Live with { Status = "farmShiny.avoided" }, _route.Name);
                 return StepResult.Done;
             }
+            _game.Farming.Start(run, _route, _version);
         }
         FarmStep step = FarmStep.Shiny;
         if (_saving == null && _saveFind == null)
@@ -148,6 +152,7 @@ internal sealed class FarmLine : IActivity
                     return StepResult.Review;
                 }
                 FindSaved = true;
+                if (_savedOrigin != null) _game.Farming.Found(_savedOrigin);
                 _saveFind = null;
                 run.Release();
                 run.Stage(run.Live with { Status = "farmShiny.lineHeld", WaitUntilMs = 0, Target = null,
@@ -215,6 +220,8 @@ internal sealed class FarmLine : IActivity
         if (_mixed != null) _mixed.Reset(releasedAt, resume);
         else _game.Reset();
     }
+
+    public void Finish(string outcome) => _game.Farming.End(outcome);
 
     public void Dispose()
     {

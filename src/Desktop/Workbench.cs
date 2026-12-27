@@ -1,4 +1,5 @@
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.Patrol;
@@ -169,6 +170,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
         }
         _savedIndex = _homeSchedule.Index = ReadHomeIndex(IndexFile);
+        UidMask.Enabled = _settings.MaskUid;
         RestoreVisits(_savedIndex);
         _calibration = LoadCalibration(_settings);
         _library = OpenLibrary(_settings.GameLocale);
@@ -267,22 +269,6 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private volatile GameDisplaySize? _idleSize;
-    private long _nextSizeCheck;
-
-    private void MeasureIdleClient()
-    {
-        if (_cloud != null || _local.Status.State != "device.idle")
-        {
-            _idleSize = null;
-            _nextSizeCheck = 0;
-            return;
-        }
-        if (Environment.TickCount64 < _nextSizeCheck) return;
-        _nextSizeCheck = Environment.TickCount64 + 3000;
-        _idleSize = OverlayWindow.IdleClientSize(_settings.Device);
-    }
-
     private void UnbindIdle()
     {
         if (!_deviceBound || Automating) return;
@@ -354,7 +340,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             HomeBuildings = _homeSchedule.Index.Buildings ?? [],
             SeedBought = _homeSchedule.Index.SeedDay == GameDay.Today, _homeSchedule.Index.SeedAdded,
             SeedPartial = _homeSchedule.Index.SeedPurchaseDay == GameDay.Today,
-            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
+            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
@@ -546,7 +532,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _engine.RefreshControls();
                 return;
             }
-            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode, KiboCatalog(assets.Atlas.Id));
             _exploration = activity;
             if (_cloud is null) _device.Configure(settings.Device);
             _deviceBound = true;
@@ -789,6 +775,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _calibration = LoadCalibration(next);
             }
             _settings = next;
+            UidMask.Enabled = next.MaskUid;
             if (_calibration.Turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
         }
         if (retentionChanged) ExpirePatrolHistory();

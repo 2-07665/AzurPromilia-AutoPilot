@@ -126,6 +126,7 @@ internal sealed partial class Shell : Window
                 _map = new MapOverlay(workspace);
                 _map.Attach(_closing.Token);
                 new CombatOverlay(workspace).Attach(_closing.Token);
+                new UidOverlay(workspace).Attach(_closing.Token);
             }
             await OpenWeb();
         };

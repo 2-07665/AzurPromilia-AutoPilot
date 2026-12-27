@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.JapaneseClient;
 using Apap.Windows;
 
@@ -117,6 +118,7 @@ internal sealed partial class Workbench
             }
             else File.Delete(flag);
             _settings = next;
+            UidMask.Enabled = next.MaskUid;
             _savedIndex = _homeSchedule.Index = index;
             _chestLedger = new();
             _savedChests.Clear();

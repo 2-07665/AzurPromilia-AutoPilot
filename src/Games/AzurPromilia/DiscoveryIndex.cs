@@ -259,6 +259,7 @@ public sealed partial class KiboResources
                 candidate.Clear();
             }
         }
+        var owners = new Dictionary<(DateTime Day, string Map, WorldPoint Point), DiscoveryMeasurement?>();
         foreach (var ((day, map, kind, farm), groups) in days)
         foreach (var group in groups.Where(g => g.Count > 0))
         {
@@ -276,6 +277,13 @@ public sealed partial class KiboResources
                 (ConfirmedKind(kind) == null ? null : group.FirstOrDefault(m => !unresolved.Contains(m.Item.Id))) ?? group[0];
             visible.Add(chosen.Item);
             if (kind != "discovery.egg") locations[chosen.Item.Id] = chosen;
+            // Only one unreviewed owner can represent a new approach. Count competing
+            // groups too, even if they cannot suppress a preview themselves.
+            if (!farm && kind == "discovery.special" && Index(map)?.Match(chosen).Habitat is { } habitat)
+            {
+                var key = (day, map, new WorldPoint(habitat.X, habitat.Y));
+                if (!owners.TryAdd(key, chosen)) owners[key] = null;
+            }
         }
         var rows = visible.OrderByDescending(x => x.Time).ThenByDescending(x => x.Id).ToArray();
         // Project only after grouping. Raw coordinates, proofs and the two review passes
@@ -287,8 +295,12 @@ public sealed partial class KiboResources
             if (PreviewKind(item) is not { } kind || !locations.TryGetValue(item.Id, out var reading)) continue;
             var day = DiscoverySnapshot.ScanDay(item.Time);
             var peers = estimates[(day, item.MapId, item.Source, item.Kind)];
-            if (Index(item.MapId)?.PatrolPoint(reading, peers) is not { } point ||
-                !shown.Add((day, item.MapId, item.Source, kind, point))) continue;
+            if (Index(item.MapId) is not { } index || index.PatrolPoint(reading, peers) is not { } point) continue;
+            if (kind == "discovery.special" && reading.Proof is { Peers.Length: 0 } &&
+                owners.GetValueOrDefault((day, item.MapId, point)) is
+                    { Item.Review: null, Proof: { OverlapPoints.Length: > 0, Peers.Length: 0 } } owner &&
+                owner.Item.Source != item.Source) continue;
+            if (!shown.Add((day, item.MapId, item.Source, kind, point))) continue;
             points.Add(item.Id, point);
         }
         return new(Array.AsReadOnly(rows), locations.AsReadOnly())

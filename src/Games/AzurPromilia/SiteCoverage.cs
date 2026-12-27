@@ -31,6 +31,25 @@ public sealed class SiteCoverage
 
     private int Cell(double x) => (int)Math.Floor(x / _cell);
 
+    // A separate, unconsumed index is used by the scanner. A scan covers only the current
+    // minimap view, never the corridor between two fixes or an inferred pulse radius.
+    internal void Observe(WorldPoint position, double scale, List<(string Id, string Kind)> visible)
+    {
+        visible.Clear();
+        double outer = Math.Min(60 * _units, PatrolMark.ClipRadius * scale);
+        double inner = 10 * scale; // player arrow in the normalised minimap
+        for (int x = Cell(position.X - outer); x <= Cell(position.X + outer); x++)
+        for (int y = Cell(position.Y - outer); y <= Cell(position.Y + outer); y++)
+        {
+            if (!_remaining.TryGetValue((x, y), out var sites)) continue;
+            foreach (var site in sites)
+            {
+                double distance = position.DistanceTo(new(site.X, site.Y));
+                if (distance >= inner && distance < outer) visible.Add((site.Id, site.Kind));
+            }
+        }
+    }
+
     public void Add(long run, string plugin, TrackPoint point)
     {
         int radius = plugin switch
