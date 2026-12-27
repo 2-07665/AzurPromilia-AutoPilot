@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
-import { CircleDot, PencilLine, Save, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, CircleDot, Footprints, MapPin, PencilLine, Save, Swords, Trash2 } from 'lucide-react'
 import { desktop, request, useActive, useSnapshot } from '../bridge'
 import { t } from '../text'
 import { Dialog, Field, useAction } from '../ui'
@@ -73,17 +73,20 @@ export function FarmRecordPanel({ mapId, locked }: { mapId?: string; locked: boo
       <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
       <button className="button primary" disabled={blocked} onClick={begin}>{t('farmRecord.begin')}</button>
     </>}>
-      <div className="two">
-        <Field label={t('farmRecord.name')}><input disabled={busy} value={name} maxLength={52} onChange={e => setName(e.target.value)}/></Field>
-        <Field label={t('farmRecord.speed')}><input disabled={busy} type="number" value={speed} min="300" max="2500"
-          onChange={e => setSpeed(e.target.value)}/></Field>
+      <FarmRecordFlow forward={home?.settings.bindings.forward || 'W'} formation={formation}/>
+      <div className="farm-record-guide">
+        <div className="two">
+          <Field label={t('farmRecord.name')}><input disabled={busy} value={name} maxLength={52} onChange={e => setName(e.target.value)}/></Field>
+          <Field label={t('farmRecord.speed')}><input disabled={busy} type="number" value={speed} min="300" max="2500"
+            onChange={e => setSpeed(e.target.value)}/></Field>
+        </div>
+        <p>{t('farmRecord.instructions')}</p>
+        <div className="farm-record-keys">
+          <div><kbd>{t('farmRecord.middle')}</kbd><strong>{t('farmRecord.lock')}</strong><span>{t('farmRecord.lockNote')}</span></div>
+          <div><kbd>{formation}</kbd><strong>{t('farmRecord.formation')}</strong><span>{t('farmRecord.formationNote')}</span></div>
+        </div>
+        <p>{t('farmRecord.notes')}</p>
       </div>
-      <p>{t('farmRecord.instructions')}</p>
-      <div className="farm-record-keys">
-        <div><kbd>{t('farmRecord.middle')}</kbd><strong>{t('farmRecord.lock')}</strong><span>{t('farmRecord.lockNote')}</span></div>
-        <div><kbd>{formation}</kbd><strong>{t('farmRecord.formation')}</strong><span>{t('farmRecord.formationNote')}</span></div>
-      </div>
-      <p>{t('farmRecord.notes')}</p>
     </Dialog>}
     {dialog === 'discard' && <Dialog title={t('farmRecord.discard')} close={close} busy={busy} focusBody footer={<>
       <button className="button" onClick={close}>{t('common.cancel')}</button>
@@ -97,4 +100,23 @@ export function FarmRecordPanel({ mapId, locked }: { mapId?: string; locked: boo
       </button>)}
     </Dialog>}
   </>
+}
+
+function FarmRecordFlow({ forward, formation }: { forward: string; formation: string }) {
+  const lock = <kbd>{t('farmRecord.middle')}</kbd>
+  const steps = [
+    { icon: MapPin, label: 'farmRecord.teleport', keys: <kbd>{forward}</kbd> },
+    { icon: Footprints, label: 'farmRecord.move', keys: lock },
+    { icon: Swords, label: 'farmRecord.battle', keys: <>
+      <kbd>{formation}</kbd><ArrowRight size={14} aria-hidden="true"/><kbd>{t('farmRecord.escape')}</kbd>
+    </> },
+    { icon: Footprints, label: 'farmRecord.move', keys: lock },
+    { icon: Swords, label: 'farmRecord.battle' },
+  ]
+  return <ol className="farm-record-flow" aria-label={t('farmRecord.flow')}>
+    {steps.map(({ icon: Icon, label, keys }, index) => <li key={index}>
+      <strong><Icon size={17} aria-hidden="true"/>{t(label)}</strong>
+      {keys && <div><ArrowDown size={17} aria-hidden="true"/>{keys}</div>}
+    </li>)}
+  </ol>
 }
