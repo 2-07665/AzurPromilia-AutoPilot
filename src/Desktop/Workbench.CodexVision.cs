@@ -289,10 +289,9 @@ internal sealed partial class Workbench
             {
                 var m = Regex.Match(hit.Text, @"(\d+)/\d*");
                 int dy = hit.Y - skillY.Value;
-                if (m.Success && dy >= -8 && dy <= maxDy)
+                if (m.Success && dy >= -8 && dy <= maxDy && int.TryParse(m.Groups[1].Value, out int cur))
                 {
                     int dist = Math.Abs(dy);
-                    int cur = int.Parse(m.Groups[1].Value);
                     if (!best.HasValue || dist < best.Value.Dist) best = (dist, cur, hit.Text);
                 }
             }

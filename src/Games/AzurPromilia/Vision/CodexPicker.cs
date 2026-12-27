@@ -5,10 +5,17 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public static class CodexPicker
 {
+    // System OCR often merges three-digit numbers and the adjacent badge into one line.
+    // Prefer the existing local reader for card text only. Keep the system reader as fallback.
+    public static ReadText CardReader(GameVision vision) => (frame, area, locale, token) =>
+        vision.RecheckText(frame, area, token) is { Count: > 0 } hits
+            ? ValueTask.FromResult(hits)
+            : vision.ReadHudText(frame, area, locale, token);
+
     public static async ValueTask<IReadOnlyList<TextHit>> Labels(Frame frame, bool expanded,
-        ReadText read, string locale, CancellationToken cancel)
+        ReadText read, string locale, CancellationToken cancel, int row = 0)
     {
-        var top = CodexCards.At(frame.Width, frame.Height, 328, expanded ? 284 : 870);
+        var top = CodexCards.At(frame.Width, frame.Height, 328, expanded ? 284 + row * 172.5 : 870);
         var size = CodexCards.At(frame.Width, frame.Height, 1280, 55);
         return await read(frame, new(top.X, top.Y, size.X, size.Y), locale, cancel).ConfigureAwait(false);
     }
