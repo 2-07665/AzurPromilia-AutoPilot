@@ -36,6 +36,58 @@ public static class CodexPicker
             Light(1651, 944, 26, 24) + 35 < Light(1696, 944, 26, 24);
     }
 
+    // Restrict the work to the character drawer. The protagonist can change hair and
+    // clothing colours, so compare outlines instead of portrait colours for that slot.
+    public static (Pixel Pos, double Score, bool Alternate)? Character(Frame frame, Mat? portrait,
+        bool protagonist, Mat? alternateEdges)
+    {
+        int x = (int)(frame.Width * .03), y = (int)(frame.Height * .16);
+        using var image = frame.View();
+        using var region = image.Crop(new(x, y, (int)(frame.Width * .40), (int)(frame.Height * .69)));
+        using var search = new Mat();
+        if (protagonist) Outline(region, search);
+        else Cv2.CvtColor(region, search, ColorConversionCodes.BGRA2BGR);
+
+        (Pixel Pos, double Score, bool Alternate)? best = null;
+        if (portrait != null && !portrait.Empty())
+        {
+            using var outline = new Mat();
+            if (protagonist) Outline(portrait, outline);
+            Match(protagonist ? outline : portrait, false);
+        }
+        // The alternate template is a face-only gradient, without clothes, rank or element badge.
+        if (protagonist && alternateEdges != null && !alternateEdges.Empty()) Match(alternateEdges, true);
+        return best;
+
+        void Match(Mat pattern, bool alternate)
+        {
+            foreach (double scale in new[] { frame.Width / 1920d, .55, .65, .72, .78, .85, .92, 1, 1.1, 1.22 }.Distinct())
+            {
+                int w = (int)(pattern.Cols * scale), h = (int)(pattern.Rows * scale);
+                if (w < 16 || h < 16 || w >= search.Cols || h >= search.Rows) continue;
+                using var resized = new Mat();
+                Cv2.Resize(pattern, resized, new Size(w, h), 0, 0, InterpolationFlags.Area);
+                using var scores = new Mat();
+                Cv2.MatchTemplate(search, resized, scores, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(scores, out _, out double score, out _, out Point pos);
+                if (score > (best?.Score ?? 0) && (!alternate || score >= .55))
+                    best = (new Pixel(x + pos.X + w / 2, y + pos.Y + h / 2), score, alternate);
+            }
+        }
+    }
+
+    private static void Outline(Mat image, Mat edges)
+    {
+        using var gray = image.Gray();
+        using var gx = new Mat();
+        using var gy = new Mat();
+        Cv2.Sobel(gray, gx, MatType.CV_32F, 1, 0);
+        Cv2.Sobel(gray, gy, MatType.CV_32F, 0, 1);
+        using var magnitude = new Mat();
+        Cv2.Magnitude(gx, gy, magnitude);
+        magnitude.ConvertTo(edges, MatType.CV_8U);
+    }
+
     // Both grid layouts use the same badge, with a tighter crop in the picker.
     public static bool? Badge(Mat hsv, double threshold)
     {
