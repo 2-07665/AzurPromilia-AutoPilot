@@ -21,7 +21,7 @@ public sealed class OverlayStillness
         _changedAt = null;
     }
 
-    public bool Ready(ReadOnlySpan<byte> pixels, int width, int height, int stride, long now)
+    public bool Ready(ReadOnlySpan<byte> pixels, int width, int height, int stride, long now, int changePercent = 2)
     {
         int changed = 0;
         for (int row = 0; row < Rows; row++)
@@ -37,7 +37,7 @@ public sealed class OverlayStillness
             }
         }
         // Ignore small animated markers and the cursor. A new map must also settle before locating.
-        if (!_initialized || changed >= _sample.Length / 50)
+        if (!_initialized || changed >= _sample.Length * changePercent / 100)
         {
             _initialized = true;
             _sample.CopyTo(_reference, 0);

@@ -3,6 +3,7 @@
   "seed.unavailable": "未能确认种子管理界面",
   "seed.enter": "前往家园购买种子",
   "seed.approach": "靠近栗栗花小铺",
+  "seed.reenter": "未出现小铺交互提示，退出家园后重新进入",
   "seed.buy": "核对每日限购种子",
   "seed.reward": "已领取购买的种子",
   "seed.soldOut": "今日限购种子已售罄",
