@@ -31,7 +31,14 @@ public sealed record ChestCheckpointPolicyConfig(
     double CombatTargetLostGraceSeconds = 0.65,
     double CombatSearchYawDeg = 60.0,
     double CombatTimeoutSeconds = 35.0,
-    string[]? CancelReceiptKeywords = null)
+    string[]? CancelReceiptKeywords = null,
+    double CombatTargetLostTimeoutSeconds = 8.0,
+    double AwaitRewardScanDelaySeconds = 3.0,
+    double CombatHpOnlyFallbackSeconds = 2.0,
+    double CombatRealignIntervalSeconds = 4.0,
+    double CombatMimicMinConfidence = 0.50,
+    double CombatRealignXMin = 0.25,
+    double CombatRealignXMax = 0.75)
 {
     private static readonly string[] DefaultNudgeSequence = ["W", "D", "S", "A"];
     private static readonly string[] DefaultCancelKeywords = ["cancel", "hotkey", "focus", "abort", "interrupted"];
@@ -62,12 +69,20 @@ public sealed record ChestCheckpointPolicyConfig(
         RequirePos(CombatTargetLostGraceSeconds);
         RequirePos(CombatSearchYawDeg);
         RequirePos(CombatTimeoutSeconds);
+        RequirePos(CombatTargetLostTimeoutSeconds);
+        RequirePos(AwaitRewardScanDelaySeconds);
+        RequirePos(CombatHpOnlyFallbackSeconds);
+        RequirePos(CombatRealignIntervalSeconds);
 
         if (MinFreshFramesForEmpty <= 0 || MaxFRetries <= 0 || MinSingleYuni <= 0 || MaxDismountAttempts <= 0)
             throw new DataError("dailyChests.invalidPolicyConfig");
         if (!double.IsFinite(MimicPairMinConfidence) || MimicPairMinConfidence is <= 0 or > 1.0)
             throw new DataError("dailyChests.invalidPolicyConfig");
+        if (!double.IsFinite(CombatMimicMinConfidence) || CombatMimicMinConfidence is <= 0 or > 1.0)
+            throw new DataError("dailyChests.invalidPolicyConfig");
         if (!double.IsFinite(FrontXMin) || !double.IsFinite(FrontXMax) || FrontXMin < 0 || FrontXMin >= FrontXMax || FrontXMax > 1.0)
+            throw new DataError("dailyChests.invalidPolicyConfig");
+        if (!double.IsFinite(CombatRealignXMin) || !double.IsFinite(CombatRealignXMax) || CombatRealignXMin < 0 || CombatRealignXMin >= CombatRealignXMax || CombatRealignXMax > 1.0)
             throw new DataError("dailyChests.invalidPolicyConfig");
         if (!double.IsFinite(FrontYMin) || !double.IsFinite(FrontYMax) || FrontYMin < 0 || FrontYMin >= FrontYMax || FrontYMax > 1.0)
             throw new DataError("dailyChests.invalidPolicyConfig");
@@ -126,7 +141,18 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
     private double? _combatStartedSeconds;
     private double? _lastSkillESeconds;
     private long? _lastCombatTargetMs;
-    private int _combatFaceTapsRemaining = -1;
+    private double? _lastRealMimicSeconds;
+    private long? _lastRealMimicMs;
+    private double? _lastCombatRealignSeconds;
+    private bool _combatRealignPending;
+    private bool _combatRealignTurned;
+    private double? _combatLostSinceSeconds;
+    private bool _combatOpeningAligned;
+    private int _combatOpeningAlignTurns;
+    private bool _combatOpeningAttackDone;
+    private int _combatSearchTurnsSinceStep;
+    private int _awaitRewardScanTurns;
+    private bool _awaitRewardScanSettled;
     private double _combatSearchDir = 1.0;
     private double? _dismountPendingSinceSeconds;
     private int _dismountAttempts;
@@ -182,7 +208,18 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
         _combatStartedSeconds = null;
         _lastSkillESeconds = null;
         _lastCombatTargetMs = null;
-        _combatFaceTapsRemaining = -1;
+        _lastRealMimicSeconds = null;
+        _lastRealMimicMs = null;
+        _lastCombatRealignSeconds = null;
+        _combatRealignPending = false;
+        _combatRealignTurned = false;
+        _combatLostSinceSeconds = null;
+        _combatOpeningAligned = false;
+        _combatOpeningAlignTurns = 0;
+        _combatOpeningAttackDone = false;
+        _combatSearchTurnsSinceStep = 0;
+        _awaitRewardScanTurns = 0;
+        _awaitRewardScanSettled = false;
         _combatSearchDir = 1.0;
         _dismountPendingSinceSeconds = null;
         _dismountAttempts = 0;
@@ -308,6 +345,29 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
                     : "await_reward_timeout";
                 return Finish(ChestOutcomeStatus.Review, reason, context.ElapsedSeconds);
             }
+            if (!snapshot.InteractPromptVisible && _fDisappearedMs is { } fGoneMs &&
+                (snapshot.CapturedMs - fGoneMs) / 1000.0 >= _config.AwaitRewardScanDelaySeconds)
+            {
+                if (_lastMimicHitMs is { } hitMs && (snapshot.CapturedMs - hitMs) / 1000.0 <= _config.MimicPairMaxGapSeconds)
+                    return new ChestPolicyDecision(ChestPhase.AwaitReward, ChestIntent.WaitNextFrame, Note: "await_reward_confirming_mimic");
+                int maxScanTurns = Math.Max(1, (int)Math.Ceiling(360.0 / _config.CombatSearchYawDeg));
+                if (_awaitRewardScanTurns < maxScanTurns)
+                {
+                    if (_awaitRewardScanTurns > 0 && !_awaitRewardScanSettled)
+                    {
+                        _awaitRewardScanSettled = true;
+                        return new ChestPolicyDecision(ChestPhase.AwaitReward, ChestIntent.WaitNextFrame, Note: "await_reward_search_settle");
+                    }
+                    _awaitRewardScanTurns++;
+                    _awaitRewardScanSettled = false;
+                    return new ChestPolicyDecision(
+                        ChestPhase.AwaitReward,
+                        ChestIntent.TurnYaw,
+                        ActionId: NextActionId(ChestIntent.TurnYaw),
+                        YawDeltaDeg: Math.Round(_combatSearchDir * _config.CombatSearchYawDeg, 2),
+                        Note: "await_reward_search_mimic");
+                }
+            }
             return new ChestPolicyDecision(ChestPhase.AwaitReward, ChestIntent.WaitNextFrame, Note: "awaiting_reward_or_mimic");
         }
 
@@ -325,6 +385,8 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
         _lastFPressElapsedSeconds = context.ElapsedSeconds;
         _interactDispatchedAtMs = snapshot.CapturedMs;
         _fDisappearedMs = null;
+        _awaitRewardScanTurns = 0;
+        _awaitRewardScanSettled = false;
 
         if (snapshot.Reward.HasEvidence())
         {
@@ -431,72 +493,131 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
         _dismountPendingSinceSeconds = null;
         _unknownNonIdempotentIntents.Remove(ChestIntent.DismountT);
 
-        // Front-zone combat gate: pure visual horizontal centering (never middle-mouse lock), allowing close-up targets.
-        ChestDetectionBox? target = snapshot.BestMimic
-            ?? (snapshot.EnemyHpBars.Length > 0 ? snapshot.EnemyHpBars[0] : null);
+        _lastCombatRealignSeconds ??= context.ElapsedSeconds;
+        ChestDetectionBox? activeMimic = snapshot.BestMimic ??
+            (snapshot.CombatMimic is { } cm && cm.Confidence >= _config.CombatMimicMinConfidence ? cm : null);
+        if (activeMimic is not null)
+        {
+            _lastRealMimicSeconds = context.ElapsedSeconds;
+            _lastRealMimicMs = snapshot.CapturedMs;
+        }
+        else
+        {
+            _lastRealMimicSeconds ??= context.ElapsedSeconds;
+        }
+
+        if (_combatOpeningAttackDone &&
+            context.ElapsedSeconds - _lastCombatRealignSeconds.Value >= _config.CombatRealignIntervalSeconds)
+        {
+            if (!_combatRealignPending) _combatRealignTurned = false;
+            _combatRealignPending = true;
+        }
+
+        bool hpOnlyExpired = activeMimic is null &&
+            context.ElapsedSeconds - _lastRealMimicSeconds.Value >= _config.CombatHpOnlyFallbackSeconds;
+
+        // Periodic 4s check and post-search re-acquisition require a real mimic box: tolerate wide front zone and cap turns to 1 so close-up mimics never deadlock out of attacks.
+        if (_combatRealignPending)
+        {
+            if (activeMimic is { } realMimic)
+            {
+                _lastCombatTargetMs = snapshot.CapturedMs;
+                _combatLostSinceSeconds = null;
+                _combatSearchTurnsSinceStep = 0;
+                if (realMimic.CenterX != 0.5)
+                    _combatSearchDir = realMimic.CenterX > 0.5 ? 1.0 : -1.0;
+
+                if (!_combatRealignTurned &&
+                    (realMimic.CenterX < _config.CombatRealignXMin || realMimic.CenterX > _config.CombatRealignXMax))
+                {
+                    _combatRealignTurned = true;
+                    return new(ChestPhase.Combat, ChestIntent.TurnYaw, NextActionId(ChestIntent.TurnYaw),
+                        YawDeltaDeg: Math.Round(BoundedYawForTarget(realMimic), 2), Note: "combat_realign_turn");
+                }
+
+                _combatRealignPending = false;
+                _combatRealignTurned = false;
+                _lastCombatRealignSeconds = context.ElapsedSeconds;
+                _everNudged = true;
+                return new(ChestPhase.Combat, ChestIntent.NudgeWasd, NextActionId(ChestIntent.NudgeWasd),
+                    NudgeKey: "W", HoldSeconds: _config.NudgeHoldSeconds, Note: "combat_realign_face_w");
+            }
+
+            // If we just turned toward a confirmed mimic and the character body briefly occluded it while its HP bar stays visible, unlock auto-aim immediately instead of spinning away.
+            if (_combatRealignTurned && !hpOnlyExpired && snapshot.EnemyHpBars.Length > 0)
+            {
+                _combatRealignPending = false;
+                _combatRealignTurned = false;
+                _lastCombatRealignSeconds = context.ElapsedSeconds;
+            }
+            else
+            {
+                _combatLostSinceSeconds ??= context.ElapsedSeconds;
+                if (context.ElapsedSeconds - _combatLostSinceSeconds.Value >= _config.CombatTargetLostTimeoutSeconds)
+                    return Finish(ChestOutcomeStatus.Review, "combat_target_lost_timeout", context.ElapsedSeconds);
+
+                if (_lastRealMimicMs is { } lastMimicMs &&
+                    (snapshot.CapturedMs - lastMimicMs) / 1000.0 < _config.CombatTargetLostGraceSeconds)
+                {
+                    return new ChestPolicyDecision(ChestPhase.Combat, ChestIntent.WaitNextFrame, Note: "combat_realign_wait_mimic");
+                }
+
+                _combatRealignTurned = false;
+                return DecideCombatSearchStep("combat_search_turn");
+            }
+        }
+
+        // Auto-aim combat: align to front + tap W once before opening LMB when mimic is detected, then weave E and LMB.
+        ChestDetectionBox? target = activeMimic
+            ?? (!hpOnlyExpired && snapshot.EnemyHpBars.Length > 0 ? snapshot.EnemyHpBars[0] : null);
         if (target is { } mimic)
         {
             _lastCombatTargetMs = snapshot.CapturedMs;
-            if (IsFrontReady(mimic))
+            _combatLostSinceSeconds = null;
+            _combatSearchTurnsSinceStep = 0;
+            if (mimic.CenterX != 0.5)
+                _combatSearchDir = mimic.CenterX > 0.5 ? 1.0 : -1.0;
+
+            if (!_combatOpeningAttackDone)
             {
-                if (_combatFaceTapsRemaining < 0)
-                    _combatFaceTapsRemaining = RequiredFaceTaps(context, initialOrSearch: true);
-                if (_combatFaceTapsRemaining > 0)
+                ChestDetectionBox? openingMimic = snapshot.BestMimic ?? (_combatOpeningAlignTurns > 0 ? activeMimic : null);
+                if (!_combatOpeningAligned && (openingMimic is not null || _combatOpeningAlignTurns > 0))
                 {
-                    int remainingAfter = --_combatFaceTapsRemaining;
-                    return new ChestPolicyDecision(
-                        ChestPhase.Combat,
-                        ChestIntent.NudgeWasd,
-                        ActionId: NextActionId(ChestIntent.NudgeWasd),
-                        NudgeKey: "W",
-                        HoldSeconds: _config.NudgeHoldSeconds,
-                        Note: remainingAfter > 0 ? "combat_face_mimic_w_1" : "combat_face_mimic_w");
+                    if (openingMimic is not null && _combatOpeningAlignTurns < 3 &&
+                        (openingMimic.CenterX < _config.FrontXMin || openingMimic.CenterX > _config.FrontXMax))
+                    {
+                        _combatOpeningAlignTurns++;
+                        return new(ChestPhase.Combat, ChestIntent.TurnYaw, NextActionId(ChestIntent.TurnYaw),
+                            YawDeltaDeg: Math.Round(BoundedYawForTarget(openingMimic), 2), Note: "combat_opening_align_turn");
+                    }
+                    _combatOpeningAligned = true;
+                    _everNudged = true;
+                    return new(ChestPhase.Combat, ChestIntent.NudgeWasd, NextActionId(ChestIntent.NudgeWasd),
+                        NudgeKey: "W", HoldSeconds: _config.NudgeHoldSeconds, Note: "combat_opening_face_w");
                 }
-                if (_lastSkillESeconds is null || context.ElapsedSeconds - _lastSkillESeconds.Value >= _config.SkillECooldownSeconds)
-                {
-                    _lastSkillESeconds = context.ElapsedSeconds;
-                    return new ChestPolicyDecision(
-                        ChestPhase.Combat,
-                        ChestIntent.CastSkillE,
-                        ActionId: NextActionId(ChestIntent.CastSkillE),
-                        Note: "front_ready_skill_e");
-                }
-                return new ChestPolicyDecision(
-                    ChestPhase.Combat,
-                    ChestIntent.AttackLmb,
-                    ActionId: NextActionId(ChestIntent.AttackLmb),
-                    AttackBurstSeconds: _config.AttackBurstSeconds,
-                    Note: "front_ready_attack");
+                _combatOpeningAligned = true;
+                _combatOpeningAttackDone = true;
+                _lastCombatRealignSeconds = context.ElapsedSeconds;
+                return new(ChestPhase.Combat, ChestIntent.AttackLmb, NextActionId(ChestIntent.AttackLmb),
+                    AttackBurstSeconds: _config.AttackBurstSeconds, Note: "combat_auto_aim_opening_attack");
             }
-            if (mimic.CenterY > _config.FrontYMax)
+            if (_lastSkillESeconds is null || context.ElapsedSeconds - _lastSkillESeconds.Value >= _config.SkillECooldownSeconds)
             {
-                // Mimic slipped between camera and character's back: flip camera around instead of stepping further past it.
-                _combatFaceTapsRemaining = -1;
-                double flipYaw = Math.CopySign(_config.CombatSearchYawDeg, mimic.CenterX >= 0.5 ? 1.0 : -1.0);
-                _combatSearchDir = flipYaw >= 0 ? 1.0 : -1.0;
-                return new ChestPolicyDecision(
-                    ChestPhase.Combat,
-                    ChestIntent.TurnYaw,
-                    ActionId: NextActionId(ChestIntent.TurnYaw),
-                    YawDeltaDeg: flipYaw,
-                    Note: "turn_around_mimic_behind_back");
+                _lastSkillESeconds = context.ElapsedSeconds;
+                return new(ChestPhase.Combat, ChestIntent.CastSkillE, NextActionId(ChestIntent.CastSkillE), Note: "combat_auto_aim_skill_e");
             }
-            if (_combatFaceTapsRemaining >= 0)
-                _combatFaceTapsRemaining = RequiredFaceTaps(context, initialOrSearch: false);
-            double yaw = Math.Round(BoundedYawForTarget(mimic), 2);
-            _combatSearchDir = yaw >= 0 ? 1.0 : -1.0;
-            return new ChestPolicyDecision(
-                ChestPhase.Combat,
-                ChestIntent.TurnYaw,
-                ActionId: NextActionId(ChestIntent.TurnYaw),
-                YawDeltaDeg: yaw,
-                Note: "turn_toward_mimic_front_zone");
+            return new(ChestPhase.Combat, ChestIntent.AttackLmb, NextActionId(ChestIntent.AttackLmb),
+                AttackBurstSeconds: _config.AttackBurstSeconds, Note: "combat_auto_aim_attack");
         }
 
-        if (_lastCombatTargetMs is { } lastTargetMs)
+        _combatLostSinceSeconds ??= context.ElapsedSeconds;
+        if (context.ElapsedSeconds - _combatLostSinceSeconds.Value >= _config.CombatTargetLostTimeoutSeconds)
+            return Finish(ChestOutcomeStatus.Review, "combat_target_lost_timeout", context.ElapsedSeconds);
+
+        if (!hpOnlyExpired && _lastCombatTargetMs is { } lastTargetMs)
         {
             double lostSec = (snapshot.CapturedMs - lastTargetMs) / 1000.0;
-            if (lostSec < _config.CombatAttackContinueGraceSeconds && _lastSkillESeconds.HasValue)
+            if (lostSec < _config.CombatAttackContinueGraceSeconds && _combatOpeningAttackDone)
             {
                 return new ChestPolicyDecision(
                     ChestPhase.Combat,
@@ -509,14 +630,33 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
                 return new ChestPolicyDecision(ChestPhase.Combat, ChestIntent.WaitNextFrame, Note: "combat_target_occluded_grace");
         }
 
-        _combatFaceTapsRemaining = -1;
-        _lastCombatTargetMs = snapshot.CapturedMs;
+        _combatRealignPending = true;
+        _combatRealignTurned = false;
+        return DecideCombatSearchStep(hpOnlyExpired ? "combat_hp_only_search_turn" : "combat_search_turn");
+    }
+
+    private ChestPolicyDecision DecideCombatSearchStep(string turnNote)
+    {
+        int turnsPerCircle = Math.Max(1, (int)Math.Ceiling(360.0 / _config.CombatSearchYawDeg));
+        if (_combatSearchTurnsSinceStep >= turnsPerCircle)
+        {
+            _combatSearchTurnsSinceStep = 0;
+            _everNudged = true;
+            return new ChestPolicyDecision(
+                ChestPhase.Combat,
+                ChestIntent.NudgeWasd,
+                ActionId: NextActionId(ChestIntent.NudgeWasd),
+                NudgeKey: "W",
+                HoldSeconds: _config.NudgeHoldSeconds,
+                Note: "combat_search_step_w");
+        }
+        _combatSearchTurnsSinceStep++;
         return new ChestPolicyDecision(
             ChestPhase.Combat,
             ChestIntent.TurnYaw,
             ActionId: NextActionId(ChestIntent.TurnYaw),
             YawDeltaDeg: Math.Round(_combatSearchDir * _config.CombatSearchYawDeg, 2),
-            Note: "combat_search_turn");
+            Note: turnNote);
     }
 
     private bool IsNewValidChestReward(ChestPerceptionSnapshot snapshot)
@@ -563,17 +703,6 @@ public sealed class ChestCheckpointPolicy : IChestCheckpointPolicy
             _lastMimicHitSeq = snapshot.FrameSequence > 0 ? snapshot.FrameSequence : null;
         }
         return null;
-    }
-
-    private bool IsFrontReady(ChestDetectionBox target) =>
-        target.CenterX >= _config.FrontXMin && target.CenterX <= _config.FrontXMax &&
-        target.CenterY >= _config.FrontYMin && target.CenterY <= _config.FrontYMax;
-
-    private static int RequiredFaceTaps(ChestCheckpointContext context, bool initialOrSearch)
-    {
-        if (context.HeadingDeg is { } heading && context.CameraDeg is { } camera)
-            return Math.Abs(Math.IEEERemainder(camera - heading, 360.0)) > 75.0 ? 2 : 1;
-        return initialOrSearch ? 2 : 1;
     }
 
     private double BoundedYawForTarget(ChestDetectionBox target)

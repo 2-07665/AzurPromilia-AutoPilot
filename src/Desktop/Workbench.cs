@@ -663,7 +663,9 @@ internal sealed partial class Workbench : IAsyncDisposable
                         session.ReadHudText,
                         settings.GameLocale,
                         japanese ? JapaneseClient.ChestRules(_content) : null,
-                        (set, direction, frame) => QueueChestView(japanese, cycle, set, direction, frame));
+                        settings.DailyChestsCaptureViews
+                            ? (set, direction, frame) => QueueChestView(japanese, cycle, set, direction, frame)
+                            : null);
                     if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
                         chests.SegmentStarted += (run, segment) =>
                         {

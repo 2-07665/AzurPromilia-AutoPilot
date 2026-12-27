@@ -12,6 +12,7 @@ public sealed record ChestVisionOptions(string ModelPath, string TemplateDirecto
     public BossBarOptions BossBar { get; init; } = BossBarOptions.Default;
     public double ChestConfidence { get; init; } = .45;
     public double MimicConfidence { get; init; } = .65;
+    public double CombatMimicConfidence { get; init; } = .50;
     public double CandidateScore { get; init; } = .25;
     public double BottomHudExcludeY { get; init; } = .87;
     public double NmsIou { get; init; } = .45;
@@ -72,7 +73,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             if (options.EpisodeGapMs <= 0 || !ChestAmountParser.ValidHeights(options.MinDigitHeight, options.NativeDigitTemplateMinHeight) ||
                 options.MaxDetections < 1 || options.DenseStrokeContrast is < 1 or > 255 ||
                 options.StrokeThresholds.Length == 0 || options.InferenceThreads < 1 ||
-                new[] { options.CandidateScore, options.BottomHudExcludeY, options.NmsIou, options.ChestConfidence, options.MimicConfidence,
+                new[] { options.CandidateScore, options.BottomHudExcludeY, options.NmsIou, options.ChestConfidence, options.MimicConfidence, options.CombatMimicConfidence,
                     options.PromptScore, options.PromptTextScore, options.CurrencyScore, options.EssenceScore, options.MountOn, options.MountOff,
                     options.DigitIou, options.DigitMargin, options.DenseStrokeCoverage }.Any(s => !double.IsFinite(s) || s is <= 0 or > 1) ||
                 options.BottomHudExcludeY < 0.5)
@@ -186,8 +187,8 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             if (frame.Sequence == prior.FrameSequence && stamp == prior.CapturedMs)
             {
                 // Upgrade a HUD-only pass on the same frame without reissuing OCR or replaying the tracker.
-                var (chest, mimic) = DetectObjects(true);
-                return _last = prior with { BestChest = chest, BestMimic = mimic };
+                var (chest, mimic, combatMimic) = DetectObjects(true);
+                return _last = prior with { BestChest = chest, BestMimic = mimic, CombatMimic = combatMimic };
             }
         }
         using var pixels = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
@@ -211,20 +212,21 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
                 _native.Height < _options.NativeDigitTemplateMinHeight ? InterpolationFlags.Cubic : InterpolationFlags.Area);
         }
         var hp = _bars.Detect(_native.Height == 1080 ? _native : _combat);
-        var (chest, mimic) = DetectObjects(detectObjects);
+        var (chest, mimic, combatMimic) = DetectObjects(detectObjects);
         LastPromptScore = hud.PromptScore;
         LastPromptTextScore = hud.PromptTextScore;
         return _last = new(frame.Sequence, stamp, frame.Width, frame.Height, hud.Prompt, hud.Mount, scene.Flying,
-            chest, mimic, hp, reward, DetectBossHpBar(frame, BossBar).Hit);
+            chest, mimic, hp, reward, DetectBossHpBar(frame, BossBar).Hit, combatMimic);
     }
 
-    private (ChestDetectionBox? Chest, ChestDetectionBox? Mimic) DetectObjects(bool detectObjects)
+    private (ChestDetectionBox? Chest, ChestDetectionBox? Mimic, ChestDetectionBox? CombatMimic) DetectObjects(bool detectObjects)
     {
         Detections = detectObjects ? Infer() : [];
         _inferred = detectObjects;
         var chest = Detections.FirstOrDefault(d => !d.Mimic && d.Box.Confidence >= _options.ChestConfidence).Box;
         var mimic = Detections.FirstOrDefault(d => d.Mimic && d.Box.Confidence >= _options.MimicConfidence).Box;
-        return (chest, mimic);
+        var combatMimic = mimic ?? Detections.FirstOrDefault(d => d.Mimic && d.Box.Confidence >= _options.CombatMimicConfidence).Box;
+        return (chest, mimic, combatMimic);
     }
 
     private static void Suppress(Mat image, Rect roi)

@@ -2723,6 +2723,7 @@
   "task.dailyChests": "每日宝箱",
   "wf.hint.dailyChests": "复用当前底图和 3D 导航包按传送点巡飞每日宝箱；观景点交由视觉接管扫箱、微调交互、处理宝箱怪并按北京时间 04:00 跨日断点续跑。",
   "dailyChests.resume": "按今日 04:00 账本断点续跑",
+  "dailyChests.captureViews": "空宝箱拍照记录",
   "dailyChests.start": "开始翻宝箱",
   "dailyChests.plan": "今日计划",
   "dailyChests.records": "开箱记录",
