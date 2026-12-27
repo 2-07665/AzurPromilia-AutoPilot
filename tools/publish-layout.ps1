@@ -19,7 +19,6 @@ if (Test-Path -LiteralPath $runtime) { throw "运行时目录已存在：$runtim
 
 $options = [Text.Json.JsonSerializerOptions]::new()
 $options.WriteIndented = $true
-$options.NewLine = "`r`n"
 $deps = [Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($depsFile))
 
 $packs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

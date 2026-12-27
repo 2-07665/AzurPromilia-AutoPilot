@@ -13,6 +13,7 @@ public static class UpdateInstaller
     public static bool SyncInstalledVersion(string version)
     {
         if (!Published) return true;
+        RuntimeDirectory.CleanLegacyLocales();
         const string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\APAP-NEXT_is1";
         try
         {
@@ -151,24 +152,6 @@ public static class UpdateInstaller
             $undo.Push(@($target, $source, $name))
         }
 
-        # Removed files can leave their former folders empty, for example the
-        # runtime language folders that now live under runtime/. Cleanup is
-        # best effort and only deletes empty folders below the install root.
-        function Remove-Empty-Folders($root, $names) {
-            foreach ($candidate in $names) {
-                try {
-                    $folder = [IO.Path]::GetDirectoryName((Checked-Path $root $candidate))
-                    while ($folder -and $folder.Length -gt $root.Length) {
-                        if (![IO.Directory]::Exists($folder) -or
-                            ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-                            [IO.Directory]::GetFileSystemEntries($folder).Length -gt 0) { break }
-                        [IO.Directory]::Delete($folder)
-                        $folder = [IO.Path]::GetDirectoryName($folder)
-                    }
-                } catch { }
-            }
-        }
-
         try {
             $old = Get-Process -Id $env:APAP_OLD_PID -ErrorAction SilentlyContinue
             if ($old -and !$old.WaitForExit(60000)) { throw 'Exit timeout' }
@@ -231,7 +214,6 @@ public static class UpdateInstaller
             }
             if ($child.HasExited) { throw 'Early exit' }
             Add-Content -LiteralPath $log -Encoding UTF8 -Value 'Startup confirmed' -ErrorAction SilentlyContinue
-            Remove-Empty-Folders $dst @($previous.Keys | Where-Object { !$next.ContainsKey($_) })
         } catch {
             $reason = "[$phase] $name : " + $_.Exception.Message
             $changed = $undo.Count -gt 0
