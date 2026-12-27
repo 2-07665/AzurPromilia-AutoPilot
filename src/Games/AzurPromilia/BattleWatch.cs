@@ -33,7 +33,10 @@ public sealed partial class GameSession
         if (anchor.Station == null) throw new DataError("farm.badZone");
         ReturningFromMob = false;
         if (!ReferenceEquals(_station, anchor) || _watchedBoss != boss || observeAfter != _observeBossAfter)
+        {
+            ResetStationSweep();
             ClearBossEvidence();
+        }
         _station = anchor;
         _watchedBoss = boss;
         _observeBossAfter = observeAfter;
@@ -205,15 +208,52 @@ public sealed partial class GameSession
         _probeAfter = _releaseUntil;
         _relock.Reset(clearCooldown: true);
         _lookStep = 0;
+        ResetStationSweep();
         _sequence.Restart();
         _station = null;
         _watchedBoss = null;
         ClearBossEvidence();
     }
 
+    private readonly LockSweep _stationSweep = new();
+    public bool StationSweepEmpty { get; private set; }
+    public bool ProbingStation => _stationSweep.Probes != 0 && !StationSweepEmpty && !InStationBattle;
+
+    private void ResetStationSweep()
+    {
+        _stationSweep.Reset();
+        StationSweepEmpty = false;
+    }
+
+    internal SweepDecision ProbeDirection(LockSweep sweep, Frame frame, Scene scene, RunContext run,
+        bool locked, bool target)
+    {
+        if (!IsCurrent(frame) || scene.Transition || scene.Mounted || scene.Flying ||
+            scene is not { Page: "ap.world", Overlay: null, MiniMap: not null }) return SweepDecision.Wait;
+        double scale = Calibration.PixelsPerDegree;
+        // Camera cone only. A stationary player's arrow can face the opposite way.
+        double? camera = scene.CameraDeg ?? FarmCamera(frame, scene, run.Live.Pose, run.Live.Confidence);
+        var action = sweep.Observe(frame, run.NowMs, locked, target, camera, scale, CloudDelay?.FeedbackMs ?? 0);
+        if (action == SweepDecision.Probe)
+        {
+            Act(run, scene, new(InputKind.Press, "middle", 55), 0);
+            run.Log.Add("farmShiny.direction", $"{sweep.Probes}/4");
+        }
+        else if (action == SweepDecision.Engage && sweep.ByDifference)
+            run.Log.Add("farmShiny.lockMotion", $"{sweep.Probes}/4");
+        else if (action == SweepDecision.Engage && sweep.ByTurn)
+            run.Log.Add("farmShiny.lockPinned", $"{sweep.Probes}/4");
+        else if (action == SweepDecision.Turn)
+        {
+            CloudDelay?.Turn(run.NowMs, sweep.Pixels / scale);
+            foreach (int part in sweep.TurnParts()) Act(run, scene, new(InputKind.Turn, Value: part), 0);
+        }
+        return action;
+    }
+
     // While patrolling only a positive lock takes control from movement.
     public bool ProbeOrdinary(Frame frame, Scene scene, RunContext run, CancellationToken cancel,
-        Base.ActionScript? stationarySearch = null)
+        bool stationarySearch = false)
     {
         if (_station?.Station is not { Mode: not "boss" } || _watchedBoss.HasValue || scene.Mounted ||
             scene.MiniMap == null || !BossBar.SkillHudVisible(frame)) return false;
@@ -224,6 +264,25 @@ public sealed partial class GameSession
         bool locked = ConfirmFarmLock(frame);
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return true;
+        if (FullSearch && stationarySearch && _rescanUntil == 0 && !Patrolling &&
+            !InStationBattle && _station.Station.TurnsWhileWaiting())
+        {
+            var decision = ProbeDirection(_stationSweep, frame, scene, run, locked, scene.InCombat);
+            if (decision == SweepDecision.Frozen)
+            {
+                run.Release();
+                BattleError = "farmShiny.reviewHud";
+                return true;
+            }
+            if (decision == SweepDecision.Empty)
+            {
+                StationSweepEmpty = true;
+                Farming.Searched();
+                return false;
+            }
+            if (decision != SweepDecision.Engage) return true;
+            locked = true;
+        }
         if (locked)
         {
             _lookStep = 0;
@@ -252,12 +311,6 @@ public sealed partial class GameSession
         }
         Farming.Searched();
         _probeAfter = _lookAt + 1020;
-        // Turn once per fully missed probe and let the view settle.
-        if (FullSearch && stationarySearch != null && !Patrolling && !InStationBattle && _station.Station.TurnsWhileWaiting())
-        {
-            QueueSearchTurn(stationarySearch);
-            return true;
-        }
         return false;
     }
 
@@ -577,6 +630,7 @@ public sealed partial class GameSession
         if (_battleStart == 0 || opening)
         {
             _walkingLock.Reset();
+            ResetStationSweep();
             _leftDistant = false;
             if (_battleStart == 0)
             {

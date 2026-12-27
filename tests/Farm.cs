@@ -246,12 +246,31 @@ internal static partial class Program
         sparse.ObserveStop(new(1, 2), 1000);
         sparse.ObserveStop(new(1.2, 2), 1850);
         Check(sparse.Settled && sparse.Samples == 2, "braked flight tolerates sparse, stable positions");
+        var delayedStop = new LandingScan(1000, 1000, 3, stopped: true);
+        delayedStop.ObserveStop(new(1, 2), 1000);
+        delayedStop.ObserveStop(new(1.2, 2), 2900);
+        Check(delayedStop.Settled && delayedStop.GapMs == 1900,
+            "a stopped mixed route can confirm rest across the observed 1900 ms landing gap");
+        var retryPair = new LandingScan(1000, 1000, 3, stopped: true);
+        retryPair.ObserveStop(new(1, 2), 2970);
+        Check(retryPair.Recheck(3200, false), "a late first measurement can reach the recheck boundary");
+        retryPair.ObserveStop(new(1, 2), 3450);
+        Check(retryPair.Settled && retryPair.Samples == 2, "a recheck without another brake keeps the last valid position");
+        var staleStop = new LandingScan(1000, 1000, 3, stopped: true);
+        staleStop.ObserveStop(new(1, 2), 1000);
+        staleStop.ObserveStop(new(1, 2), 3501);
+        Check(!staleStop.Settled, "a prolonged loss still requires a new pair");
+        Check(staleStop.FreshStopFix(1000, 1190, 1800) && !staleStop.FreshStopFix(1000, 1501, 1800) &&
+            !staleStop.FreshStopFix(1000, 1190, 2201) && !new LandingScan(0, 0, 3).FreshStopFix(1000, 1190, 1800),
+            "only a stopped route allows bounded processing lag, never a stale capture or an active brake");
+        staleStop.ObserveStop(new(1, 2), 3800, 2);
+        Check(!staleStop.Settled && staleStop.Samples == 1, "do not compare positions from different capture sessions");
         var drift = new LandingScan(1000, 1000, 3, stopped: true);
         drift.ObserveStop(new(1, 2), 1000);
-        drift.ObserveStop(new(1, 2), 2300);
+        drift.ObserveStop(new(2, 2), 2900);
         drift.ObserveStop(new(4, 2), 3150);
         Check(!drift.Settled && !drift.Recheck(3199, true) && drift.Recheck(3200, true),
-            "a stale pair or movement requires a bounded local recheck");
+            "drift across a sparse pair requires a bounded local recheck");
         drift.ObserveStop(new(4, 2), 3250);
         drift.ObserveStop(new(4, 2), 3500);
         Check(!drift.Settled && drift.Samples == 1, "rebraking discards all pre-brake positions");
@@ -311,6 +330,22 @@ internal static partial class Program
             "Returning flight keys restart the landing delay");
         settle.Reset();
         Check(!settle.Ready(9000, false), "A pause or unavailable view cannot finish the landing delay");
+        Check(LockSweep.Decide(1, 80, true, true, false, 0) == SweepDecision.Engage &&
+            LockSweep.Decide(1, 120, false, false, true, 0, accumulated: true) == SweepDecision.Engage &&
+            LockSweep.Decide(1, 320, true, false, false, 0) == SweepDecision.Wait,
+            "the star can be corroborated by the target, or two stable differences can identify a lock on their own");
+        Check(LockSweep.Sustained(20, 30, 100, 5) && !LockSweep.Sustained(5, 90, 100, 0) &&
+            !LockSweep.Sustained(23, 21, 100, 2) && !LockSweep.Sustained(85, 80, 100, 10) &&
+            !LockSweep.Sustained(85, 80, 100, null),
+            "ignore one-sided movement, sparse noise, a camera pan and an unknown bearing");
+        Check(LockSweep.Decide(2, 134, false, false, false, 0, cameraReady: true) == SweepDecision.Wait &&
+            LockSweep.Decide(2, 135, false, false, false, 0, cameraReady: true) == SweepDecision.Turn &&
+            LockSweep.Decide(2, 135, false, false, true, 0, cameraReady: true) == SweepDecision.Wait &&
+            LockSweep.Decide(2, 230, false, false, false, 240, cameraReady: true) == SweepDecision.Wait,
+            "turn promptly after a quiet frame but wait for motion evidence and cloud feedback");
+        Check(LockSweep.Decide(4, 290, false, false, false, 0, cameraReady: true) == SweepDecision.Turn &&
+            LockSweep.Decide(4, 290, false, false, false, 0) == SweepDecision.Empty,
+            "only verify the last turn when its movement can be measured, never request a fifth probe");
         var search = new LockSearch();
         Check(FarmGuard.StarRadiusSquared(960, 555) == 0 && FarmGuard.StarRadiusSquared(1620, 555) == 1 &&
             FarmGuard.StarRadiusSquared(960, 159) > 1, "v92 edge loss uses a 660 by 395 ellipse");

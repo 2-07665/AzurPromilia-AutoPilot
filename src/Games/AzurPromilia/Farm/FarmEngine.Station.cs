@@ -64,7 +64,7 @@ public sealed partial class FarmEngine
             bool measured = live.Pose != null && live.PoseCapture != 0 && live.PoseCapture == live.PageCapture &&
                 live.PoseMs == live.PageMs && FarmGuard.LaunchFix(now, live.PoseMs, 0);
             _landingScan = new(now, measured ? live.PoseMs : now, _party.Length, stopped: true);
-            if (measured && live.Pose is { } fix) _landingScan.ObserveStop(fix, live.PoseMs);
+            if (measured && live.Pose is { } fix) _landingScan.ObserveStop(fix, live.PoseMs, live.PoseCapture);
             run.Status("farmShiny.landingScan");
         }
         else run.Status("farmShiny.landing");

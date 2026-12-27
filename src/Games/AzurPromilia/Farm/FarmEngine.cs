@@ -183,10 +183,12 @@ public sealed partial class FarmEngine : IDisposable
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         int revivals = _game.Revivals;
         var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
-            checkParty: Mixed && _mode is (Mode.Land or Mode.Exit)).ConfigureAwait(false);
+            checkParty: Mixed && _mode is (Mode.Land or Mode.Exit),
+            stationaryProbe: _mode == Mode.Fight && _quickOpening && _fight == Stage.Search).ConfigureAwait(false);
         if (_continuity != _game.Discontinuity)
         {
             _continuity = _game.Discontinuity;
+            _sweepLock.Reset();
             if (!_game.CombatViewMissing) _bossEvidence.Reset(keepPhase: true);
             BreakMotion();
         }
@@ -384,6 +386,7 @@ public sealed partial class FarmEngine : IDisposable
         long now = Environment.TickCount64;
         InterruptHeight(releasedAt);
         if (_verticalAt != 0) _verticalAt += Math.Max(0, now - releasedAt);
+        _sweepLock.Reset();
         _landingScan?.Resume(now);
         _approach?.Resume(now);
         if (_mode == Mode.Land) ResetLandingCheck();

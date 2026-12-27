@@ -31,7 +31,6 @@ public sealed class Farm : IActivity
     private bool _target, _continuous;
     private WorldPoint? _hint;
     private readonly bool _borrowed;
-    private readonly ActionScript _scan = new();
     private SweepCircuit? _sweep;
     private bool Sweeping => _next == 1 && _sweep is { Returning: false } && !_returnUntil.HasValue;
     public string Label => _route.Name;
@@ -105,7 +104,6 @@ public sealed class Farm : IActivity
     public void Reset(long releasedAt)
     {
         _game.Reset();
-        _scan.Clear();
         _travel.Reobserve(releasedAt);
         _sweep?.Delay(Environment.TickCount64 - releasedAt);
         if (_borrowed && _until != 0 && _camp?.Waiting != true)
@@ -164,7 +162,7 @@ public sealed class Farm : IActivity
         if (_until != 0)
         {
             int before = _game.Discontinuity;
-            var scene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+            var scene = await _game.ObserveAsync(frame, run, cancel, stationaryProbe: _game.ProbingStation).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (BattleResult(run) is { } result) return result;
             if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
@@ -225,10 +223,8 @@ public sealed class Farm : IActivity
             {
                 if (run.Live.Status != "farm.waiting" || run.Live.WaitUntilMs != _until)
                     run.Update(run.Live with { Status = "farm.waiting", WaitUntilMs = _until });
-                if (_scan.Tick(run.NowMs, run)) return StepResult.Continue;
-                if (_camp == null && _game.ProbeOrdinary(frame, scene, run, cancel, _scan))
-                    return StepResult.Continue;
-                return StepResult.Continue;
+                if (_camp != null || _game.ProbeOrdinary(frame, scene, run, cancel, stationarySearch: true) ||
+                    !_game.StationSweepEmpty) return StepResult.Continue;
             }
             arrival = Arrival.Confirmed;
             _until = 0;
@@ -329,7 +325,6 @@ public sealed class Farm : IActivity
             if (arrival == Arrival.Confirmed && (!_circuits.ContainsKey(index) || point.Station != null) && dwell > 0 && point.Kind == WaypointKind.Stop && point.Travel == Travel.Ground)
             {
                 run.Release();
-                _scan.Clear();
                 _until = run.NowMs + dwell;
                 int number = (_borrowed ? run.Live.GoalIndex : index) + 1;
                 run.Stage(run.Live with { Status = "farm.waiting", WaitUntilMs = _until },
@@ -377,7 +372,6 @@ public sealed class Farm : IActivity
         run.Stage(limit == StationLimit.Excluded ? "farm.exitZone" : "farm.back", offset);
         if (Sweeping) _sweep!.Interrupted();
         _game.EndStation(returning: true);
-        _scan.Clear();
         _hint = run.Live.Pose;
         _returnUntil = _until;
         _until = 0;
@@ -393,11 +387,7 @@ public sealed class Farm : IActivity
         if (_game.SpecialSeen) return StepResult.Review;
         if (_game.BattleError is { } failure) return run.Unavailable(failure);
         _sweep?.Combat(run.NowMs, _game.InStationBattle);
-        if (_game.InStationBattle)
-        {
-            if (Sweeping && _game.EngagedOrdinary) _sweep!.Interrupted();
-            _scan.Clear();
-        }
+        if (_game.InStationBattle && Sweeping && _game.EngagedOrdinary) _sweep!.Interrupted();
         if (_game.BattleLimit != StationLimit.Inside)
         {
             int index = _next % _route.Points.Length;

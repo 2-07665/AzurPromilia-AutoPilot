@@ -25,7 +25,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private InteractionRow[] interactions = [];
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
-        bool probeRevive, bool pendingCard = false, RevivalProbe? revival = null)
+        bool probeRevive, bool pendingCard = false, RevivalProbe? revival = null, bool stationaryProbe = false)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         bool worldLevel = target == "ap.worldLevel";
@@ -112,7 +112,9 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
         else if (mini is not null)
         {
-            if (!hits.ContainsKey("flying"))
+            // Stationary probes start only after grounding. The skill HUD is a
+            // direct cue; do not run mount OCR between the click and lock star.
+            if (!hits.ContainsKey("flying") && !(stationaryProbe && BossBar.SkillHudVisible(frame)))
                 await RecognizeText("rideArea", token).ConfigureAwait(false);
             if (target == "ap.interact")
                 await RecognizeText("interactArea", token).ConfigureAwait(false);

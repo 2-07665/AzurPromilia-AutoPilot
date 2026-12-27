@@ -39,8 +39,11 @@ public sealed partial class FarmEngine
         return _goalZ = _game.Spatial.TargetZ(point);
     }
 
-    private bool FreshFix(long now, long since) => _located && _picture is { } frame && _game.IsCurrent(frame) &&
-        frame.CapturedMs == _lastFixAt && FarmGuard.LaunchFix(now, _lastFixAt, since);
+    private Frame? MeasuredFrame => _located && _picture is { } frame && _game.IsCurrent(frame) &&
+        frame.CapturedMs == _lastFixAt ? frame : null;
+
+    private bool FreshFix(long now, long since) =>
+        MeasuredFrame != null && FarmGuard.LaunchFix(now, _lastFixAt, since);
 
     private double? LaunchFloor() => _game.LaunchGround(_here, _departure ? _route.Points[0] : null);
 

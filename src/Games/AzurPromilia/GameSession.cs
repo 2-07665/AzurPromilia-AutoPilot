@@ -264,6 +264,7 @@ public sealed partial class GameSession : IDisposable
         _relock.Reset(clearCooldown: true);
         ResetWalkingLock();
         _lookStep = 0;
+        ResetStationSweep();
         _probeAfter = _lookAt = 0;
         Scanner?.Reset();
         _delivery.Reset();
@@ -329,6 +330,7 @@ public sealed partial class GameSession : IDisposable
     private void Interrupt(RunContext run, string reason, bool frozen = false)
     {
         _card.Reset();
+        ResetStationSweep();
         if (reason != "farm.fighting")
         {
             if (_disengaged && InStationBattle) run.Release();
@@ -433,7 +435,7 @@ public sealed partial class GameSession : IDisposable
         bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
-        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false)
+        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false, bool stationaryProbe = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -488,7 +490,7 @@ public sealed partial class GameSession : IDisposable
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight).ConfigureAwait(false);
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         bool inTransit = position?.InTransit == true;

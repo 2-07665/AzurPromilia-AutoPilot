@@ -7,6 +7,8 @@ public sealed partial class FarmEngine
 {
     private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop, Search, Depart }
     private readonly LockSearch _search = new();
+    private readonly LockSweep _sweepLock = new();
+    private bool _quickOpening;
     private readonly BattlePlan? _outputPlan;
     private readonly BattleSequence _output = new();
 
@@ -44,6 +46,8 @@ public sealed partial class FarmEngine
         // still checks the authored centre, soft limit and hard exclusions.
         var search = Mixed ? point.Station!.SearchStep() : "rotate";
         _rotate = search == "rotate" && _game.FullSearch;
+        _quickOpening = _rotate && !_bossPoint;
+        _sweepLock.Reset();
         (_mode, _origin) = (Mode.Fight, _located && search == "sweep" ? _here : point.Position);
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
         _lowMobAt = null;
@@ -95,12 +99,12 @@ public sealed partial class FarmEngine
         bool exhausted = _round >= _settings.MaxTargetsPerSpot ||
             now - _spotStartedAt >= (long)(SpotSeconds * 1000);
         bool star = _vision.Locked;
-        if (!star && (exhausted || _search.Due(now) || now >= _checkStarAt) && _picture is { } picture)
+        if (!star && (_quickOpening || exhausted || _search.Due(now) || now >= _checkStarAt) && _picture is { } picture)
         {
             _checkStarAt = now + 150;
             star = _game.ConfirmFarmLock(picture);
         }
-        bool target = !exhausted && (star || _search.SawStar) && (_bar != null ||
+        bool target = !_quickOpening && !exhausted && (star || _search.SawStar) && (_bar != null ||
             star && _bossBar.HasValue ||
             Plates().Length > 0);
         if (_returnAfter != 0)
@@ -112,30 +116,43 @@ public sealed partial class FarmEngine
         if (!exhausted && !star && ApproachLostBoss(run, scene, now, cancel)) return FarmStep.Running;
         // Aim before Observe consumes an opening probe. Never steer against a live
         // lock, a residual search after a kill, or the normal S search rotation.
-        if (!exhausted && !star && !_search.SawStar && _round == 0 && _search.Due(now) &&
+        if (!exhausted && !star && !_search.SawStar && _round == 0 && _sweepLock.Probes == 0 && _search.Due(now) &&
             Mixed && !_bossPoint && _route.Points[_index].Station is { Search: "rotate", LockYawDeg: double desired } &&
             AimBeforeLock(run, scene, now, desired)) return FarmStep.Running;
+        if (_quickOpening && !exhausted && _picture is { } view)
+        {
+            // The quick sweep has no idle gaps between clicks. Retry a missed
+            // landing switch only before the very first baseline image.
+            if (!star && _sweepLock.Probes == 0 && RetryOpener(run, view, now))
+            {
+                _script.Wait(350);
+                return FarmStep.Running;
+            }
+            if (!_search.Due(now) && !star) return FarmStep.Running;
+            cancel.ThrowIfCancellationRequested();
+            var decision = _game.ProbeDirection(_sweepLock, view, scene, run, star, _bar != null || _combo);
+            if (decision == SweepDecision.Frozen)
+            {
+                run.Release();
+                run.Log.Add("farmShiny.reviewHud", $"probe={_sweepLock.Probes}");
+                return FarmStep.Review;
+            }
+            if (decision == SweepDecision.Empty) return SpotDone(run, now);
+            if (decision != SweepDecision.Engage) return FarmStep.Running;
+            _quickOpening = false;
+            _round++;
+            _startedInCombo = _combo;
+            run.Status("farmShiny.fight");
+            return BeginLoop(run, run.NowMs);
+        }
         bool first = star && !_search.SawStar;
         var action = _search.Observe(now, star, target, exhausted);
         if (_combo || _inCombat || _bar != null || star || exhausted) _lowMobAt = null;
         if (first && !exhausted) run.Log.Add("farmShiny.residualLocked");
         switch (action)
         {
-            case LockAction.Wait when !_retryOpener && _search.CanCheckOpener(now) &&
-                _picture is { } idle && _opener.RetryDue(idle.CapturedMs):
-                _retryOpener = true;
-                if (_combo || _inCombat || _bar != null || _bossBar != null) break;
-                int wanted = _opener.Wanted;
-                int active = PartyHealth.Active(idle);
-                if (active != _opener.From) break;
-                var hp = PartyHealth.Read(idle);
-                double health = wanted switch { 1 => hp.First, 2 => hp.Second, _ => hp.Third };
-                if (health > .03 && _game.IsCurrent(idle))
-                {
-                    run.Send(Slot(0));
-                    _opener.Request(now, active, wanted);
-                    run.Log.Add("farm.retryAction", _party[0]);
-                }
+            case LockAction.Wait when _search.CanCheckOpener(now) && _picture is { } idle:
+                RetryOpener(run, idle, now);
                 break;
             case LockAction.Probe:
                 _returnTurns = _returnSteps = 0;
@@ -175,6 +192,23 @@ public sealed partial class FarmEngine
         return FarmStep.Running;
     }
 
+    private bool RetryOpener(RunContext run, Frame idle, long now)
+    {
+        if (_retryOpener || !_opener.RetryDue(idle.CapturedMs)) return false;
+        _retryOpener = true;
+        if (_combo || _inCombat || _bar != null || _bossBar != null) return false;
+        int wanted = _opener.Wanted;
+        int active = PartyHealth.Active(idle);
+        if (active != _opener.From) return false;
+        var hp = PartyHealth.Read(idle);
+        double health = wanted switch { 1 => hp.First, 2 => hp.Second, _ => hp.Third };
+        if (!(health > .03) || !_game.IsCurrent(idle)) return false;
+        run.Send(Slot(0));
+        _opener.Request(now, active, wanted);
+        run.Log.Add("farm.retryAction", _party[0]);
+        return true;
+    }
+
     private bool AimBeforeLock(RunContext run, Scene scene, long now, double desired)
     {
         if (_picture is not { } frame || !_game.IsCurrent(frame) || frame.CapturedMs < _aimSettleUntil)
@@ -193,9 +227,10 @@ public sealed partial class FarmEngine
         }
         if (now - _aimStartedAt >= 5000 || _aimTurns >= MouseCourse.TurnLimit(_calibration.PixelsPerDegree))
         {
-            // No reliable direction: skip the blind middle click and use S's normal
-            // visual search for a nameplate. Never guess from the player arrow.
+            // Without a reliable yaw, start the stationary sweep from this view.
+            // A front-only station retains its visual nameplate fallback.
             run.Stage("farmRecord.aimScan", $"point={_index + 1} target={desired:F1} actual={measured:F1} turns={_aimTurns}");
+            if (_quickOpening) return false;
             _fight = Stage.Round;
             return true;
         }
@@ -556,7 +591,13 @@ public sealed partial class FarmEngine
                 return FarmStep.Running;
             case FollowUp.Retry:
                 _script.Wait(100);
-                _fight = Stage.Round;
+                _quickOpening = _rotate && !_bossPoint;
+                if (_quickOpening)
+                {
+                    _sweepLock.Reset();
+                    _search.Start(opening: true);
+                }
+                _fight = _quickOpening ? Stage.Search : Stage.Round;
                 return FarmStep.Running;
             default:
                 return SpotDone(run, run.NowMs, exit);
