@@ -132,7 +132,7 @@ public static class SessionEnvironment
     static bool DesktopRuntime() => Environment.Version.Major == 10 && Environment.Is64BitProcess &&
         new[] { "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Windows.Forms.dll",
             "System.Windows.Forms.Primitives.dll", "System.ServiceProcess.ServiceController.dll" }
-            .All(file => File.Exists(Path.Combine(AppContext.BaseDirectory, file)));
+            .All(RuntimeDirectory.Contains);
 
     public static SessionEnvironmentReport Repair(string root) => Change(root, false);
     public static SessionEnvironmentReport Restore(string root) => Change(root, true);
