@@ -5,6 +5,7 @@ using Apap.Plugins.Patrol;
 using Apap.Plugins.JapaneseClient;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
+using Apap.Plugins.WorldLevel;
 using Apap.Plugins.Home;
 using Apap.Plugins.DailyChests;
 using Apap.Plugins.EggThief;
@@ -20,7 +21,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly string _root;
     private readonly bool _child;
     private readonly HomeSchedule _homeSchedule = new();
-    private readonly HatchAlarm _hatchAlarm = new();
+    private readonly HomeAlarm _homeAlarm = new();
     private HomeIndex? _savedIndex;
     private readonly Lock _progress = new();
     private string IndexFile => ProfileFile(_root, IsJapanese, "home-index.json");
@@ -29,13 +30,8 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly HashSet<DateOnly> _chestConflicts = new();
     private string ChestLedgerFile(DateOnly cycle) =>
         Path.Combine(ToolDirectory(_root, IsJapanese, "daily-chests"), $"ledger-{cycle:yyyy-MM-dd}.json");
-    private string TurnFile => ProfileFile(_root, IsJapanese, "turn-calibration.json");
-    private string FlightFile => ProfileFile(_root, IsJapanese, "flight-speed.json");
-    private volatile FlightSpeed _flightSpeed;
-    private FlightEstimate? _savedFlight;
-    private volatile TurnCalibration _turn;
-    private TurnEstimate? _savedTurn;
-    private long _nextTurnSave;
+    private volatile CalibrationCache _calibration;
+    private FlightSpeed _flightSpeed => _calibration.Speed;
     private readonly Lock _turnSave = new();
     private readonly string _content;
     private readonly RecentLog _log;
@@ -59,7 +55,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             _bossPins[FarmStation.BossSubject(line.MapId, boss.Id)] = (site, line.MapId, area);
         }
     }
-    private readonly GameDevice _device;
+    private readonly GameDevice _local;
+    private IGameDevice _device => (IGameDevice?)_cloud ?? _local;
     private readonly GameProcessTuning _processTuning;
     private readonly Engine _engine;
     private volatile Exploration? _exploration;
@@ -78,6 +75,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     internal void LaunchSessionGame(Action admitLaunch)
     {
+        if (_cloud is not null) return;
         if (!_child) throw new DataError("error.command");
         if (!_changes.Wait(0)) throw new DataError("session.guard.busy");
         try
@@ -133,6 +131,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     public Workbench(string root, string content, Func<string, string> text, bool child = false, string? logSession = null)
     {
         _child = child;
+        _homeSuspended = child; // The first viewer handoff releases the startup reservation.
         _root = Directory.CreateDirectory(root).FullName;
         _update = child ? new AppUpdate() : new AppUpdate(_root);
         if (child) _update.SetAutoCheck(false);
@@ -140,7 +139,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log = new RecentLog(Path.Combine(_root, "records", "logs"), logSession) {
             Classify = Diagnostics.Classify,
             SessionFilter = key => key is "session.event" or "session.stop.disconnect" or "session.blocked" or "session.blackTimeout" or "session.unknownTimeout" || key.StartsWith("device.capture", StringComparison.Ordinal)
-                || key.StartsWith("diagnostics.blocked", StringComparison.Ordinal)
+                || key.StartsWith("diagnostics.blocked", StringComparison.Ordinal) || key.StartsWith("cloud.", StringComparison.Ordinal)
         };
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId} child={child} backend={_log.BackendId}");
         if (!child && !UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
@@ -170,25 +169,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
         }
         _savedIndex = _homeSchedule.Index = ReadHomeIndex(IndexFile);
-        if (File.Exists(TurnFile))
-        {
-            try { _savedTurn = JsonFile.Read<TurnEstimate>(TurnFile); }
-            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
-            {
-                NoteFault(ex);
-            }
-        }
-        _turn = new(_settings.TurnProfile(), _savedTurn);
-        _savedTurn = _turn.Estimate;
-        if (File.Exists(FlightFile))
-        {
-            try { _savedFlight = JsonFile.Read<FlightEstimate>(FlightFile); }
-            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
-            {
-                NoteFault(ex);
-            }
-        }
-        _flightSpeed = new(_savedFlight);
+        RestoreVisits(_savedIndex);
+        _calibration = LoadCalibration(_settings);
         _library = OpenLibrary(_settings.GameLocale);
         _diagnostics = new(_log, EggHistoryAtExport);
         _journal = new(Path.Combine(_root, "records"), _log)
@@ -197,17 +179,28 @@ internal sealed partial class Workbench : IAsyncDisposable
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
-        _device.CaptureLog += (key, detail) => _log.Add(key, detail);
+        _local = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
+        _local.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
-        _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
-        _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
-        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        _engine = new(_journal, _log, () => _device.Acquire(), id =>
+            {
+                if (_cloud is { } cloud) cloud.Claim(id, recover: true);
+                else _local.Claim(id);
+            },
+            id => _device.Revoke(id), (id, action) => _device.Send(id, action))
+        {
+            RecoverInput = (id, cancel) => _cloud is { RecoveringInput: true } cloud ? cloud.RecoverInputAsync(id, cancel) : null
+        };
+        _cloud = CreateCloud(_settings);
+        ConfigureLocalDevice();
         _log.OnAdded = OnLogAdded;
+        _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
+        _chestViewWriter = Task.Run(WriteChestViewsAsync);
         LoadOverlay();
         ExpirePatrolHistory();
         _recordCleanup = Task.WhenAll(
+            Task.Run(() => ExpireChestViewsAsync(_shotStop.Token)),
             Task.Run(() => _kiboResources.ExpireReviewsAsync(_root, _log, _shotStop.Token)),
             MaintainHistoryAsync(_shotStop.Token));
     }
@@ -230,6 +223,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private void Emergency(bool export, string? source = null)
     {
+        _cloud?.EmergencyRelease();
         var now = DateTimeOffset.Now;
         if (_device == null || _engine == null) return;
         var device = _device.Status;
@@ -241,7 +235,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             state = _engine.View(false, export);
             liveFrame = export || _settings.Developer ? _device.Acquire() : null;
             InvalidateControl();
-            _hatchAlarm.Cancel();
+            _homeAlarm.Cancel();
+            _codexStop?.Cancel();
             _engine.Stop();
             UnbindIdle();
             _log.Add("task.emergency", source ?? (export ? "F11" : _settings.Device.StopKey.ToString()));
@@ -253,7 +248,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         if (liveFrame != null)
         {
-            double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
+            double? speed = _calibration.Panel;
             var actual = ResolveMark(state);
             _diagnostics.QueueIncidentSnapshot("emergency_stop", source ?? _settings.Device.StopKey.ToString(), liveFrame, actual.State,
                 ResolveDiagnosticAtlas(actual.MapId), speed, bypassThrottle: true);
@@ -272,9 +267,25 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
+    private volatile GameDisplaySize? _idleSize;
+    private long _nextSizeCheck;
+
+    private void MeasureIdleClient()
+    {
+        if (_cloud != null || _local.Status.State != "device.idle")
+        {
+            _idleSize = null;
+            _nextSizeCheck = 0;
+            return;
+        }
+        if (Environment.TickCount64 < _nextSizeCheck) return;
+        _nextSizeCheck = Environment.TickCount64 + 3000;
+        _idleSize = OverlayWindow.IdleClientSize(_settings.Device);
+    }
+
     private void UnbindIdle()
     {
-        if (!_deviceBound || _engine.Active) return;
+        if (!_deviceBound || Automating) return;
         _exploration = null;
         BindIdle();
         _deviceBound = false;
@@ -282,10 +293,14 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview) => Snapshot(withPreview, null, out _);
 
-    public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage, bool fullLogs = false)
+    internal sealed record CoverageSnapshot(long RunId, WorldPoint[] Points, long Tick);
+
+    public object Snapshot(bool withPreview, CoverageSnapshot? priorCoverage, out CoverageSnapshot? coverage,
+        bool fullLogs = false, long tick = 0)
     {
         DateTimeOffset? hatchVisit;
-        lock (_control) hatchVisit = _hatchAlarm.Due;
+        HomeVisit[] visits;
+        lock (_control) { hatchVisit = _homeAlarm.Due; visits = _homeAlarm.Visits; }
         var logs = _log.Live(withPreview && !fullLogs);
         var state = _engine.View();
         ReadMarkContext(state);
@@ -294,7 +309,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
             ? _exploration : null;
         var options = exploration?.Options;
-        coverage = options?.Scan == true ? exploration!.Coverage() : null;
+        var points = options?.Scan == true ? exploration!.Coverage() : null;
+        bool reuse = priorCoverage?.RunId == state.RunId && priorCoverage.Points == points;
+        coverage = points == null ? null : reuse ? priorCoverage : new CoverageSnapshot(state.RunId, points, tick);
         var live = state.Live;
         var settings = _settings;
         using var frame = _device.Acquire();
@@ -323,21 +340,26 @@ internal sealed partial class Workbench : IAsyncDisposable
             cleared = pins.ToArray();
         }
         var collected = Collected;
+        var cache = _calibration;
         return new
         {
-            TakenNests = _takenNests, ChestRevision = _chestLedger.Revision,
+            CodexActive, TakenNests = _takenNests, ChestRevision = _chestLedger.Revision + Volatile.Read(ref _chestViewRevision),
             Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision,
             RetentionRevision = _journal.RetentionRevision,
-            LearnedTurn = _turn.Estimate.Learned,
-            FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
+            LearnedTurn = cache.Turn.Estimate.Learned,
+            FlightSpeed = cache.Panel,
             Nests = _homeSchedule.Index.Nests ?? [], HatchVisit = hatchVisit,
+            HomeVisits = visits.Select(v => new { v.Module, v.Number, v.At, v.Estimated }).ToArray(),
+            HomeBuildings = _homeSchedule.Index.Buildings ?? [],
+            SeedBought = _homeSchedule.Index.SeedDay == GameDay.Today, _homeSchedule.Index.SeedAdded,
+            SeedPartial = _homeSchedule.Index.SeedPurchaseDay == GameDay.Today,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
-            Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
-            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
+            Explore = options, Coverage = reuse ? null : points,
+            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
             PageCurrent = state.State == RunState.Running && live.PageCurrent(device, Environment.TickCount64, state.PageAfterMs),
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
@@ -350,7 +372,12 @@ internal sealed partial class Workbench : IAsyncDisposable
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [], live.RejoinHeight,
             RejoinAreas = ReturnAreas(state),
+            DisplaySize = device.Capture == CaptureMode.Cloud ? _cloud?.StreamSize :
+                device.State == "device.idle" ? _idleSize :
+                device.Width > 0 && device.Height > 0 ? new GameDisplaySize(device.Width, device.Height) : null,
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
+            Cloud = _cloud is null ? null : CloudStatus(),
+            CloudDelay = DelayStatus(state),
             Logs = logs?.Lines, LogIssues = logs?.Issues, LogSession = logs?.Session, LogFocus = logs?.Focus, Preview = settings.ShowPreview && frame != null ? preview : ""
         };
     }
@@ -385,10 +412,10 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (_closed || _maintaining) return;
-            _previewRequested = preview && _settings.ShowPreview;
-            if (_previewRequested && !_engine.Active)
+            _previewRequested = preview && _settings.ShowPreview || _cloud is null && HomeVisitDue;
+            if (_previewRequested && !Automating)
             {
-                _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
+                if (_cloud is null) _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
                 _deviceBound = true;
                 _exploration = null;
             }
@@ -397,7 +424,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         try
         {
-            TryHatchVisit();
+            TryHomeVisit();
+            MeasureIdleClient();
             lock (_progress)
             {
                 SaveHomeIndex();
@@ -409,66 +437,24 @@ internal sealed partial class Workbench : IAsyncDisposable
         finally { lock (_control) _maintaining = false; }
     }
 
-    private long _nextHatchProbe;
-    private void TryHatchVisit()
-    {
-        int intent;
-        lock (_control)
-        {
-            if (_closed || _interactive || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
-                !_engine.WhenStopped().IsCompleted || Environment.TickCount64 < _nextHatchProbe || !_changes.Wait(0)) return;
-            intent = _intent;
-        }
-        try
-        {
-            if (CheckOcr(_settings).Blocked)
-            {
-                _nextHatchProbe = Environment.TickCount64 + 15000;
-                return;
-            }
-            lock (_control)
-            {
-                if (_closed || _updating || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
-            }
-            Start([new Job("hatch", AutoVisit: true)], intent, null, revisit: true);
-            _log.Add("hatch.waking");
-        }
-        catch (Exception error) when (error is DataError or IOException or UnauthorizedAccessException)
-        {
-            _log.Add("hatch.wakeFailed", error.Message);
-        }
-        finally { _changes.Release(); }
-    }
+    private string CalibrationFolder(Settings settings) => CalibrationCache.FolderFor(
+        ProfileFile(_root, settings.GameLocale == JapaneseClient.Locale, ""), _child, settings.Cloud?.Enabled == true);
+
+    private CalibrationCache LoadCalibration(Settings settings) =>
+        CalibrationCache.Load(CalibrationFolder(settings), settings.TurnProfile(), ex => NoteFault(ex), !_child && settings.Cloud?.Enabled == true);
 
     private void SaveTurn(bool flush = false)
     {
-        lock (_turnSave)
-        {
-            if (_flightSpeed.Estimate is { } flight && flight != _savedFlight)
-            {
-                try { JsonFile.Save(FlightFile, flight); _savedFlight = flight; }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("flight", ex); }
-            }
-            var current = _turn.Estimate;
-            if (current == _savedTurn || (!flush && Environment.TickCount64 < _nextTurnSave)) return;
-            _nextTurnSave = Environment.TickCount64 + 10_000;
-            try { JsonFile.Save(TurnFile, current); _savedTurn = current; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("turn", ex); }
-        }
+        lock (_turnSave) _calibration.Save(flush, SaveFault);
     }
 
     private void ResetTurn()
     {
-        _turn = new(_settings.TurnProfile());
-        SaveTurn(flush: true);
-    }
-
-    private void SaveHomeIndex()
-    {
-        var current = _homeSchedule.Index;
-        if (ReferenceEquals(current, _savedIndex)) return;
-        try { JsonFile.Save(IndexFile, current); _savedIndex = current; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("home", ex); }
+        lock (_turnSave)
+        {
+            _calibration.ResetTurn(_settings.TurnProfile());
+            _calibration.Save(true, SaveFault);
+        }
     }
 
     private void LoadChestLedger(DateOnly cycle)
@@ -502,7 +488,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec, EggActivity.Spec];
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, WorldLevel.Spec, HomeHub.Spec, DailyChestsActivity.Spec, EggActivity.Spec];
 
     private GameLibrary OpenLibrary(string locale) => new(_root, _content, Build, locale, _log, ValidateJob,
         pack => PackFiles.ValidateState(pack, Plugins.Select(p => p.Id), ProfileStateVersions(pack.Id)));
@@ -516,17 +502,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (job.FarmSettings != null && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id)
             throw new DataError("error.job");
         if (job.Party != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
-        if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
-        if (job.MillUntilEmpty && job.Plugin != "mill") throw new DataError("error.job");
+        if (job.AutoVisit || job.MillUntilEmpty || job.Orders != null || job.Home != null && job.Plugin != HomeHub.Spec.Id) throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
             job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
-            job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
-            job.Plugin == Smelt.Spec.Id ? Smelt.Accepts(job) :
+            job.Plugin == WorldLevel.Spec.Id ? WorldLevel.Accepts(job) :
+            job.Plugin == HomeHub.Spec.Id ? HomeHub.Accepts(job) :
             job.Plugin == EggActivity.Spec.Id ? EggActivity.Accepts(job) :
             job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
-            job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
+            throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
 
@@ -542,10 +527,11 @@ internal sealed partial class Workbench : IAsyncDisposable
             var keys = settings.PartyKeys.Split(',');
             GameDevice.CheckBindings(settings.Device.StopKey, keys);
             if (keys.Intersect(settings.Bindings.Values).Any()) throw new DataError("settings.partyConflict");
-            if (GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+            if (_cloud is null && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         }
         lock (_control)
         {
+            if (CodexActive) throw new DataError("settings.running");
             if (_interactive) throw new DataError("session.hideFirst");
             if (_closed || intent != _intent) throw new DataError("error.cancelled");
             if (_engine.Active && _exploration == null) throw new DataError("settings.running");
@@ -562,7 +548,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
             _exploration = activity;
-            _device.Configure(settings.Device);
+            if (_cloud is null) _device.Configure(settings.Device);
             _deviceBound = true;
             _runMaps = new() { [""] = mapId };
             _engine.Start([new Job(Exploration.Spec.Id)], _ => activity, gameLocale: settings.GameLocale);
@@ -572,10 +558,14 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false)
     {
         var settings = _settings;
+        bool cloud = _cloud is not null;
+        if (cloud) settings = settings with { AutoRestart = false, GameExe = "", LauncherExe = "" };
+        Action<string> startClient = cloud ? static _ => { } : path => GameDevice.StartClient(path, settings.Device.ProcessName);
+        Func<bool>? sprint = cloud ? null : GameDevice.ShiftDown;
         Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
         Dictionary<string, string>? names = null;
         if (jobs.Length > 0 && !revisit) RequireOcr(settings);
-        if (jobs.Length > 0 && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+        if (jobs.Length > 0 && !cloud && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
@@ -619,17 +609,17 @@ internal sealed partial class Workbench : IAsyncDisposable
         workflow?.ValidateRules(jobs, Plugins);
         // A plain queue in which nothing can start reports its first reason instead of starting.
         if (workflow == null && jobs.All(job => job.StartError != null)) throw jobs[0].StartError!;
-        var calibration = _turn;
+        var cache = _calibration;
+        var calibration = cache.Turn;
         var farmCooldowns = new Dictionary<string[], StationCooldowns>();
         var buildings = new HomeBuildings();
         buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
         long generation = 0;
-        void ArmVisit(DateTimeOffset visit)
+        void ArmVisit(HomeVisit visit)
         {
             lock (_control)
             {
-                if (!_closed && _hatchAlarm.Set(generation, visit))
-                    _log.Add("hatch.armed", visit.ToLocalTime().ToString("MM-dd HH:mm:ss"));
+                if (!_closed && !(workflow?.Shutdown > 0)) _homeAlarm.Schedule(generation, visit);
             }
         }
         IActivity Create(Job job)
@@ -648,9 +638,9 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (!farmCooldowns.TryGetValue(job.Lines!, out var cooldowns))
                     farmCooldowns[job.Lines!] = cooldowns = new(job.FarmSettings?.StationSeconds ?? job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
-                    () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
-                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation)
-                    { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
+                    () => _device.Status, startClient, true,
+                    calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation)
+                    { CloudDelay = NewCloudDelay(), OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
                     cooldowns, (at, until) => SpotCleared(at, map, until));
@@ -661,26 +651,27 @@ internal sealed partial class Workbench : IAsyncDisposable
             var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
             var session = new GameSession(egg ? settings with { SwitchParty = false, TravelSprint = false,
                 RejoinFlight = false, CalibrateFlight = false } : settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests || egg,
+                () => _device.Status, startClient, patrol || dailyChests || egg,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
-                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
+                calibration: calibration, speed: cache.Speed, sprint: sprint,
                 fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg,
-                navigation: navigation) { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
+                navigation: navigation) { CloudDelay = patrol || dailyChests || egg ? NewCloudDelay() : null,
+                    OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
             try
             {
-                if (job.Plugin == "hatch")
-                    lock (_control) _hatchAlarm.Set(generation, null);
                 if (egg) return StartEggs(job, session, target);
                 if (dailyChests)
                 {
                     var now = DateTimeOffset.UtcNow;
                     var cycle = _chestLedger.ResolveCycleDate(now);
                     var plan = PrepareChests(job, target, cycle);
+                    bool japanese = IsJapanese;
                     var activity = DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
                         calibration, now, job.RouteId, plan,
                         session.ReadHudText,
                         settings.GameLocale,
-                        IsJapanese ? JapaneseClient.ChestRules(_content) : null);
+                        japanese ? JapaneseClient.ChestRules(_content) : null,
+                        (set, direction, frame) => QueueChestView(japanese, cycle, set, direction, frame));
                     if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
                         chests.SegmentStarted += (run, segment) =>
                         {
@@ -693,37 +684,52 @@ internal sealed partial class Workbench : IAsyncDisposable
                         };
                     return activity;
                 }
+                if (job.Home is { } home && job.Building == 0 && job.Category != "immediate")
+                    lock (_control) _homeAlarm.ApplyOptions(generation, home);
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
                                   levelFlight: routes[job.RouteId].Flight, catalog: KiboCatalog(target.Atlas.Id))
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
-                              : job.Plugin == Harvest.Spec.Id ? new Harvest(session, buildings, _homeSchedule)
-                              : job.Plugin == Smelt.Spec.Id ? new Smelt(session, job.Orders!, buildings, _homeSchedule)
-                              : new HomeTask(session, job, _homeSchedule, buildings, ArmVisit);
+                              : job.Plugin == WorldLevel.Spec.Id ? new WorldLevel(session, job.Category, job.Quantity)
+                              : new HomeHub(session, job, buildings, _homeSchedule, ArmVisit);
             }
             catch { session.Dispose(); throw; }
         }
         var queue = jobs.Select(job => PrepareHistory(job, routes)).ToArray();
         lock (_control)
         {
+            if (CodexActive) throw new DataError("settings.running");
             if (_interactive) throw new DataError("session.hideFirst");
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
             if (revisit && _engine.Active) throw new DataError("settings.running");
+            if (revisit && _cloud is { Ready: false }) throw new DataError("cloud.notConnected");
             if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
                 throw new DataError("settings.running");
             _engine.Stop();
             _exploration = null;
             if (jobs.Length > 0)
             {
-                _device.Configure(settings.Device);
+                if (_cloud is null) _device.Configure(settings.Device);
                 _deviceBound = true;
             }
             else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _patrolRoutes = routes;
-            generation = _hatchAlarm.NewRun();
-            _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale);
+            Job[] DueVisits()
+            {
+                lock (_control)
+                {
+                    if (_closed || _homeSuspended || _interactive || Environment.TickCount64 < _nextHomeProbe) return [];
+                    var due = _homeAlarm.DueGroup(DateTimeOffset.UtcNow, generation);
+                    if (due.Length > 0) _nextHomeProbe = Environment.TickCount64 + 15000;
+                    return due;
+                }
+            }
+            if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
+            generation = _homeAlarm.NewRun();
+            _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
+                workflow?.Shutdown > 0 ? null : DueVisits);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
@@ -751,15 +757,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         return normalized;
     }
 
-    private Settings SaveSettings(Settings candidate)
+    private async Task<Settings> SaveSettingsAsync(Settings candidate, CancellationToken cancel)
     {
-        if (_engine.Active) throw new DataError("settings.running");
+        if (Automating) throw new DataError("settings.running");
         var next = ReadSettings(candidate);
-        if (next.GameExe.Length > 0 && next.GameExe.Equals(next.LauncherExe, StringComparison.OrdinalIgnoreCase))
-            throw new DataError("settings.sameExe");
         if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (!_child) GameDevice.CheckShortcuts(_overlayOptions.Shortcuts, next.Device.StopKey);
-        if (next.AutoRestart && !GameDevice.IsClientPath(next.GameExe))
+        if (next.Cloud?.Enabled != true && next.AutoRestart && !GameDevice.IsClientPath(next.GameExe))
             throw new DataError("settings.exe");
         var library = _library;
         if (next.GameLocale != _settings.GameLocale)
@@ -770,12 +774,21 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         if (IsJapanese) next = next with { PatrolRetentionDays = _settings.PatrolRetentionDays };
         bool retentionChanged = next.PatrolRetentionDays != _settings.PatrolRetentionDays;
+        await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
         JsonFile.Save(ProfileFile(_root, IsJapanese, "settings.json"), next);
         _library = library;
-        _settings = next;
+        lock (_turnSave)
+        {
+            if (_calibration.Folder != CalibrationFolder(next))
+            {
+                _calibration.Save(true, SaveFault);
+                _calibration = LoadCalibration(next);
+            }
+            _settings = next;
+            if (_calibration.Turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
+        }
         if (retentionChanged) ExpirePatrolHistory();
-        _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
-        if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
+        await UpdateCloudAsync().ConfigureAwait(false);
         BindIdle();
         _log.Add("settings.saved");
         return next;

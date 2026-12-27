@@ -93,6 +93,7 @@ internal sealed partial class Shell : Window
     private readonly Workbench? _workspace;
     private readonly SessionRpc? _remote;
     private readonly SessionController _controller;
+    private readonly SpecialAlert _specialAlert;
     private readonly CancellationTokenSource _closing = new();
     private MapOverlay? _map;
     private readonly WindowFrame _frame;
@@ -101,6 +102,7 @@ internal sealed partial class Shell : Window
     public Shell(SessionController controller, Workbench? workspace, SessionRpc? remote)
     {
         _controller = controller;
+        _specialAlert = new SpecialAlert(controller.Root);
         _remote = remote;
         _workspace = workspace;
         Title = T("app.title");

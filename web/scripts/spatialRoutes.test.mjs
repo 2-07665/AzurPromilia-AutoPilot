@@ -2,13 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { changePointKind, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
 import { compile, row } from '../src/workflowPlan.ts'
-import { clearSelection } from '../src/map/routeOrder.ts'
+import { restorePatrolHidden, selectRoutes } from '../src/map/routeOrder.ts'
 
-test('clear removes stored checks and hides checked and previewed XYZ across maps', () => {
-  const lines = [{ id: 'old' }, { id: 'xyz', spatialVersion: 1 },
+test('old automatic XYZ hides are repaired across maps, including routes no longer checked', () => {
+  const lines = [{ id: 'old' }, { id: 'xyz', spatialVersion: 1, mapId: 'a' },
     { id: 'offline', spatialVersion: 1, previewOnly: true }, { id: 'preview', spatialVersion: 1 }]
-  assert.deepEqual(clearSelection(lines, ['old', 'xyz', 'offline'], ['other', 'xyz'], 'preview'),
-    { checked: [], hidden: ['other', 'xyz', 'offline', 'preview'] })
+  const hidden = restorePatrolHidden(lines, ['old', 'other', 'xyz', 'offline', 'preview'])
+  assert.deepEqual(hidden, ['old', 'other'])
+  const checked = selectRoutes(lines, [], ['xyz', 'preview', 'offline'], true)
+  assert.deepEqual(checked.filter(id => !hidden.includes(id)), ['xyz', 'preview'])
+})
+
+test('manual XYZ visibility survives subsequent reloads', () => {
+  const lines = [{ id: 'xyz', spatialVersion: 1 }]
+  assert.deepEqual(restorePatrolHidden(lines, ['xyz'], true), ['xyz'])
 })
 
 test('route resume is preserved for explicit, inherited and bound XYZ patrols', () => {

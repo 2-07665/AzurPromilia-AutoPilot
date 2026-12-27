@@ -147,8 +147,7 @@ internal sealed partial class Workbench
             if (local == "eggs/results.json") return ja ? "eggJaState" : "eggState";
             if (local.StartsWith("eggs/") && ValidEvidence(local[5..])) return ja ? "eggJaImages" : "eggImages";
             if (local.StartsWith("tools/") || local.StartsWith("daily-chests/ledger-")) return "tools";
-            if (path.StartsWith("calibration/") || path is "turn-calibration.json" or "flight-speed.json" or
-                "ja-jp/turn-calibration.json" or "ja-jp/flight-speed.json") return "calibration";
+            if (local.StartsWith("calibration/") || local is "turn-calibration.json" or "flight-speed.json") return "calibration";
             if (path.StartsWith("records/backups/") || path.StartsWith("data/backups/")) return "backups";
             if (path.StartsWith("webview2/")) return "webview";
             if (path.StartsWith("cache/")) return "cache";
@@ -160,7 +159,7 @@ internal sealed partial class Workbench
             if (path.StartsWith("minimap-review/") && extension is ".jpg" or ".png")
                 return extension == ".jpg" ? "review" : "legacy";
             if (extension is ".jpg" or ".png" && (path.StartsWith("screenshots/") || path.StartsWith("found/") ||
-                path.StartsWith("diagnostics/") || path.StartsWith("daily-chests/captures/"))) return "shots";
+                path.StartsWith("diagnostics/") || local.StartsWith("daily-chests/captures/"))) return "shots";
             return "other";
         }
     }

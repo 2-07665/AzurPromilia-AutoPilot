@@ -120,6 +120,18 @@ export type DeviceOptions = {
   input: Record<'keyboard' | 'click' | 'drag' | 'scroll' | 'turn', Channel>
   stopKey: string
 }
+export type CloudSettings = { enabled: boolean; profileDirectory: string; delayCompensation: boolean }
+export type CloudStatus = {
+  enabled: boolean
+  connected: boolean
+  ready: boolean
+  captureId: number
+  fps: number
+  phase: string
+  phaseKey: string
+  waitKey?: string
+  profile: string
+}
 export type OcrEngine = 'windows' | 'hybrid' | 'onnx'
 export type Settings = {
   device: DeviceOptions
@@ -132,6 +144,7 @@ export type Settings = {
   gameExe: string
   launcherExe: string
   sessionClean: boolean
+  sessionPads?: boolean
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -150,18 +163,27 @@ export type Settings = {
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
+  cloud?: CloudSettings | null
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
   findAction?: 'off' | 'skip' | 'pause'
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
+export type ProductionOrder = { recipe: number; quantity: number; high?: boolean }
+export type HomeModule = 'seed' | 'craft' | 'cook' | 'smelt' | 'mill' | 'hatch' | 'textile'
+export type HomeOptions = {
+  seed?: { buy: boolean; add: boolean; high: boolean; intervalMinutes: number }
+  modules: HomeModule[]; harvest: boolean; repeat: boolean; repeatModules?: HomeModule[]
+  craft: ProductionOrder[]; cook: ProductionOrder[]; smelt: ProductionOrder[]; textile: ProductionOrder[]
+}
 export type Job = {
+  home?: HomeOptions
   sourcePack?: Version
   farmSettings?: FarmOverrides
   smart?: boolean; soft?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
   targets?: string[]
-  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
+  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'home' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests' | 'worldLevel'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
@@ -192,9 +214,12 @@ export type EggPreview = {
     attempts: number; attemptId?: number | null; interactions?: number | null
   } }[]
 }
+export type ChestView = { direction: number; estimated: boolean; url?: string | null }
 export type DailyChestMarker = Point & { id: string; done: boolean; record?: {
   status: 'Empty' | 'CollectedNormal' | 'CollectedMimic' | 'Review' | 'Cancelled'
+  unopened?: boolean
   attempts: number; elapsedSeconds: number; recordedAtUtc: string
+  views?: ChestView[] | null
 } | null }
 export type DailyChestSegment = {
   id: string; title: string; mapId: string; chestCount: number; waypointCount: number
@@ -230,6 +255,8 @@ export type OverlayOptions = {
 }
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
+  cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
+  displaySize?: import('./gameDisplay').GameDisplaySize | null
   activeLine?: string
   discoveryRevision?: number
   takenNests?: Record<string, string[]>
@@ -247,6 +274,12 @@ export type Snapshot = {
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
   stoppedFlow?: import('./workflowPlan').FlowProgress | null
+  homeVisits?: { module: HomeModule; number: number; at: string; estimated: boolean }[]
+  seedBought: boolean
+  seedPartial: boolean
+  seedAdded: string | null
+  homeBuildings?: { kind: string; number: number }[]
+  codexActive?: boolean
   hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   /** Spots the farm batch cleared lately, with their age, for the rings that show when the mobs are due back. */
@@ -281,6 +314,7 @@ export type Snapshot = {
     fps: number
     inputErrors: number
     heldCount: number
+    captureId?: number
   }
   spatial?: SpatialFix | null
   heightObservation?: {
@@ -439,9 +473,48 @@ export type SessionCheck = {
 
 export type GameVolume = { level: number; muted: boolean }
 
+export interface CodexEntry {
+  id: string
+  name: string
+  image: string
+  isVariant: boolean
+  element: string
+  race: string
+  stage: string
+  owned: boolean
+  skillCount: number
+  skillGoal: number
+  reached: boolean
+  starBondRemaining: number
+  needsStarBond: boolean
+}
+
+export interface CodexState {
+  entries: CodexEntry[]
+  scanning: boolean
+  farming: boolean
+  logs: string[]
+}
+
+export type AlertSound = { enabled: boolean; count: number; name?: string }
+
 export interface Commands {
+  alertSound: [void, AlertSound]
+  chooseAlertSound: [void, AlertSound]
+  setAlertSound: [{ enabled?: boolean; count?: number; reset?: boolean }, AlertSound]
+  previewAlertSound: [void, AlertSound]
+  stopAlertSound: [void, AlertSound]
+  codexList: [void, CodexState]
+  codexSetSkill: [{ id: string; skillCount: number; owned: boolean; starBondRemaining?: number }, CodexState]
+  codexScanStart: [void, CodexState]
+  codexScanStop: [void, CodexState]
+  codexFarmStart: [void, CodexState]
+  codexFarmStop: [void, CodexState]
   sessionVolume: [GameVolume | null, GameVolume | null]
   sessionCheck: [void, SessionCheck]
+  sessionPadStatus: [void, string]
+  sessionPadInstall: [void, boolean]
+  sessionPadRestore: [void, boolean]
   sessionElevate: [void, boolean]
   sessionRepair: [void, SessionCheck]
   sessionPrograms: [void, boolean]
@@ -449,6 +522,7 @@ export interface Commands {
   sessionSwitch: [void, SessionCheck | true]
   sessionLaunch: [void, boolean]
   sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean }, boolean]
+  cloudView: [{ x: number; y: number; width: number; height: number; interactive: boolean; muted: boolean; preview: boolean }, boolean]
   checkUpdate: [{ startup?: boolean }, UpdateStatus]
   setAutoCheck: [{ enabled: boolean }, UpdateStatus]
   setUpdateProxy: [UpdateProxy, UpdateStatus]
@@ -463,6 +537,7 @@ export interface Commands {
     { action: 'show'; leftPx: number; topPx: number; rightPx: number; bottomPx: number; radiusPx: number; theme: object }, boolean]
   desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
+  openAboutLink: [{ target: 'project' | 'issues' | 'group' | 'license' | 'bwiki' | 'promilia' }, boolean]
   eggPlan: [{ mapId: string; targets?: string[]; nestId?: string; takenAt?: string }, EggPreview]
   eggSkip: [{ runId: number; id: string }, boolean]
   eggPhotos: [{ names: string[] }, Record<string, EggPhoto>]
@@ -481,6 +556,9 @@ export interface Commands {
   installOcr: [{ locale: string }, { restart: boolean; available: boolean }]
   downloadRuntime: [void, boolean]
   windows: [void, WindowItem[]]
+  cloudStatus: [void, CloudStatus]
+  cloudConnect: [void, CloudStatus]
+  cloudDisconnect: [void, CloudStatus]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
   chooseLauncher: [void, string | null]
@@ -525,6 +603,7 @@ export interface Commands {
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny'; combined?: boolean }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, { plans: SavedPlan[]; missing: boolean } | null]
+  reviewPatrolDiscoveries: [{ id: number }, { samples: number; continuations: number; separated: number }]
   history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]

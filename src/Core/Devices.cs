@@ -24,7 +24,7 @@ public readonly record struct WorldPoint(double X, double Y)
 public sealed record TextHit(string Text, PixelRect Bounds, double Score = 1);
 public delegate ValueTask<IReadOnlyList<TextHit>> ReadText(Frame frame, PixelRect region, string locale, CancellationToken token);
 
-public enum CaptureMode { Auto, Wgc, Dxgi, Gdi, PrintWindow }
+public enum CaptureMode { Auto, Wgc, Dxgi, Gdi, PrintWindow, Cloud }
 public enum InputChannel { SendInput, PostMessage }
 /// <summary>
 /// Press clicks a mouse button where the cursor already is, without placing it. Key names the button:
@@ -69,7 +69,11 @@ public readonly record struct InputAction(
     Pixel To = default,
     int Value = 0,
     long CaptureId = 0,
-    bool ForegroundOnly = false);
+    bool ForegroundOnly = false)
+{
+    // For inertial lists only. Keep the pointer still before releasing the drag.
+    public int DragEndHoldMs { get; init; }
+}
 
 /// <summary>BGRA8, top down, in physical client pixels. One reference per capture slot or reader.</summary>
 public sealed class Frame(

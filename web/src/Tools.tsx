@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, BookMarked, ChevronRight, ListOrdered,
 import { desktop, useSnapshot, useTaskActive } from './bridge'
 import { Progress, StateTag } from './Jobs'
 import { icons, Settings } from './WorkflowRows'
-import { compile, copy, insert, row, utilityKinds, valid, type Row } from './workflowPlan'
+import { compile, copy, insert, row, switchWorldMap, utilityKinds, valid, type Row } from './workflowPlan'
 import { useWorkspace } from './workspace'
 import { t } from './text'
 import { replaceSlots } from './map/routeOrder'
@@ -17,7 +17,7 @@ import OverlayTool from './OverlayTool'
 type Tool = Exclude<typeof utilityKinds[number], 'dailyChests' | 'egg'>
 const toolUtilityKinds = utilityKinds.filter((k): k is Tool => k !== 'dailyChests' && k !== 'egg')
 
-const toolKinds = ['convert', 'overlay', 'smelt', 'mill', ...toolUtilityKinds.filter(k => k !== 'smelt' && k !== 'mill')] as const
+const toolKinds = ['convert', 'overlay', ...toolUtilityKinds] as const
 type ToolKind = typeof toolKinds[number]
 const toolName = (kind: ToolKind) => t((kind === 'daily' || kind === 'mail' ? 'tools.' : 'task.') + kind)
 const orderKey = 'apap.tools.order'
@@ -72,7 +72,7 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
   const storage = 'apap.options.' + kind
   const name = toolName(kind)
   const Icon = icons[kind]
-  const [draft, edit] = useState<Row>(() => {
+  const [{ levels, ...draft }, edit] = useState<Row & { levels?: Record<string, number> }>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(storage) || 'null')
       if (saved?.kind === kind && valid({ plans: [{ id: kind, name, rows: [saved] }], selected: kind })) return saved
@@ -80,7 +80,8 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
     return row(kind)
   })
   function patch(change: Partial<Row>) {
-    const next = { ...draft, ...change }
+    const next = kind === 'worldLevel' && change.map ? switchWorldMap(draft, change.map, levels)
+      : { ...draft, ...change, levels }
     edit(next)
     try { localStorage.setItem(storage, JSON.stringify(next)) } catch { /* Session only. */ }
   }
@@ -92,24 +93,30 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
     setPluginFocus(item.id)
     go('workflow')
   }
-  function startOne() {
+  function startOne(item = draft) {
     void run(async () => {
-      const { jobs, workflow } = compile({ id: 'tools.' + kind, name: t('task.' + kind), rows: [draft] }, [], '')
+        const { jobs, workflow } = compile({ id: 'tools.' + kind, name: t('task.' + kind), rows: [item] }, [], '')
+        if (kind === 'home' && item !== draft) jobs[0].category = 'immediate'
       await start(jobs, workflow)
     })
   }
-  return <section className="panel tool-card task-card" aria-label={name}>
+  return <section className={'panel tool-card task-card' + (kind === 'home' ? ' hud-card' : '')} aria-label={name}>
     <header className="h-stack">
       <span className="tool-icon"><Icon size={21} /></span>
-      <div><h2>{name}</h2><p>{t(kind === 'harvest' ? 'tools.harvestHint' : 'wf.hint.' + kind)}</p></div>
+      <div><h2>{name}</h2><p>{t('wf.hint.' + kind)}</p></div>
     </header>
     <fieldset className="plugin-options" disabled={locked || busy} aria-label={name}>
-      <Settings r={draft} patch={patch} compact />
+      <Settings r={draft} patch={patch} compact startOne={startOne} />
     </fieldset>
+    {kind === 'home' && <div className="tool-actions">
+      {['now','refresh'].map(action => <button className="button" key={action} disabled={!desktop || locked || busy}
+        onClick={() => startOne({ ...row('home'), rescan: action === 'refresh', home: { ...draft.home!, modules: [], harvest: action === 'now', repeat: false } })}>
+        {t('hub.' + action)}</button>)}
+    </div>}
     <div className="tool-actions">
       <button className="button" disabled={locked || busy} onClick={add}
         aria-label={t('tools.addNamed', { name })}><Plus size={15} />{t('farm.queue')}</button>
-      <button className="button primary" disabled={!desktop || locked || busy} onClick={startOne}
+      <button className="button primary" disabled={!desktop || locked || busy} onClick={() => startOne()}
         aria-label={t('tools.runNamed', { name })}><Play size={14} fill="currentColor" />{t('tools.run')}</button>
     </div>
   </section>

@@ -102,7 +102,7 @@ public sealed partial class GroundTravel : IRouteTravel
         _planner = new GroundPlanner(atlas, route, game.NavMesh, executing: position != null);
         if (game.Fights && !route.Flight)
             game.CombatGround = new(_planner.CombatLayers(), _planner.Layers);
-        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator };
+        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator, Delay = game.CloudDelay };
         _movement.OnRelease = at =>
         {
             EndMovingHold(at);
@@ -250,6 +250,7 @@ public sealed partial class GroundTravel : IRouteTravel
         bool locateOnly = false, bool checkParty = false, bool guardWalk = false)
     {
         Measured = null;
+        if (_game.ReusedTravelFrame(frame, run)) return Arrival.Approaching;
         var target = _target!;
         if (Spatial && target.Vertical != null && _goalZ == null) return Skip(run, "nav.heightUnavailable");
         var scene = await _game.ObserveAsync(frame, run, token, position: _return?.Pin == null ? _position : null,
@@ -318,9 +319,9 @@ public sealed partial class GroundTravel : IRouteTravel
             return _return?.Point != null ? _return.Review(run, "location") : Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
+            _movement.FreezePrediction(frame.CapturedMs);
             _dwellStart = null;
-            // Relocation owns the map round trip. Its transition frames must not reset the
-            // search seed and retry count through Reobserve on the next discontinuity.
+            // Preserve relocation's search seed and retry count across map transitions.
             if (_position.InMap) _wasControlling = false;
             if (_position.InMap || (_position.Failures >= 2 && !_rotation.FlightGrace(run.NowMs)))
             {
@@ -350,8 +351,11 @@ public sealed partial class GroundTravel : IRouteTravel
         if (Spatial && run.Live.Height is { } observation && observation.AtMs == frame.CapturedMs)
             run.Update(run.Live with { Height = observation with { TargetZ = _return?.Point != null ? null : _goalZ } });
         Measured = here;
-        if (!Mixed && !locateOnly && _game.Scanner?.WaitForRefresh(_rotation, frame, scene, run, _game) == true)
+        if (!Mixed && !locateOnly && _game.WaitForArrivalSwitch(_rotation, frame, scene, run))
+        {
+            _game.Scanner?.Scan(frame, scene, here, run, duringSwitch: _rotation.DuringSwitch(frame.CapturedMs));
             return Arrival.Approaching;
+        }
         if (_return != null && await RecoverFlight(frame, scene, here, run, token).ConfigureAwait(false) is { } recovery)
             return recovery;
         if (_route.Flight && _rotation.Checking)
@@ -373,8 +377,8 @@ public sealed partial class GroundTravel : IRouteTravel
                 _movement.Halt(run, true, releaseAll: true);
             _atDestination = false;
         }
-        if (!Mixed && !_arrived && !_finishAfterVertical && !_rotation.LightEffect(frame.CapturedMs) &&
-            _game.Scanner?.Scan(frame, scene, here, run) == true)
+        if (!Mixed && !_arrived && !_finishAfterVertical &&
+            _game.Scanner?.Scan(frame, scene, here, run, duringSwitch: _rotation.DuringSwitch(frame.CapturedMs)) == true)
         {
             // Brake once. Releasing again on each frame could cut the reverse tap short.
             if (!_reviewing)
@@ -529,8 +533,10 @@ public sealed partial class GroundTravel : IRouteTravel
             _best = remaining;
         }
         PrepareBypass(scene, run);
-        var result = _movement.Advance(frame, scene, _descentStop ?? target, here, _canContinue && !OwesMovingHold, run, token,
-            guardWalk || _game.CheckFarmDirection);
+        bool through = _canContinue && !OwesMovingHold;
+        var result = _movement.Advance(frame, scene, _descentStop ?? target, here, through, run, token,
+            guardWalk || _game.CheckFarmDirection, through && !_localStop && !_lastPoint && _descentStop == null &&
+            !_vertical.Pending && _movement.Delay != null ? CloudApproach.Next(_route, _index) : null);
         if (MovingAction && !FollowLeg(frame, scene, run, result, inRadius))
         {
             _movement.Halt(run, true);
