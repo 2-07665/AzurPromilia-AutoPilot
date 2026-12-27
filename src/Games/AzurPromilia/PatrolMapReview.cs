@@ -17,7 +17,7 @@ public sealed partial class KiboResources
     // a cleared discovery, supply a world vote, or bring in another batch.
     public async Task<PatrolDiscoveryReview> ReviewPatrolAsync(RunJournal journal, RecentLog log, string root, long batch,
         Func<string, KiboMap> catalog, Func<string, AtlasInfo> atlas, string models, string visual,
-        CancellationToken cancel)
+        CancellationToken cancel, bool denoiseMini = false)
     {
         try
         {
@@ -34,7 +34,7 @@ public sealed partial class KiboResources
                 log.Add("discovery.mapReviewMissing");
                 return new();
             }
-            using var detector = DiscoveryVision.Open(models, visual);
+            using var detector = DiscoveryVision.Open(models, visual, denoiseMini);
             var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
             var links = new Dictionary<long, long>();
             var continuations = new Dictionary<long, long>();

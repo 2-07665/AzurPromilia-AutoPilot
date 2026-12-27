@@ -1,0 +1,62 @@
+/* Workbench controls, map menus and detached hints share the active palette. */
+:root {
+  --flyout-border: color-mix(in srgb, var(--edge) 78%, var(--panel));
+  --flyout-shadow: var(--elevated), var(--shadow);
+}
+select { border-radius: var(--control); }
+select:enabled:hover { border-color: color-mix(in srgb, var(--bright) 48%, var(--edge)); }
+select option, select optgroup { background: var(--panel); color: var(--ink); }
+
+/* Keep native form controls, keyboard selection, type-ahead and optgroups. */
+@supports (appearance: base-select) {
+  select:not([multiple], [size]), select:not([multiple], [size])::picker(select) { appearance: base-select; }
+  select:not([multiple], [size]) {
+    align-items: center; justify-content: space-between; gap: 7px;
+    overflow: hidden; white-space: nowrap;
+  }
+  select::picker-icon {
+    content: ''; flex: none; width: 7px; height: 7px; margin: 0 3px 3px 0;
+    border: solid var(--sub); border-width: 0 1.6px 1.6px 0;
+    transform: rotate(45deg); transition: transform .14s;
+  }
+  select:open { border-color: var(--bright); }
+  select:open::picker-icon { transform: translateY(3px) rotate(225deg); border-color: var(--green-text); }
+  select::picker(select) {
+    margin-block: 5px; padding: 5px; max-height: min(344px, 56vh);
+    min-width: anchor-size(width); max-width: min(460px, 92vw); width: max-content;
+    border: 1px solid var(--flyout-border); border-radius: var(--control);
+    background: var(--panel); color: var(--ink); box-shadow: var(--flyout-shadow);
+    font-family: inherit; font-size: 13px; line-height: 1.45; overscroll-behavior: contain;
+  }
+  select optgroup { font-weight: 600; font-size: 12px; color: var(--sub); }
+  select optgroup + optgroup { border-top: 1px solid var(--stroke); padding-top: 4px; margin-top: 4px; }
+  select option {
+    display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 6px 10px;
+    border-radius: 8px; color: var(--ink); font-size: 13px; font-weight: 400; line-height: 1.45;
+    cursor: pointer; white-space: normal; overflow-wrap: anywhere;
+  }
+  select option:enabled:hover { background: var(--hover); }
+  select option:checked { color: var(--green-text); background: var(--active); font-weight: 600; }
+  select option:focus-visible { outline: 1.5px solid var(--bright); outline-offset: -2px; }
+  select option:disabled { color: var(--dim); opacity: .65; cursor: not-allowed; }
+  select option::checkmark { order: 1; margin-left: auto; color: var(--green-text); }
+}
+.canvas .float:is(.atlas-pop, .layer-menu, .explore-pop), .appearance-popup,
+.queue-route-preview, .editor-tip, .canvas .point-card {
+  background: var(--panel); border-color: var(--flyout-border); box-shadow: var(--flyout-shadow);
+}
+.workbench-tip, .canvas .leaflet-tooltip {
+  max-width: min(340px, calc(100vw - 20px)); padding: 7px 11px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--flyout-border);
+  border-radius: 10px; box-shadow: var(--flyout-shadow);
+  font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.55;
+  white-space: pre-line; overflow-wrap: anywhere; pointer-events: none;
+}
+.workbench-tip {
+  position: fixed; inset: auto; margin: 0; z-index: 2000; width: max-content;
+  max-height: calc(100vh - 20px); overflow: hidden;
+}
+.canvas .leaflet-tooltip-top::before { border-top-color: var(--panel); }
+.canvas .leaflet-tooltip-bottom::before { border-bottom-color: var(--panel); }
+.canvas .leaflet-tooltip-left::before { border-left-color: var(--panel); }
+.canvas .leaflet-tooltip-right::before { border-right-color: var(--panel); }

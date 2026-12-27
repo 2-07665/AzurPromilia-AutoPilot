@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Apap.Games.AzurPromilia;
@@ -8,6 +9,145 @@ namespace Apap.Desktop;
 internal static class StorageFiles
 {
     internal sealed record Item(string Path, long Bytes, DateTime CreatedUtc, DateTime WrittenUtc, string Hash);
+
+    // Use the same relative names for storage accounting and export. Never follow links out of the data root.
+    internal static IEnumerable<(FileInfo File, string Name)> DataFiles(string root, Action<string> skip, CancellationToken cancel)
+    {
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(new(root));
+        while (pending.TryPop(out var folder))
+        {
+            cancel.ThrowIfCancellationRequested();
+            FileSystemInfo[] entries;
+            try
+            {
+                if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    skip(Path.GetRelativePath(root, folder.FullName));
+                    continue;
+                }
+                entries = folder.GetFileSystemInfos();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (folder.Parent == null || folder.FullName.Equals(root, StringComparison.OrdinalIgnoreCase)) throw;
+                skip(Path.GetRelativePath(root, folder.FullName));
+                continue;
+            }
+            foreach (var item in entries)
+            {
+                cancel.ThrowIfCancellationRequested();
+                string name = Path.GetRelativePath(root, item.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) skip(name);
+                else if (item is DirectoryInfo child) pending.Push(child);
+                else yield return ((FileInfo)item, name);
+            }
+        }
+    }
+
+    internal static bool BaseMap(string path, string extension)
+    {
+        string local = path.StartsWith("ja-jp/", StringComparison.Ordinal) ? path[6..] : path;
+        if (local.StartsWith("workshop/", StringComparison.Ordinal)) return local.EndsWith("/atlas.png", StringComparison.Ordinal);
+        return (local.StartsWith("maps/", StringComparison.Ordinal) || local.StartsWith("data/maps/", StringComparison.Ordinal) ||
+            local.StartsWith("cache/tiles/", StringComparison.Ordinal)) &&
+            extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
+    }
+
+    internal static bool JournalFile(string path) => path is "records/runs.sqlite3" or "records/runs.sqlite3-wal" or
+        "records/runs.sqlite3-shm" or "records/runs.sqlite3-journal";
+
+    internal static async Task<object> ExportAsync(string root, RunJournal journal, string destination, CancellationToken cancel)
+    {
+        if (!string.Equals(Path.GetExtension(destination), ".zip", StringComparison.OrdinalIgnoreCase))
+            throw new DataError("storage.zipOnly");
+        string temp = Path.Combine(Path.GetDirectoryName(destination)!, $".apap-{Guid.NewGuid():N}.tmp");
+        string database = Path.Combine(Path.GetTempPath(), $"apap-{Guid.NewGuid():N}.sqlite3");
+        var skipped = new List<string>();
+        int count = 0;
+        try
+        {
+            await journal.BackupAsync(database, cancel).ConfigureAwait(false);
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+            {
+                using (var snapshot = File.OpenRead(database))
+                    await Add(snapshot, "records/runs.sqlite3", File.GetLastWriteTime(database)).ConfigureAwait(false);
+                var buffer = new byte[1024 * 1024];
+                foreach (var (file, name) in DataFiles(root, skipped.Add, cancel))
+                {
+                    string path = name.ToLowerInvariant();
+                    if (path == ".workbench.lock" || JournalFile(path) || BaseMap(path, file.Extension.ToLowerInvariant())) continue;
+                    if (file.Length == 0 && path.StartsWith("webview2/", StringComparison.Ordinal) &&
+                        path.EndsWith("/lock", StringComparison.Ordinal)) continue;
+                    // A byte-range lock may allow Open but fail halfway through a read. A ZIP
+                    // in create mode cannot remove an incomplete entry, so stage one file first.
+                    using var spill = file.Length > buffer.Length
+                        ? new FileStream(database + ".buffer", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                            4096, FileOptions.Asynchronous | FileOptions.DeleteOnClose)
+                        : null;
+                    if (!await ReadForExport(file, buffer, spill, cancel).ConfigureAwait(false))
+                    {
+                        skipped.Add(name);
+                        continue;
+                    }
+                    if (spill != null)
+                    {
+                        spill.Position = 0;
+                        await Add(spill, name, file.LastWriteTime).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        using var data = new MemoryStream(buffer, 0, (int)file.Length, writable: false);
+                        await Add(data, name, file.LastWriteTime).ConfigureAwait(false);
+                    }
+                }
+                if (skipped.Count > 0)
+                {
+                    using var report = new StreamWriter(zip.CreateEntry("skipped-files.txt").Open());
+                    foreach (string name in skipped) report.WriteLine(name);
+                }
+
+                async Task Add(Stream input, string name, DateTime modified)
+                {
+                    var entry = zip.CreateEntry("APAP-NEXT/" + name, CompressionLevel.Fastest);
+                    if (modified.Year is >= 1980 and <= 2107) entry.LastWriteTime = modified;
+                    using var output = entry.Open();
+                    await input.CopyToAsync(output, cancel).ConfigureAwait(false);
+                    count++;
+                }
+            }
+            cancel.ThrowIfCancellationRequested();
+            long bytes = new FileInfo(temp).Length;
+            File.Move(temp, destination, overwrite: true);
+            return new { path = destination, count, bytes, skipped = skipped.Count };
+        }
+        finally
+        {
+            File.Delete(database);
+            File.Delete(temp);
+        }
+    }
+
+    // Only source failures are skippable. A full staging or destination disk must fail the export.
+    private static async Task<bool> ReadForExport(FileInfo file, byte[] buffer, FileStream? spill, CancellationToken cancel)
+    {
+        FileStream input;
+        try { input = file.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        using (input)
+        {
+            long remaining = file.Length;
+            while (remaining > 0)
+            {
+                var chunk = buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length));
+                try { await input.ReadExactlyAsync(chunk, cancel).ConfigureAwait(false); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+                if (spill != null) await spill.WriteAsync(chunk, cancel).ConfigureAwait(false);
+                remaining -= chunk.Length;
+            }
+        }
+        return true;
+    }
 
     // Only published, host-named cache entries. Never recurse or infer ownership from an extension.
     internal static bool ToolCacheFile(string name) => Regex.IsMatch(name, @"\Aapap-[0-9a-f]{32}\.cache\z");

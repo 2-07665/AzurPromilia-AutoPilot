@@ -62,18 +62,37 @@ internal static partial class Program
         Check(hints.Rows.Count == 2 && !hints.IsFirstSighting(2) && DiscoveryCounts.Read(hint.Item) is { World: 0 } &&
             hints.OverlayPins(new("felis"), true, true, DiscoverySnapshot.ScanDay(noon)).Length == 0,
             "replay candidates deduplicate within type without confirmation or alerts");
-        var liveHints = service.Group(new[] { hint, eggHint }.Select(h => h with
-            { Item = h.Item with { Detail = "discovery.patrolPreview|2|1" } }).ToArray());
+        var liveSites = new KiboMap("felis", "v1", [Site("nest", 108, kind: "egg"), Site("habitat", 98)]);
+        var readings = new[] { hint, eggHint }.Select(h => h with
+            { Item = h.Item with { Detail = "discovery.patrolPreview|2|1" } }).ToArray();
+        var liveHints = service.Group(readings, _ => liveSites);
         var day = DiscoverySnapshot.ScanDay(noon);
-        var livePage = service.MapPage(liveHints, 1, 10, id => new(id, "v1", []));
-        Check(livePage.Items is [{ Kind: KiboResources.SuspectEgg, PreviewKind: "discovery.egg" },
-            { Kind: KiboResources.SuspectSpecial, PreviewKind: "discovery.special" }] &&
+        var livePage = service.MapPage(liveHints, 1, 10, _ => liveSites);
+        Check(livePage.Items is [{ Kind: KiboResources.SuspectEgg, Position.X: 103, PreviewPosition.X: 108 },
+            { Kind: KiboResources.SuspectSpecial, Position.X: 103, PreviewPosition.X: 98 }] &&
             !liveHints.IsFirstSighting(2) && !liveHints.IsFirstSighting(3) &&
             liveHints.OverlayPins(new("felis"), true, true, day).Length == 0, "preview leaves stored kinds and alerts unchanged");
         Check(liveHints.PatrolPreviews(new("felis"), day, 7).ToArray() is
-            [{ Layer: "discovery.egg", Capturable: false }, { Layer: "discovery.special", Capturable: false }] &&
+            [{ Layer: "discovery.egg", Position.X: 108, Capturable: false }, { Layer: "discovery.special", Position.X: 98, Capturable: false }] &&
             !liveHints.PatrolPreviews(new("felis"), day, 8).Any() && !hints.PatrolPreviews(new("felis"), day, 7).Any(),
             "preview icons are display only and expire on review or route change");
+        var repeated = readings[1] with { Item = readings[1].Item with { Id = 18, Position = new(111, 100) },
+            Proof = Track("repeat") with { Estimate = new(new(111, 100), new(111, 100)) } };
+        var consolidated = service.Group([readings[1], repeated], _ => liveSites);
+        Check(consolidated.Rows.Count == 2 && consolidated.PreviewPoints.Count == 1,
+            "two tracks at one nest show a single live pin without losing either measurement");
+        var unmatched = service.Group(readings, _ => new("felis", "v1", [Site("distant", 121), Site("far", 114, kind: "egg")]));
+        Check(unmatched.Rows.SequenceEqual(liveHints.Rows) && unmatched.PreviewPoints.Count == 0 &&
+            unmatched.Measurements[2].Proof == hint.Proof, "no nearby site hides only the live preview");
+        var bearing = readings[1] with { Proof = Track("ray") with { Estimate = new(new(80, 100), new(140, 100)) } };
+        Check(service.Group([bearing], _ => liveSites).PreviewPoints[3].X == 108 &&
+            service.Group([bearing], _ => liveSites with { Sites = [.. liveSites.Sites, Site("other", 130, kind: "egg")] })
+                .PreviewPoints.Count == 0, "rim needs a unique same-type site, not the closest site to its midpoint");
+        var roaming = readings[0] with { Proof = bearing.Proof };
+        var adjacentSites = liveSites with { Sites = [Site("side", 98, 101), Site("inline", 103)] };
+        Check(service.Group([roaming], _ => adjacentSites).PreviewPoints[2].X == 103 &&
+            service.Group([roaming], _ => adjacentSites with { Sites = [.. adjacentSites.Sites, Site("far", 138)] })
+                .PreviewPoints.Count == 0, "only tightly grouped habitats allow a live nearest-bearing choice");
         Check(Ids(a, hint, eggHint).SequenceEqual([3L, 1]) && Ids(hint, a).SequenceEqual([1L]) &&
             Ids(left, hint with { Proof = hint.Proof! with { Peers = ["l"] } }).Length == 2,
             "confirmed match suppresses a hint in either order, never a co-visible peer");
@@ -142,6 +161,9 @@ internal static partial class Program
         var north = Live(crossing) with { Proof = crossing.Proof! with { Origin = new(103.5, 20),
             FirstMs = 26500, LastMs = 26500, Estimate = new(new(103.5, 60), new(103.5, 130)) } };
         var liveSite = service.Group([east, north], _ => ambiguous);
+        Check(liveSite.PreviewPoints.Values.ToArray() is [{ X: 100, Y: 100 }] &&
+            liveSite.PatrolPreviews(new("felis"), day, 7).Single().Position.X == 100,
+            "a world-corroborated site is not lost when projecting a longer-gap bearing pair");
         Check(liveSite.Rows is [{ Position.X: 100 }] && liveSite.FirstSightings.Count == 0 &&
             service.Group([east], _ => sites).Rows.Single().Position.X == 85 &&
             service.Group([east, north with { Proof = north.Proof! with { Peers = ["rim"] } }], _ => sites).Rows.Count == 2 &&
@@ -149,10 +171,16 @@ internal static partial class Program
             "two independent live bearings require a unique shared site, world votes and no peers");
         var closeUp = Live(lateFix) with { Quality = 2, Proof = lateFix.Proof! with
             { Estimate = new(lateFix.Item.Position, lateFix.Item.Position) } };
-        var passing = service.Group([closeUp, east, Live(returnRay)]);
+        var passing = service.Group([closeUp, east, Live(returnRay)], _ => sites);
         Check(passing.Rows is [{ Id: 33 }] && passing.PatrolPreviews(new("felis"), day, 7).Single().Capturable == false &&
             passing.OverlayPins(new("felis"), false, true, day).Length == 0,
             "an interior preview replaces approach and departure bearings without becoming capturable");
+        var newer = Live(Sample(40, 250, 2, Track("newer") with { Estimate = new(new(250, 100), new(250, 100)) }));
+        newer = newer with { Item = newer.Item with { Time = noon.AddSeconds(40) } };
+        var stale = service.Group([east, newer], _ => new("felis", "test", [Site("old", 100), Site("new", 250)]));
+        Check(stale.Rows.Count == 2 && stale.DisplayPreviewKind(east.Item) == null && !stale.PreviewPoints.ContainsKey(east.Item.Id) &&
+            stale.PatrolPreviews(new("felis"), day, 7).Single().Position.X == 250,
+            "snapping cannot resurrect a superseded live bearing");
         var outside = pending with { Proof = pending.Proof! with { Unlocated = true } };
         var outsideBatch = service.Group([outside]);
         Check(service.MapPage(outsideBatch, 1, 10, _ => sites).Items is [{ Unlocated: true }] &&

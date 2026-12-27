@@ -327,6 +327,11 @@ internal sealed partial class Shell
             {
                 Title = T("dialog.export"), Filter = T("filter.zip"), FileName = "APAP-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
             },
+            "exportStorage" => new SaveFileDialog
+            {
+                Title = T("dialog.exportStorage"), Filter = T("dialog.zip"), DefaultExt = ".zip",
+                AddExtension = true, OverwritePrompt = true, FileName = $"APAP-NEXT-Data-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
+            },
             "diagnostics" => new SaveFileDialog
             {
                 Title = T("dialog.diagnostics"), Filter = T("dialog.zip"), FileName = "APAP-NEXT-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
@@ -487,6 +492,19 @@ internal sealed partial class Shell
                 object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
                 return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }, cancel);
+            // The file dialog and Explorer belong to the visible desktop, even when a child worker wrote the ZIP.
+            if (command == "exportStorage" && file != null && !cancel.IsCancellationRequested &&
+                System.Text.Json.Nodes.JsonNode.Parse(reply)?["data"] is System.Text.Json.Nodes.JsonObject exported &&
+                exported["path"]?.GetValue<string>() == file)
+            {
+                try { await Task.Run(() => GameDevice.OpenDirectory(Path.GetDirectoryName(file)!), cancel); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                    System.ComponentModel.Win32Exception or ArgumentException or InvalidOperationException)
+                {
+                    exported["openFailed"] = true;
+                    reply = exported.Root.ToJsonString(JsonFile.Options);
+                }
+            }
             if (!_closing.IsCancellationRequested && _remote == null && command == "applyUpdate") { Close(); return; }
         }
         catch (Exception error)

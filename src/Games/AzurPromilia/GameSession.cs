@@ -111,10 +111,10 @@ public sealed partial class GameSession : IDisposable
     private long? _landingConfirmed;
     private byte[]? _landingHealth;
 
-    public void EnablePatrolSurvey(KiboMap? catalog)
+    public void EnablePatrolSurvey(KiboMap? catalog, bool denoiseMini = false)
     {
         _patrolling = true;
-        Scanner?.EnablePatrolSurvey(catalog);
+        Scanner?.EnablePatrolSurvey(catalog, denoiseMini);
     }
 
     internal void PatrolLanded(long now)

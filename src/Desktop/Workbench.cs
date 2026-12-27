@@ -562,6 +562,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (cloud) settings = settings with { AutoRestart = false, GameExe = "", LauncherExe = "" };
         Action<string> startClient = cloud ? static _ => { } : path => GameDevice.StartClient(path, settings.Device.ProcessName);
         Func<bool>? sprint = cloud ? null : GameDevice.ShiftDown;
+        bool denoiseMini = settings.UsePatrolDenoise(_child);
         Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
         Dictionary<string, string>? names = null;
         if (jobs.Length > 0 && !revisit) RequireOcr(settings);
@@ -689,14 +690,14 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
-                                  levelFlight: routes[job.RouteId].Flight, catalog: KiboCatalog(target.Atlas.Id))
+                                  levelFlight: routes[job.RouteId].Flight, catalog: KiboCatalog(target.Atlas.Id), denoiseMini: denoiseMini)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == WorldLevel.Spec.Id ? new WorldLevel(session, job.Category, job.Quantity)
                               : new HomeHub(session, job, buildings, _homeSchedule, ArmVisit);
             }
             catch { session.Dispose(); throw; }
         }
-        var queue = jobs.Select(job => PrepareHistory(job, routes)).ToArray();
+        var queue = jobs.Select(job => PrepareHistory(job, routes, denoiseMini)).ToArray();
         lock (_control)
         {
             if (CodexActive) throw new DataError("settings.running");

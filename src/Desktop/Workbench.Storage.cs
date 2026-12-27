@@ -60,34 +60,14 @@ internal sealed partial class Workbench
         var eggs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var japanese = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool partial = false;
-        var pending = new Stack<DirectoryInfo>();
-        pending.Push(new DirectoryInfo(root));
-        while (pending.TryPop(out var folder))
+        foreach (var (file, path) in StorageFiles.DataFiles(root, _ => partial = true, cancel))
         {
-            cancel.ThrowIfCancellationRequested();
-            try
-            {
-                if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) { partial = true; continue; }
-                foreach (var item in folder.EnumerateFileSystemInfos())
-                {
-                    cancel.ThrowIfCancellationRequested();
-                    if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) { partial = true; continue; }
-                    if (item is DirectoryInfo child)
-                    {
-                        pending.Push(child);
-                        continue;
-                    }
-                    var file = (FileInfo)item;
-                    string path = Path.GetRelativePath(root, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
-                    string category = Category(path.ToLowerInvariant(), file.Extension.ToLowerInvariant());
-                    if (category == "tools") CountTool(path, file.Length);
-                    if (category == "eggImages") eggs.Add(file.Name);
-                    if (category == "eggJaImages") japanese.Add(file.Name);
-                    var total = groups.GetValueOrDefault(category);
-                    groups[category] = (total.Count + 1, total.Bytes + file.Length);
-                }
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) { partial = true; }
+            string category = Category(path.ToLowerInvariant(), file.Extension.ToLowerInvariant());
+            if (category == "tools") CountTool(path, file.Length);
+            if (category == "eggImages") eggs.Add(file.Name);
+            if (category == "eggJaImages") japanese.Add(file.Name);
+            var total = groups.GetValueOrDefault(category);
+            groups[category] = (total.Count + 1, total.Bytes + file.Length);
         }
         var eggDetails = new { eggImages = Details(false, eggs), eggJaImages = Details(true, japanese) };
         var toolRuns = await _journal.ToolRunsAsync(Patrol.Spec.Id, cancel).ConfigureAwait(false);
@@ -153,9 +133,8 @@ internal sealed partial class Workbench
             if (path.StartsWith("cache/")) return "cache";
             if (path.StartsWith("records/exports/")) return "exports";
             if (path.StartsWith("records/logs/") || path.StartsWith("diagnostics/events-") || extension == ".log") return "logs";
-            if (path is "records/runs.sqlite3" or "records/runs.sqlite3-wal" or "records/runs.sqlite3-shm"
-                or "records/runs.sqlite3-journal") return "database";
-            if ((path.StartsWith("maps/") || path.StartsWith("data/maps/")) && extension == ".png") return "maps";
+            if (StorageFiles.JournalFile(path)) return "database";
+            if (StorageFiles.BaseMap(path, extension)) return "maps";
             if (path.StartsWith("minimap-review/") && extension is ".jpg" or ".png")
                 return extension == ".jpg" ? "review" : "legacy";
             if (extension is ".jpg" or ".png" && (path.StartsWith("screenshots/") || path.StartsWith("found/") ||

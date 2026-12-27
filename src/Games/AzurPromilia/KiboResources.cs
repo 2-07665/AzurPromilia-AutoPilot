@@ -101,7 +101,7 @@ public sealed partial class KiboResources
                 sites.Add(site with { X = site.X * atlas.MetersPerPixel, Y = site.Y * atlas.MetersPerPixel,
                     Species = [.. species] });
             }
-            var map = new KiboMap(atlas.Id, data.Version ?? "", [.. sites]);
+            var map = new KiboMap(atlas.Id, data.Version ?? "", [.. sites]) { UnitsPerMeter = atlas.UnitsPerMeter };
             lock (_gate) _maps[file] = (atlas, modified, map);
             return map;
         }

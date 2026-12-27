@@ -155,6 +155,8 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
+  patrolDenoise: boolean
+  childPatrolDenoise: boolean
   patrolRetentionDays: number
   calibrateFlight: boolean
   healBetweenBosses: boolean
@@ -397,6 +399,7 @@ export type HabitatMatch = {
 export type ReviewState = '' | 'falsePositive' | 'caught'
 export type Discovery = HabitatMatch & {
   previewKind?: 'discovery.egg' | 'discovery.special' | null
+  previewPosition?: Point | null
   farm?: boolean
   encounter?: boolean
   unlocated?: boolean
@@ -608,6 +611,7 @@ export interface Commands {
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
   logHistory: [{ session: string; before: number }, { sessions: string[]; session: string; before: number; lines: string[] }]
+  exportStorage: [void, { path: string; count: number; bytes: number; skipped: number; openFailed?: boolean } | null]
   storageUsage: [void, {
     partial: boolean
     groups: Record<string, { count: number; bytes: number }>

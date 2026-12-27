@@ -14,8 +14,11 @@ public sealed record Settings(
     string OcrEngine = "onnx", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
     bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false, bool HealBetweenBosses = false,
-    bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false)
+    bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false,
+    bool PatrolDenoise = false, bool ChildPatrolDenoise = true)
 {
+    public bool UsePatrolDenoise(bool child) => child ? ChildPatrolDenoise : PatrolDenoise;
+
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
 

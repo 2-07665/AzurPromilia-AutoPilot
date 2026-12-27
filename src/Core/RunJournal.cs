@@ -150,6 +150,18 @@ public sealed partial class RunJournal : IAsyncDisposable
         _writer = Task.Run(WriteLoop);
     }
 
+    // Capture committed WAL pages in a single portable database without stopping the writer.
+    public async Task BackupAsync(string destination, CancellationToken cancel)
+    {
+        await FlushAsync(cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        using var source = Open();
+        using var copy = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = destination, Pooling = false }.ToString());
+        copy.Open();
+        source.BackupDatabase(copy);
+    }
+
     private SqliteConnection Open()
     {
         var db = new SqliteConnection(_connection);

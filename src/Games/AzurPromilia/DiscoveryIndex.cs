@@ -31,10 +31,11 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
         var source = KiboResources.Origin(run);
         foreach (var item in Rows)
             if (item.Source == source && item.MapId == atlas.Id && DisplayPreviewKind(item) is { } kind &&
-                ScanDay(item.Time) == day && atlas.Contains(item.Position) && !Unlocated(item))
-                yield return new(item.Position, kind);
+                ScanDay(item.Time) == day && PreviewPoints.TryGetValue(item.Id, out var point) && atlas.Contains(point))
+                yield return new(point, kind);
     }
 
+    internal IReadOnlyDictionary<long, WorldPoint> PreviewPoints { get; init; } = new Dictionary<long, WorldPoint>();
     internal HashSet<long> FirstSightings { get; init; } = [];
     internal HashSet<long> ExpiredPreviews { get; init; } = [];
     public string? DisplayPreviewKind(Discovery item) => ExpiredPreviews.Contains(item.Id) ? null : KiboResources.PreviewKind(item);
@@ -334,6 +335,25 @@ public sealed partial class KiboResources
             locations.GetValueOrDefault(d.Id)?.Quality == 1 &&
             worldPreviews[(d.Source, d.MapId, DiscoverySnapshot.ScanDay(d.Time))].Any(t =>
                 (t - d.Time).TotalMilliseconds > PatrolEstimate.RevisitMs)).Select(d => d.Id).ToHashSet();
-        return new(Array.AsReadOnly(rows), locations.AsReadOnly()) { FirstSightings = first, ExpiredPreviews = expired };
+        // Project only after grouping. Raw coordinates, proofs and the two review passes
+        // must not inherit a provisional site, even when two tracks share one live pin.
+        var points = new Dictionary<long, WorldPoint>();
+        var shown = new HashSet<(DateTime Day, string Map, string Source, string Kind, WorldPoint Point)>();
+        foreach (var item in rows)
+        {
+            if (expired.Contains(item.Id) || PreviewKind(item) is not { } kind || !locations.TryGetValue(item.Id, out var reading)) continue;
+            var day = DiscoverySnapshot.ScanDay(item.Time);
+            bool live = WorldPreview(item);
+            // Grouping already resolved these bearings against the world-backed time window.
+            // Rechecking them as single minimap sightings can discard a valid intersection.
+            var projected = live && !unresolved.Contains(item.Id) &&
+                reading.Proof is { Estimate: { } span, Unlocated: false } && span.Start != span.End
+                ? item.Position
+                : Index(item.MapId)?.PatrolPoint(reading, estimates[(day, item.MapId, item.Source, item.Kind, live)]);
+            if (projected is not { } point || !shown.Add((day, item.MapId, item.Source, kind, point))) continue;
+            points.Add(item.Id, point);
+        }
+        return new(Array.AsReadOnly(rows), locations.AsReadOnly())
+            { FirstSightings = first, ExpiredPreviews = expired, PreviewPoints = points.AsReadOnly() };
     }
 }
