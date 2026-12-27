@@ -184,6 +184,21 @@ test('shared farm settings apply to mixed batches and linked ground steps, witho
   assert.deepEqual(readFarmLoop('{"settings":{"axis":[],"smart":true,"delay":-1,"minimapScore":2}}'), defaultFarmLoop)
 })
 
+test('farm search and formation checks follow global preferences for mixed and S routes', () => {
+  const defaults = farmPreferences(readFarmLoop('{}'))
+  assert.equal(defaults.settings.fullSearch, true)
+  assert.equal(defaults.settings.verifyTeam, false)
+  const saved = farmPreferences(readFarmLoop('{"settings":{"fullSearch":false,"verifyTeam":true}}'))
+  const selected = [{ ...lines[0], purpose: 'farm_mixed' }, lines[2]]
+  const jobs = farmJobs(selected, saved)
+  assert.deepEqual(jobs.map(j => [j.farmSettings.fullSearch, j.farmSettings.verifyTeam]), [[false,true],[false,true]])
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+  assert.deepEqual(compile(plan(row('farm_shiny')), [], '', [], { lines: selected, loop: saved }).jobs, jobs)
+  assert.equal(farmPreferences(saved, 'axis').settings.verifyTeam, true)
+  assert.equal(farmPreferences(saved, 'general').settings.fullSearch, true)
+  assert.equal(farmPreferences(saved, 'general').settings.verifyTeam, false)
+})
+
 test('find policy follows each map, workflow and queue without changing shared routes', () => {
   const selected = [{ ...lines[0], purpose: 'farm_mixed' }, lines[2]]
   for (const findAction of ['skip', 'pause', 'off']) {

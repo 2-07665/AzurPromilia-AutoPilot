@@ -20,7 +20,7 @@ export function readGround(): Ground {
   return row('farm')
 }
 
-type Flags = 'shinyAxis' | 'patrolLanding' | 'requireWorld'
+type Flags = 'shinyAxis' | 'patrolLanding' | 'requireWorld' | 'fullSearch' | 'verifyTeam'
 const findActions = ['off', 'skip', 'pause'] as const
 type Preset = NonNullable<Route['farmOptions']>
 type Props = { axis: boolean; ground: Ground; close: () => void; saveGround: (r: Ground) => void; locked: boolean }
@@ -148,6 +148,8 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
         {choices('farm.revive', ['dead1','dead2','deadAll'], ['deadAll','dead1','dead2'][settings.deathRetryCount ?? 0],
           key => patch({ deathRetryCount: ['deadAll','dead1','dead2'].indexOf(key) }), 'farm.reviveHint')}
         {batch && flag('patrolLanding', 'farm.patrolLanding', 'farm.patrolLandingHint')}
+        {batch && flag('fullSearch', 'farm.fullSearch', 'farm.fullSearchHint')}
+        {batch && flag('verifyTeam', 'farmRecord.probe', 'farmRecord.probeHelp')}
         {batch && <>
           <h3>{t('farm.encounter')}</h3>
           <div className="farm-setting farm-encounter">

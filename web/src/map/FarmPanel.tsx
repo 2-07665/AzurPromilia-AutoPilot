@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Eye, EyeOff, FileInput, Focus, FolderInput, History, PencilLine, Play, Plus, RotateCcw, Search, Settings2, Square, Swords, Waypoints, X } from 'lucide-react'
+import { Eye, EyeOff, FileInput, Focus, FolderInput, History, PencilLine, Play, Plus, RotateCcw, Search, Settings2, Square, Swords, Trash2, Waypoints, X } from 'lucide-react'
 import { desktop, request, useActive, useSnapshot, useTaskActive } from '../bridge'
 import { DragHandle } from '../DragHandle'
 import type { FoundEvents } from '../FarmShinyRecords'
@@ -12,6 +12,7 @@ import { groundDraft } from '../workflowPlan'
 import { emergencyStop, useWorkspace } from '../workspace'
 import { FIT_FARM_SHINY } from './FarmShinyDrawing'
 import { FarmDetails } from './FarmShinyPanel'
+import { FarmRecordPanel } from './FarmRecordPanel'
 import { FarmSettings, groundKey, readGround } from './FarmSettings'
 import { sortedRoutes } from './routeOrder'
 import './patrol.css'
@@ -31,6 +32,7 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
   const [filter, setFilter] = useState('')
   const [only, showOnly] = useState(false)
   const [popup, open] = useState<Popup>()
+  const [deleting, askDelete] = useState<Route>()
   const batch = page === 'farm_shiny'
   const map = atlas?.id
   const locked = busy || active || starting || switchingMap
@@ -66,8 +68,19 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
     if (!running || !showing) return
     document.querySelector('.farm-panel [aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [running, showing])
-  useEffect(() => { open(undefined) }, [page, active])
+  useEffect(() => { open(undefined); askDelete(undefined) }, [page, map, active])
   function close() { open(undefined) }
+  function deleteLine() {
+    if (!deleting || locked || mapLocked) return
+    void run(async () => {
+      await request('deleteRoute', { id: deleting.id, baseHash: deleting.baseHash })
+      askDelete(undefined)
+      hover('')
+      farmShiny.forget(deleting.id)
+      await refreshRoutes()
+      notify(t('editor.deleted'))
+    })
+  }
   async function importLine() {
     const next = await request('importRoute', batch ? { purpose: 'farm_shiny' } : {})
     if (!next) return
@@ -86,7 +99,8 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
   const importButton = <IconButton icon={FileInput} label={t('editor.import')} disabled={!desktop || locked} onClick={() => run(importLine)} />
   return <aside className="inspector patrol-panel farm-panel">
     <div className="patrol-top">
-      <div className="caption"><h2>{t('farm.runTitle')}</h2>
+      <div className="caption farm-heading"><h2>{t('farm.runTitle')}</h2>
+        {batch && <FarmRecordPanel mapId={map} locked={locked || !home}/>}
         <div className="actions">
           {batch && <button className="link" disabled={locked || !home} onClick={() => edit('', true)}>
             <Waypoints size={15}/>{t('editor.pickSpawns')}</button>}
@@ -159,6 +173,9 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
                   <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
                     onClick={() => farmShiny.visibility(line.id)} disabled={locked}/>
                   <IconButton icon={PencilLine} label={t('nav.editor')} disabled={locked} onClick={() => edit(line.id)}/>
+                  {desktop && line.source === 'local' && <IconButton icon={Trash2} className="farm-route-delete"
+                    label={t('editor.delete')} disabled={locked || mapLocked}
+                    onClick={() => run(async () => askDelete(await request('route', { id: line.id })))}/>}
                 </div>}
               </div>
               <div className="route-description">
@@ -217,6 +234,12 @@ export function FarmPanel({ atlas, route: loaded, records, locate, hover }: { ho
         try { localStorage.setItem(groundKey, JSON.stringify(value)) } catch { notify(t('farm.saveFailed')) }
       }}/>}
     {popup === 'details' && <FarmDetails locate={locate} route={route} close={close}/>}
+    {deleting && <Dialog title={t('editor.delete')} busy={busy} focusBody close={() => askDelete(undefined)} footer={<>
+      <button className="button" disabled={busy} onClick={() => askDelete(undefined)}>{t('common.cancel')}</button>
+      <button className="button danger" disabled={locked || mapLocked} onClick={deleteLine}>{t('common.delete')}</button>
+    </>}>
+      <p>{t('editor.deleteHelp', { name: deleting.name })}</p>
+    </Dialog>}
     {popup === 'logs' && current && <Dialog title={t('task.events')} close={close}
       footer={<button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}</button>}>
       <Progress data={current}/>

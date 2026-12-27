@@ -86,6 +86,7 @@
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TeleportNode.cs" Link="TeleportNode.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Farm/SpawnRoute.cs" Link="Farm/SpawnRoute.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Farm/FarmRecording.cs" Link="Farm/FarmRecording.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Farm/SpawnFlight.cs" Link="Farm/SpawnFlight.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BattleSequence.cs" Link="BattleSequence.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BattlePlan.cs" Link="BattlePlan.cs"/>

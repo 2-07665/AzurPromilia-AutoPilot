@@ -31,6 +31,7 @@ export function validWaypoint(point: Waypoint) {
     && validNumber(point.radius, waypointLimits.radius) && validNumber(point.layer, waypointLimits.layer)
     && validNumber(point.dwellSeconds ?? 0, { min: 0, max: 600 })
     && (!s || (validNumber(s.seconds, { min: s.combat ? 0 : 1, max: 600, step: 1 })
+      && (s.lockYawDeg == null || s.lockYawDeg >= 0 && s.lockYawDeg < 360)
       && validNumber(s.soft, { min: 0, max: 500, step: 1 })
       && validNumber(s.bossCampKills ?? 5, campLimits.bossCampKills)
       && validNumber(s.bossDailyLimit ?? 5, campLimits.bossDailyLimit)

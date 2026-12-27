@@ -20,6 +20,7 @@ internal static partial class Program
 
     public static void Main()
     {
+        FarmRecordingChecks();
         PadChecks();
         CheckPageRecovery();
         CheckCloudDelay();

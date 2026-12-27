@@ -538,7 +538,7 @@ internal sealed partial class Workbench
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn" or "cloudConnect" or "cloudDisconnect")
                 throw new DataError("settings.running");
 
-            if (command is "start" or "explore")
+            if (command is "start" or "explore" or "farmRecordStart")
                 await _engine.WhenStopped(retiringOnly: true).WaitAsync(TimeSpan.FromSeconds(5), cancel).ConfigureAwait(false);
             if (_cloud is not null && command is ("start" or "explore" or "codexScanStart" or "codexFarmStart"))
                 await PrepareCloudAsync(command, intent, cancel).ConfigureAwait(false);
@@ -667,6 +667,8 @@ internal sealed partial class Workbench
                 case "mapOverlay":
                     SaveOverlay(Body<OverlayOptions>(body), body.TryGetProperty("reset", out var reset) && reset.GetBoolean());
                     return Snapshot(false);
+                case "farmRecordStart": return StartFarmRecording(body, intent);
+                case "farmRecordFinish": return await EndFarmRecording(body.GetProperty("discard").GetBoolean(), cancel).ConfigureAwait(false);
                 case "explore":
                     Explore(ReadString(body, "mapId"), Body<ExploreOptions>(body.GetProperty("mode")), intent);
                     return Snapshot(false);

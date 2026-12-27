@@ -48,6 +48,10 @@ public sealed record FarmStation(int Seconds, int Soft, string Mode = "auto",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ClosedSweep = false,
     string? Search = null, string? Combat = null)
 {
+    // Clockwise from north. Zero is an authored north-facing view, not "unset".
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? LockYawDeg { get; init; }
+
     public static string BossSubject(string map, string id) => $"farm/{map}/{id}";
     public bool DailyFull(int today) => BossDailyLimit > 0 && today >= BossDailyLimit;
 

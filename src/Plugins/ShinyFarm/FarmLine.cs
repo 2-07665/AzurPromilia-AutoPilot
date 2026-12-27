@@ -135,7 +135,7 @@ internal sealed class FarmLine : IActivity
             case FarmStep.Running:
                 return StepResult.Continue;
             case FarmStep.Review:
-                if (!run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal))
+                if (run.Live.Status != "farmRecord.teamStuck" && !run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal))
                     run.Status("farmShiny.reviewHud");
                 return StepResult.Review;
             case FarmStep.Shiny:

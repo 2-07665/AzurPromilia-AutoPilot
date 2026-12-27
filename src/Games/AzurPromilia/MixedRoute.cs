@@ -113,7 +113,8 @@ public static class MixedRoute
             if (i == 0 && p.Travel != Travel.Ground || i != 0 && p.Teleport != null ||
                 p.Kind is WaypointKind.Takeoff or WaypointKind.Land)
                 throw new DataError("route.mixedStart");
-            if (p.Station is { } site && (site.Search is not ("sweep" or "rotate") || site.Combat is not ("normal" or "s")))
+            if (p.Station is { } site && (site.Search is not ("sweep" or "rotate") || site.Combat is not ("normal" or "s") ||
+                site.LockYawDeg is double yaw && !(yaw >= 0 && yaw < 360)))
                 throw new DataError("farm.badZone");
             foreach (var action in p.Actions ?? [])
             {

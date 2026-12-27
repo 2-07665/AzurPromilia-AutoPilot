@@ -267,7 +267,7 @@ function Keys({ settings, update }: SectionProps) {
   const groups = [
     ['base', ['interact', 'jump', 'mount', 'descend', ...legacyMovement]],
     ['combat', ['attack', 'skillE', 'skillR', 'skillQ', 'counter', 'sprint', 'combo']],
-    ['interface', ['menu', 'map', 'rewards', 'homestead']],
+    ['interface', ['menu', 'map', 'formation', 'rewards', 'homestead']],
   ] as const
   return <>
     <section className="panel panel-section stack">

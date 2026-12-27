@@ -231,16 +231,26 @@ public sealed partial class FarmEngine
             run.Log.Add("farmShiny.landingScan", "brake");
             return FarmStep.Running;
         }
-        if (FreshFix(now, 0)) scan.ObserveStop(_here, _lastFixAt);
+        bool fresh = FreshFix(now, 0);
+        if (fresh) scan.ObserveStop(_here, _lastFixAt);
         if (scan.Settled)
         {
-            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_route.Points[_index].Position):F2}");
+            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_route.Points[_index].Position):F2} gap={scan.GapMs}ms retries={scan.Rechecks}");
             return null;
         }
         if (!scan.TimedOut(now)) return FarmStep.Running;
         run.Release();
-        run.Log.Add("farmShiny.reviewHud", "brake");
-        return FarmStep.Review;
+        _keys.Forget();
+        double speed = _hasVelocity ? _velocity.DistanceTo(default) : 0;
+        bool brake = fresh && scan.Samples >= 2 && speed >= 3 && _game.Foreground;
+        string detail = $"point={_index + 1} samples={scan.Samples} gap={scan.GapMs}ms fresh={fresh} speed={speed:F1} brake={brake}";
+        if (!scan.Recheck(now, brake)) return Failed(run, "farmShiny.stopFailed", detail);
+        // A missing measurement isn't motion. Only cancel locked forward flight
+        // when two distinct fixes show drift, otherwise reacquire locally.
+        if (brake) run.Send(Tap("backward", LandingScan.BrakeMs) with { ForegroundOnly = true });
+        else if (!fresh && _lastHere is { } hint) _position.ReacquireNear(hint);
+        run.Stage(run.Live with { Status = "farmShiny.stopRecheck" }, $"retry={scan.Rechecks} {detail}");
+        return FarmStep.Running;
     }
 
     private FarmStep Land(RunContext run, long now, Vision.Scene scene, long capturedMs)

@@ -33,11 +33,13 @@ public sealed partial class RunJournal
             {
                 if (cancel.IsCancellationRequested) return;
                 var d = fix.Item;
+                // A map-wide classification may change without changing measurement quality.
                 using var update = Query(db, """
                     UPDATE discoveries SET kind=$0,x=$1,y=$2,note=$3 WHERE id=$4 AND map=$5 AND origin=$6
                     AND NOT EXISTS (SELECT 1 FROM discovery_review WHERE id=$4)
                     AND EXISTS (SELECT 1 FROM discovery_proof WHERE id=$4 AND track=$7)
-                    AND EXISTS (SELECT 1 FROM discovery_quality WHERE id=$4 AND rank<$8)
+                    AND EXISTS (SELECT 1 FROM discovery_quality WHERE id=$4
+                        AND (rank<$8 OR (rank=$8 AND discoveries.kind<>$0)))
                     """, d.Kind, d.Position.X, d.Position.Y, d.Detail, d.Id, d.MapId, d.Source, fix.Proof!.Track, fix.Quality);
                 update.Transaction = tx;
                 if (update.ExecuteNonQuery() != 1) { unavailable.Add(d.Id); continue; }
@@ -66,7 +68,10 @@ public sealed partial class RunJournal
         await FlushAsync(cancel).ConfigureAwait(false);
     }
 
-    public IEnumerable<DiscoveryMeasurement> ReadDiscoveries(long? batch = null)
+    // A repeated review needs the original members too. Normal reads still
+    // hide linked rows unless a manual review has restored their visibility.
+    public IEnumerable<DiscoveryMeasurement> ReadDiscoveries(long? batch = null,
+        (string Confirmed, string Hint)? replayKinds = null)
     {
         using var db = Open();
         var finds = new Dictionary<string, (bool Caught, string Image, bool Unlocated)>(StringComparer.Ordinal);
@@ -83,9 +88,10 @@ public sealed partial class RunJournal
             LEFT JOIN discovery_review v ON v.id=d.id
             LEFT JOIN discovery_matches m ON m.hint=d.id
             LEFT JOIN discovery_review a ON a.id=m.anchor
-            WHERE ($0 IS NULL OR r.batch=$0) AND (m.hint IS NULL OR v.id IS NOT NULL OR a.state='falsePositive')
+            WHERE ($0 IS NULL OR r.batch=$0)
+              AND (m.hint IS NULL OR v.id IS NOT NULL OR a.state='falsePositive' OR d.kind IN ($1,$2))
             ORDER BY COALESCE(q.rank,0) DESC,d.id
-            """, batch);
+            """, batch, replayKinds?.Confirmed, replayKinds?.Hint);
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {

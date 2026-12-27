@@ -27,6 +27,8 @@ public sealed partial class FarmEngine
     private SkillReadiness _skills;
     private long _gapCloseAt, _skillCastAt, _lastRAt, _checkStarAt;
     private long _defenseUntil;
+    private long _aimStartedAt, _aimSettleUntil;
+    private int _aimTurns;
     private readonly PartyChange _opener = new();
     private bool _retryOpener;
     private double SpotSeconds => Mixed && _route.Points[_index].Station is { Seconds: > 0 } area
@@ -40,12 +42,14 @@ public sealed partial class FarmEngine
         // Each S search on a mixed sweep has its own leash. StationBoundary
         // still checks the authored centre, soft limit and hard exclusions.
         var search = Mixed ? point.Station!.SearchStep() : "rotate";
-        _rotate = search == "rotate";
+        _rotate = search == "rotate" && _game.FullSearch;
         (_mode, _origin) = (Mode.Fight, _located && search == "sweep" ? _here : point.Position);
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
         _lowMobAt = null;
         (_spotStartedAt, _fight) = (now, Stage.Search);
         _search.Start(opening: true, landingAt: landingAt);
+        _aimStartedAt = _aimSettleUntil = 0;
+        _aimTurns = 0;
         _reviewStartedAt = now;
         _combatGap.Restart();
         _skillCastAt = _lastRAt = long.MinValue / 2;
@@ -105,6 +109,11 @@ public sealed partial class FarmEngine
             _returnAfter = 0;
         }
         if (!exhausted && !star && ApproachLostBoss(run, scene, now, cancel)) return FarmStep.Running;
+        // Aim before Observe consumes an opening probe. Never steer against a live
+        // lock, a residual search after a kill, or the normal S search rotation.
+        if (!exhausted && !star && !_search.SawStar && _round == 0 && _search.Due(now) &&
+            Mixed && !_bossPoint && _route.Points[_index].Station is { Search: "rotate", LockYawDeg: double desired } &&
+            AimBeforeLock(run, scene, now, desired)) return FarmStep.Running;
         bool first = star && !_search.SawStar;
         var action = _search.Observe(now, star, target, exhausted);
         // A new target, a lingering fight or a search budget expiry cannot start
@@ -137,6 +146,8 @@ public sealed partial class FarmEngine
                 break;
             case LockAction.Probe:
                 _returnTurns = _returnSteps = 0;
+                _aimStartedAt = _aimSettleUntil = 0;
+                _aimTurns = 0;
                 run.Send(new(InputKind.Press, "middle", 55));
                 run.Log.Add("farmShiny.residualProbe", _search.Attempts.ToString());
                 break;
@@ -177,6 +188,38 @@ public sealed partial class FarmEngine
                 return SpotDone(run, now);
         }
         return FarmStep.Running;
+    }
+
+    private bool AimBeforeLock(RunContext run, Scene scene, long now, double desired)
+    {
+        if (_picture is not { } frame || !_game.IsCurrent(frame) || frame.CapturedMs < _aimSettleUntil)
+            return true;
+        if (_aimStartedAt == 0)
+        {
+            _aimStartedAt = now;
+            run.Stage("farmRecord.aim", $"point={_index + 1} target={desired:F1}");
+        }
+        var measured = _game.FarmCamera(frame, scene, _located ? _here : null, run.Live.Confidence);
+        double? delta = measured is double yaw ? Geometry.Turn(yaw, desired) : null;
+        if (delta is >= -6 and <= 6)
+        {
+            run.Stage("farmRecord.aimReady", $"point={_index + 1} target={desired:F1} actual={measured:F1} turns={_aimTurns}");
+            return false;
+        }
+        if (now - _aimStartedAt >= 5000 || _aimTurns >= MouseCourse.TurnLimit(_calibration.PixelsPerDegree))
+        {
+            // No reliable direction: skip the blind middle click and use S's normal
+            // visual search for a nameplate. Never guess from the player arrow.
+            run.Stage("farmRecord.aimScan", $"point={_index + 1} target={desired:F1} actual={measured:F1} turns={_aimTurns}");
+            _fight = Stage.Round;
+            return true;
+        }
+        if (delta == null && (!_game.FullSearch || _aimTurns != 0 || now - _aimStartedAt < 850)) return true;
+        // A small change of view can reveal a cone edge hidden by terrain.
+        _game.TurnToward(run, scene, delta ?? 14, 220);
+        _aimSettleUntil = run.NowMs + 200;
+        _aimTurns++;
+        return true;
     }
 
     /// <summary>Initial acquisition and retries before the first confirmed kill.</summary>
@@ -306,6 +349,7 @@ public sealed partial class FarmEngine
             ObserveBoss(opening, _bossBar);
         _fight = Stage.Loop;
         (_fightStartedAt, _loopAt) = (now, 0);
+        _teamTried = false;
         _everSawCombo = _confirmed = _startedInCombo || _bossEvidence.Burst;
         _lowMobAt = null;
         _hpFrames = _absentTicks = _leashStreak = 0;
@@ -406,6 +450,7 @@ public sealed partial class FarmEngine
             // before counting the round, without extending S's time budget.
             if (state == TargetState.Clear && !_bossPoint && _picture is { } last &&
                 _game.ConfirmFarmLock(last)) state = TargetState.Rescan;
+            if (state is TargetState.Clear or TargetState.Rescan && ProbeTeam(run, now)) return FarmStep.Running;
             switch (state)
             {
                 case TargetState.Rescan:

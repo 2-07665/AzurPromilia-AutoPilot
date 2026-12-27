@@ -16,7 +16,7 @@ public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, in
     System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
     bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
     bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null,
-    string? FindAction = null);
+    string? FindAction = null, bool? FullSearch = null, bool? VerifyTeam = null);
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
