@@ -4,6 +4,17 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    private long _specialAlertAt;
+    internal long SpecialAlertAt => Volatile.Read(ref _specialAlertAt);
+
+    // Only live decisions. Re-reading the journal, promoting a preview or saving the
+    // same encounter after a screenshot must not ring a second time.
+    private void ObserveSpecialAlert(LogLine entry)
+    {
+        if (entry.Key is "discovery.verified" or "farm.special" or "farmShiny.hit.minimap" or "farmShiny.hit.screen")
+            Volatile.Write(ref _specialAlertAt, Environment.TickCount64);
+    }
+
     private readonly KiboResources _kiboResources = new();
     private readonly Dictionary<string, (KiboMap Map, DateOnly Day, string Profile, long Retention,
         long Cursor, SiteCoverage Coverage)> _visits = [];
@@ -24,7 +35,7 @@ internal sealed partial class Workbench
             foreach (var sample in _journal.DailySamples(mapId, profile, day, entry.Cursor))
             {
                 if (cancel.IsCancellationRequested) break;
-                entry.Coverage.Add(sample.Run, sample.Plugin, sample.Point, sample.ScanMeters);
+                entry.Coverage.Add(sample.Run, sample.Plugin, sample.Point);
                 entry.Cursor = sample.Id;
             }
             _visits[mapId] = entry;
@@ -73,6 +84,9 @@ internal sealed partial class Workbench
     }
 
     public byte[]? KiboImage(string urlPath) => _kiboResources.Image(_root, urlPath, BundledGameContent);
+
+    public byte[]? FoundPreview(string name, bool mini) =>
+        _shots.Preview(name, mini, BundledGameContent, _settings.GameLocale);
 
     public async Task<(byte[] Bytes, string ContentType)?> CursorImage(string id, CancellationToken cancel)
     {

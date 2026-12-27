@@ -20,7 +20,7 @@ export function readGround(): Ground {
   return row('farm')
 }
 
-type Flags = 'scan' | 'shinyAxis' | 'patrolLanding' | 'requireWorld'
+type Flags = 'shinyAxis' | 'patrolLanding' | 'requireWorld'
 const findActions = ['off', 'skip', 'pause'] as const
 type Preset = NonNullable<Route['farmOptions']>
 type Props = { axis: boolean; ground: Ground; close: () => void; saveGround: (r: Ground) => void; locked: boolean }
@@ -76,7 +76,6 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
   const invalid = !validNumber(draft.rounds, { ...farmLoopLimits.rounds, min: specified ? 2 : 0, step: 1 }) ||
     draft.multi && !validNumber(draft.cooldownMin, farmLoopLimits.cooldownMin) ||
     !validNumber((settings.stationSeconds ?? 600) / 60, farmLoopLimits.cooldownMin) ||
-    settings.scan && !validNumber(settings.refreshSeconds ?? 15, { min: 0, max: 180 }) ||
     findAction !== 'off' && !validNumber(settings.minimapScore ?? 0, { min: 0, max: 1 }) ||
     !validNumber(settings.delay ?? 140, { min: 40, max: 5000, step: 1 })
   function apply() {
@@ -147,14 +146,8 @@ export function FarmSettings({ axis, ground, close, saveGround, locked }: Props)
         </>}
         <h3>{t('farm.walkAndRecover')}</h3>
         {choices('farm.revive', ['dead1','dead2','deadAll'], ['deadAll','dead1','dead2'][settings.deathRetryCount ?? 0],
-          key => patch({ deathRetryCount: ['deadAll','dead1','dead2'].indexOf(key) }))}
-        <div className="farm-pair">
-          {flag('scan', 'farm.scan_switch_enabled','farm.scanHint')}
-          {batch && flag('patrolLanding', 'farm.patrolLanding', 'farm.patrolLandingHint')}
-        </div>
-        {settings.scan && <Field label={t('farm.refresh_interval_s')}>
-          <Numeric min={0} max={180} step={.1} value={settings.refreshSeconds ?? 15} onChange={refreshSeconds => patch({ refreshSeconds })}/>
-        </Field>}
+          key => patch({ deathRetryCount: ['deadAll','dead1','dead2'].indexOf(key) }), 'farm.reviveHint')}
+        {batch && flag('patrolLanding', 'farm.patrolLanding', 'farm.patrolLandingHint')}
         {batch && <>
           <h3>{t('farm.encounter')}</h3>
           <div className="farm-setting farm-encounter">

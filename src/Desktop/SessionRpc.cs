@@ -117,7 +117,9 @@ internal sealed partial class SessionRpc : IAsyncDisposable
 
     // Length-prefixed JSON metadata; large images and WebView JSON travel as raw bytes.
     private sealed record Request(long Id, int Epoch, long Until, string Op, JsonElement Value);
-    private sealed record Header(long Id, int Length, string? Type, string? Error);
+    private sealed record Header(long Id, int Length, string? Type, string? Error, long SpecialAlertAt = 0);
+    private long _specialAlertAt;
+    internal long SpecialAlertAt => Volatile.Read(ref _specialAlertAt);
     private sealed record Result(byte[] Bytes, string? Type = null);
 
     private static async Task Write<T>(Stream pipe, T value, CancellationToken token)
@@ -149,6 +151,7 @@ internal sealed partial class SessionRpc : IAsyncDisposable
                 byte[] bytes = new byte[header.Length];
                 await source.ReadExactlyAsync(bytes, _end.Token);
                 if (!_pending.TryRemove(header.Id, out var waiter)) continue;
+                if (header.SpecialAlertAt > 0) Volatile.Write(ref _specialAlertAt, header.SpecialAlertAt);
                 if (header.Error != null) waiter.TrySetException(new DataError(header.Error));
                 else waiter.TrySetResult(new(bytes, header.Type));
             }

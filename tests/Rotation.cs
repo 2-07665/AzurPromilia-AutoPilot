@@ -56,12 +56,12 @@ internal static partial class Program
         Check(PatrolRotation.NormalizeSeconds(.1) == 1.8 && PatrolRotation.NormalizeSeconds(20) == 12,
             "rotation interval limits");
         var travel = new PatrolRotation(true, 3, "1,2");
-        Check(!travel.SprintWindow(100, true, default, 9) &&
-            new PatrolRotation(false, 3, "1,2").SprintWindow(100, true, default, 9), "wait only for enabled rotation");
+        Check(!travel.SprintWindow(100, true) &&
+            new PatrolRotation(false, 3, "1,2").SprintWindow(100, true), "wait only for enabled rotation");
         travel.NextFlight(100, 1, 1);
         travel.ObserveSlot(400, 2);
-        Check(!travel.SprintWindow(950, true, default, 9) && travel.SprintWindow(1200, true, default, 9) &&
-            !travel.SprintWindow(2700, true, default, 9), "avoid both sides of flight switches");
+        Check(!travel.SprintWindow(950, true) && travel.SprintWindow(1200, true) &&
+            !travel.SprintWindow(2700, true), "avoid both sides of flight switches");
         var rotation = new PatrolRotation(true, 3, "4,2");
         var flight = new PatrolRotation(true, 3, "1,2,3");
         Check(flight.NextFlight(100, 1, 1)?.Key == "2" && flight.ObserveSlot(400, 2) == ChangeResult.Confirmed &&
@@ -123,7 +123,6 @@ internal static partial class Program
             Check(late.Landing(3000, 3000, 2, active, true, out var cancelled) && cancelled == null,
                 "a late success or manual switch cancels the pending landing retry");
         }
-        var walking = new PatrolRotation(true, 1.8, "1,2,3");
         var hidden = new PatrolRotation(true, 3, "1,2,3");
         hidden.NextFlight(0, 1, 1);
         hidden.ObserveSlot(1200, 1);
@@ -131,20 +130,7 @@ internal static partial class Program
         Check(!hidden.Landing(2400, 2400, 2, 0, true, out _) &&
             hidden.Landing(4200, 4200, 3, 0, true, out var blind) && blind == null &&
             hidden.NextFlight(4300, 4, 1)?.Key == "3", "a timed-out landing cannot carry a stale retry into the next flight");
-        walking.GroundFix(new(0, 0), 100);
-        walking.GroundFix(new(12, 0), 200);
-        Check(walking.GroundTap(15099, 1, new(20, 28), 15000, 1) == null &&
-            walking.GroundTap(15100, 2, new(21, 28), 15000, 1) is { Key: "2", ForegroundOnly: true },
-            "ground refresh uses displacement from the first fix, skips active slot and combines both triggers");
-        Check(walking.GroundTap(15101, 3, new(21, 28), 15000, 2) == null &&
-            walking.GroundTap(15202, 4, new(21, 63), 100, 2) == null &&
-            walking.GroundTap(16900, 5, new(21, 63), 0, 2)?.Key == "3",
-            "timed and distance refreshes share a cooldown and a position");
-        Check(walking.GroundTap(60000, 6, new(21, 63), 0, 3) == null &&
-            walking.GroundTap(60000, 6, new(21, 63), 15000, 3)?.Key == "1",
-            "timed refresh is optional during patrol");
-        walking.ResetGround();
-        Check(!walking.GroundDue(100000, new(900, 900), 15000), "teleport is not walking distance");
+        Check(travel.SprintWindow(5000, false), "walking needs no periodic switch window");
         Check(rotation.Next(100, 4)?.Key == "4" && rotation.Next(3099, 5) == null, "party interval");
         Check(rotation.Next(3200, 4) == null && rotation.Next(20000, 6)?.Key == "2" &&
               rotation.Next(20001, 7) == null && rotation.Next(23000, 8)?.Key == "4", "no duplicate observation or catch-up burst");

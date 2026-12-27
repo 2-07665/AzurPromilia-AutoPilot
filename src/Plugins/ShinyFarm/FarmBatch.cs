@@ -31,7 +31,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     private long? _finishedFrame;
     public bool RouteBoundary => _line == null && _healing == null && _restarts == 0 && _index >= 0;
     private FarmLine? _line;
-    private (WorldPoint Pin, int Slots, bool Restoring)? _healing;
+    private (WorldPoint Pin, int Slots)? _healing;
     private int _index = -1, _goals, _finished, _restarts;
     private bool _gaveUp, _worked, _departed;
 
@@ -76,7 +76,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         _departed |= line.Departed;
         if (line.RetryFromStart)
         {
-            if (line.HealingRetry is { Restoring: true } || ++_restarts <= 3)
+            if (++_restarts <= 3)
             {
                 _healing = line.HealingRetry;
                 run.Stage(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");

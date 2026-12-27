@@ -10,6 +10,7 @@
     <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
     <Compile Include="../src/Windows/ChildDialogRule.cs" Link="ChildDialogRule.cs"/>
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
+    <Compile Include="../src/Windows/Cloud/CloudInputBackoff.cs" Link="CloudInputBackoff.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PageRecovery.cs" Link="PageRecovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PinSurface.cs" Link="PinSurface.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
@@ -42,6 +43,7 @@
     <Compile Include="../src/Plugins/Home/HomeBuildings.cs" Link="HomeBuildings.cs"/>
     <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
+    <Compile Include="../src/Plugins/Home/SeedSelection.cs" Link="SeedSelection.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>

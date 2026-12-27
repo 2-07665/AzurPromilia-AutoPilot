@@ -16,6 +16,9 @@ public sealed class BattlePlan
     public int Hold { get; }
     public int[] Slots { get; }
     public int Main { get; }
+    // Smart rotation slots are the combat roster. Pull/entry and low-HP substitutes do not join it.
+    public int CombatMask { get; }
+    public int MainMask { get; }
     public int MainMs { get; }
     public int SubMs { get; }
     public int ComboSlot { get; }
@@ -31,24 +34,24 @@ public sealed class BattlePlan
     private readonly int _fightMs, _bossFightMs;
     public int FightLimitMs(bool boundBoss) => boundBoss ? _bossFightMs : _fightMs;
     private readonly HashSet<string> _disabled = [];
-    private readonly Dictionary<(int, string), int> _cooldown = [];
-    private readonly int _fallbackMs;
+    private readonly Dictionary<(int Slot, string Skill), int> _recovery = [];
 
     public bool Enabled(string key) => !_disabled.Contains(key);
-    public int Cooldown(int slot, string key) => _cooldown.GetValueOrDefault((slot, key), _fallbackMs);
+    internal static int DefaultRecoveryMs(string key) => key switch { "E" => 2000, "R" => 5000, _ => 0 };
+    public int RecoveryMs(int slot, string key) => _recovery.GetValueOrDefault((slot, key), DefaultRecoveryMs(key));
 
     private static readonly string[] OutputFields = ["use_q", "use_e", "use_r", "auto_ult_switch", "low_hp_switch",
         "auto_f_break", "lmb_hold_s", "skill_cooldowns", "smart_mash_chars", "smart_mash_main_char",
         "smart_mash_main_s", "smart_mash_sub_s", "smart_mash_combo_char", "smart_mash_combo",
         "smart_mash_r_after_s", "smart_mash_e_after_s", "ranged_pull_char", "ranged_pull_next_char", "dodge_ring", "ring_action",
         "boss_gold", "boss_red", "boss_strip"];
-    private static readonly string[] Fields = [.. OutputFields, "scan_switch_enabled", "refresh_interval_s", "target_species"];
+    private static readonly string[] Fields = [.. OutputFields, "target_species"];
 
     public static bool Valid(FarmOverrides? settings) => settings == null ||
         settings.FindAction is null or "skip" or "off" or "pause" &&
         settings.BossVisit is null or "routeVisit" or "oneVisit" or "dailyVisit" &&
         settings.StationSeconds is null or >= 30 and <= 86400 &&
-        settings.Delay is >= 40 and <= 5000 && settings.RefreshSeconds is >= 0 and <= 180 &&
+        settings.Delay is >= 40 and <= 5000 &&
         settings.DeathRetryCount is null or >= 0 and <= 2 && settings.MinimapScore is null or >= 0 and <= 1 &&
         (settings.Axis == null || BattleSequence.Valid(settings.Axis)) &&
         (settings.Rotation == null || settings.Rotation.All(pair => OutputFields.Contains(pair.Key) &&
@@ -82,27 +85,8 @@ public sealed class BattlePlan
                 if (settings.Rotation?[key] is { } value) rotation[key] = value.DeepClone();
                 else rotation.Remove(key);
             }
-            if (!smart)
-            {
-                // The shared manual editor displays five seconds for every unspecified skill,
-                // including imports that would otherwise fall back to zero.
-                var cooldowns = rotation["skill_cooldowns"] as JsonObject ?? new JsonObject();
-                for (int slot = 1; slot <= 3; slot++)
-                {
-                    var id = slot.ToString(CultureInfo.InvariantCulture);
-                    var times = cooldowns[id] as JsonObject ?? new JsonObject();
-                    foreach (var skill in new[] { "q", "e", "r" }) times[skill] ??= 5;
-                    if (times.Parent == null) cooldowns[id] = times;
-                }
-                if (cooldowns.Parent == null) rotation["skill_cooldowns"] = cooldowns;
-            }
             preset = preset with { Smart = smart, Axis = settings.Axis, Delay = settings.Delay };
             route = route with { V92Profile = profile };
-        }
-        if (settings.Scan is { } scan)
-        {
-            rotation["scan_switch_enabled"] = scan;
-            rotation["refresh_interval_s"] = settings.RefreshSeconds;
         }
         return route with { FarmOptions = preset with {
             Rotation = rotation, ShinyAxis = settings.ShinyAxis ?? preset.ShinyAxis,
@@ -118,18 +102,7 @@ public sealed class BattlePlan
         var settings = new JsonObject();
         foreach (string field in Fields)
             if (profile[field] is { } node) settings[field] = node.DeepClone();
-        // A standalone conversion has no v92Profile or origin to inherit these defaults from.
-        settings["scan_switch_enabled"] ??= true;
         return settings;
-    }
-
-    // null disables ground switches, zero keeps the 35 m distance trigger only.
-    internal static int? GroundRefreshMs(Route route)
-    {
-        JsonNode? Field(string key) => route.FarmOptions?.Rotation?[key] ?? route.V92Profile?[key];
-        bool enabled = Field("scan_switch_enabled") is JsonValue flag && flag.TryGetValue<bool>(out var on)
-            ? on : route.FarmOrigin == "v92-farm";
-        return enabled ? Seconds(Field("refresh_interval_s"), 15000, 0, 180000) : null;
     }
 
     private static int Seconds(JsonNode? node, int fallback, int min, int max)
@@ -173,6 +146,9 @@ public sealed class BattlePlan
             ? [.. chars.Select(Slot).Where(n => n > 0).Distinct().DefaultIfEmpty(1)] : [1, 2, 3];
         Main = party?.Main ?? Math.Max(1, Slot(Field("smart_mash_main_char")));
         if (Smart && party?.Main != null && !Slots.Contains(Main)) Slots = [Main, .. Slots];
+        CombatMask = Smart ? Slots.Aggregate(0, (mask, slot) => mask | (1 << (slot - 1))) : 7;
+        MainMask = Smart && (Field("smart_mash_main_char") != null || party?.Main != null)
+            ? CombatMask & (1 << (Main - 1)) : 0;
         MainMs = Seconds(Field("smart_mash_main_s"), 24000, 2000, 600000);
         SubMs = Seconds(Field("smart_mash_sub_s"), 6000, 1000, 600000);
         ComboSlot = Slot(Field("smart_mash_combo_char"));
@@ -195,15 +171,16 @@ public sealed class BattlePlan
         Defense = (Flag("boss_gold", enabled) ? RingAction.Gold : 0) |
             (Flag("boss_red", enabled) ? RingAction.Red : 0) |
             (Flag("boss_strip", enabled) ? RingAction.Strip : 0);
-        _fallbackMs = job.Cooldown * 1000;
-        var cooldowns = Field("skill_cooldowns") as JsonObject;
+        // Keep the persisted field name for existing profiles. Readiness always comes from the HUD.
+        var recovery = Field("skill_cooldowns") as JsonObject;
         foreach (var skill in new[] { "Q", "E", "R" })
         {
             string key = skill.ToLowerInvariant();
             if (!Flag("use_" + key)) _disabled.Add(skill);
+            if (skill == "Q") continue;
             for (int slot = 1; slot <= 3; slot++)
-                if (cooldowns?[slot.ToString(CultureInfo.InvariantCulture)] is JsonObject row && row[key] is { } value)
-                    _cooldown[(slot, skill)] = Seconds(value, _fallbackMs, 0, 600000);
+                if (recovery?[slot.ToString(CultureInfo.InvariantCulture)] is JsonObject row && row[key] is { } value)
+                    _recovery[(slot, skill)] = Seconds(value, DefaultRecoveryMs(skill), 0, 10000);
         }
     }
 }

@@ -391,12 +391,16 @@ public sealed partial class CloudDevice : IGameDevice
         }
     }
 
-    public void Claim(long runId)
+    public void Claim(long runId) => Claim(runId, recover: false);
+
+    public void Claim(long runId, bool recover)
     {
         lock (_lifecycle)
         {
             if (_closing || _inputClosed != 0 || runId <= 0) return;
             Invalidate();
+            _recoverTask = recover;
+            if (!recover) _recovery = null;
             Volatile.Write(ref _owner, runId);
         }
         WakeCapture();
@@ -414,6 +418,7 @@ public sealed partial class CloudDevice : IGameDevice
         {
             if (_closing || _inputClosed != 0 || runId == 0 || _owner != runId) return;
             if (action.Kind == InputKind.ReleaseAll) { Invalidate(); return; }
+            if (_recovery != null) return;
             if (action.Kind != InputKind.Release && (_captureId == 0 || action.CaptureId != _captureId))
             {
                 if (_staleReported != 0) return;
@@ -481,6 +486,10 @@ public sealed partial class CloudDevice : IGameDevice
                     try
                     {
                         var delivery = await DispatchAsync(action, pending.Generation).ConfigureAwait(false);
+                        if (delivery == CloudDelivery.Delivered && action.Kind != InputKind.Release)
+                        {
+                            lock (_lifecycle) if (Current(pending.Generation)) _failures = default;
+                        }
                         if (delivery is CloudDelivery.Refused or CloudDelivery.Ambiguous)
                         {
                             AbortPending(pending.Generation);
@@ -510,15 +519,6 @@ public sealed partial class CloudDevice : IGameDevice
         }
     }
 
-    private void AbortPending(long generation)
-    {
-        lock (_lifecycle)
-        {
-            if (!Current(generation)) return;
-            Interlocked.Increment(ref _errors);
-            Invalidate();
-        }
-    }
 
     private async Task<CloudDelivery> DispatchAsync(InputAction action, long generation)
     {

@@ -1,5 +1,12 @@
 .page.preferences { padding-inline: max(var(--section), (100% - 1240px) / 2); }
 .preferences > .toolbar .segments { flex-wrap: wrap; }
+.special-alert .alert-controls, .special-alert .alert-count {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.special-alert .alert-count { margin-right: 10px; font-size: 13px; }
+.special-alert .alert-count select { width: 84px; }
+.special-alert .alert-file { min-width: 100px; max-width: 300px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--sub); font-size: 13px; }
+.special-alert .alert-controls + small { margin-top: -8px; }
 .about-row, .about-brand, .about-links, .about-panel h1, .about-community h2 {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
 }
@@ -41,6 +48,10 @@
 .storage-bar i + i { box-shadow: inset 1px 0 var(--panel); }
 .storage-usage { container-type: inline-size; }
 .storage-tools { display: grid; gap: 10px; }
+.storage-export { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.storage-export > .fill { flex: 1 1 320px; }
+.storage-export small { display: block; margin-top: 5px; line-height: 1.55; }
+.storage-export .storage-result { flex-basis: 100%; color: var(--green-text); font-size: 13px; }
 .storage-tool { display: grid; gap: 8px; padding: 12px; background: var(--wash); border-radius: 8px; font-size: 13px; }
 .storage-tool, .storage-help, .storage-result, .storage-preview .dialog-body { overflow-wrap: anywhere; }
 .storage-categories { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 24px; }
@@ -61,6 +72,25 @@
 .preferences .page-scroll { padding: 1px 3px 2px 1px; }
 .preferences .three, .preferences .two { column-gap: 24px; row-gap: 16px; }
 .preferences .caption + p { margin-top: -6px; }
+.patrol-settings .caption { margin-bottom: 8px; }
+.patrol-setting {
+  display: grid; grid-template-columns: minmax(0, max-content) 24px minmax(86px, 1fr);
+  align-items: center; gap: 4px; min-height: 42px; padding-block: 5px;
+}
+.patrol-setting + .patrol-setting { border-top: 1px solid var(--stroke); }
+.patrol-setting > label { display: contents; }
+.patrol-setting > label > span {
+  color: var(--ink); font-size: 13px; cursor: pointer;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.patrol-setting input { grid-area: 1 / 3; justify-self: end; margin: 0; }
+.patrol-setting input:not([type=checkbox]) { width: min(142px, 100%); min-height: 30px; padding-block: 5px; }
+.patrol-setting .field-error { grid-column: 1 / -1; text-align: right; }
+.patrol-hint {
+  grid-area: 1 / 2; display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; color: var(--dim); cursor: help;
+}
+.patrol-hint:is(:hover, :focus-visible) { color: var(--green-text); background: var(--active); }
 .binding-group { display: grid; gap: 10px; }
 .binding-group > strong { color: var(--green-text); font-size: 13px; }
 .preferences .binding-group .three { row-gap: 10px; }

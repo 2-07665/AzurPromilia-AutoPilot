@@ -112,11 +112,8 @@ export function MapCanvas({ activeLine, station, records, atlas, visible, review
   })
   const site = card && !('position' in card.item) ? card.item : undefined
   const discovery = card && 'position' in card.item ? card.item : undefined
-  // Open line events already own a catch card. Render the remaining daily discoveries once.
-  const marks = useMemo(() => {
-    const pending = new Set(shiny ? records.events.filter(e => !e.state && e.position).map(e => e.scope + ':' + e.line + ':' + e.id) : [])
-    return today.marks.filter(m => m.mapId === atlas?.id && !m.unlocated && layers[discoveryLayer(m)] && !pending.has(m.source))
-  }, [shiny, layers, records.events, today.marks, atlas?.id])
+  const marks = useMemo(() => today.marks.filter(m =>
+    m.mapId === atlas?.id && !m.unlocated && layers[discoveryLayer(m)]), [layers, today.marks, atlas?.id])
   function locate(point: Point) {
     if (!map) return
     setFollow(false)

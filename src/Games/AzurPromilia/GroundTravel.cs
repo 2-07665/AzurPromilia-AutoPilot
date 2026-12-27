@@ -27,7 +27,6 @@ public sealed partial class GroundTravel : IRouteTravel
     private bool _reviewing;
     private readonly PatrolRotation _rotation;
     public PatrolRotation Rotation => _rotation;
-    private readonly int? _groundRefresh;
     private long _missingFlightAt;
     private readonly VerticalMotion _vertical = new();
     private readonly FlightHeight? _height;
@@ -92,9 +91,7 @@ public sealed partial class GroundTravel : IRouteTravel
         _commandLaunch = commandLaunch;
         _stationaryHold = stationaryHold;
         _game = game;
-        _groundRefresh = game.Fights && !route.Flight ? BattlePlan.GroundRefreshMs(route) : null;
-        _rotation = _groundRefresh.HasValue ? new(true, 1.8, "1,2,3") :
-            new((position != null ? route.Flight : commandLaunch == null) && game.Settings.SwitchParty,
+        _rotation = new((position != null ? route.Flight : commandLaunch == null) && game.Settings.SwitchParty,
                 game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = position ?? new Positioning(game);
         if (route.Flight) game.Spatial.Requested |= SpatialFields.Panel;
@@ -130,7 +127,6 @@ public sealed partial class GroundTravel : IRouteTravel
         _localStop = localStop != null;
         _optional = optional && _localStop && !_route.Flight;
         var point = localStop ?? _route.Points[index];
-        if (point.Teleport != null) _rotation.ResetGround();
         _target = point;
         _lowerForLanding = false;
         _legMeters = null;
@@ -184,7 +180,6 @@ public sealed partial class GroundTravel : IRouteTravel
         CancelPin();
         ForgetGroundLayer();
         _rotation.CancelPending();
-        _rotation.ResetGround();
         _game.Scanner?.Reset();
         _movement.Reset();
         bool restartOrigin = (Spatial || (_route.Flight && _target?.Teleport != null)) && _index == 0 && !_departureHandled;
@@ -205,34 +200,7 @@ public sealed partial class GroundTravel : IRouteTravel
         _continuity = _game.Discontinuity;
     }
 
-    public void ResetGroundScan() => _rotation.ResetGround();
     public void ForgetGroundLayer() => _planner.Layers?.Target(true, null);
-
-    // A stationary ordinary camp borrows the walking rotation. Only locate again
-    // when a refresh is due and this observation did not already measure a fence.
-    public bool RefreshGround(Frame frame, Scene scene, RunContext run, CancellationToken token)
-    {
-        if (_groundRefresh is not int interval || scene.Mounted || scene.InCombat || scene.MiniMap == null ||
-            scene.Page != "ap.world" || scene.Overlay != null || !_game.CanRefreshGround) return false;
-        int timed = _game.WatchingStation ? interval : 0;
-        long now = run.NowMs;
-        if (run.Live.Pose is not { } here) return false;
-        _rotation.GroundFix(here, now);
-        if (!_rotation.GroundDue(now, here, timed)) return false;
-        if (run.Live.PoseMs != frame.CapturedMs || run.Live.PoseCapture != frame.CaptureId)
-        {
-            if (!_game.WatchingStation || _game.MeasureFence(frame, scene, here, run, token) == null ||
-                run.Live.Pose is not { } current) return false;
-            here = current;
-        }
-        token.ThrowIfCancellationRequested();
-        if (!_game.Foreground || !_game.IsCurrent(frame) ||
-            _rotation.GroundTap(now, frame.Sequence, here, timed, PartyHealth.Active(frame)) is not { } tap) return false;
-        run.Send(tap);
-        run.MarkPulse();
-        run.Log.Add("farm.scanSwitch", tap.Key);
-        return true;
-    }
 
     public WorldPoint? Measured { get; private set; }
     public bool GroundGap { get; private set; }
@@ -361,7 +329,6 @@ public sealed partial class GroundTravel : IRouteTravel
         if (_route.Flight && _rotation.Checking)
             _rotation.ObserveFlight(run, frame.CapturedMs, PartyHealth.Active(frame));
         if (locateOnly) return Arrival.Approaching;
-        if (_groundRefresh.HasValue && !scene.Mounted) _rotation.GroundFix(here, run.NowMs);
         double remaining = here.DistanceTo(target.Position);
         bool inRadius = remaining <= target.Radius;
         // A teleport can leave the rider hovering. The next authored action decides
@@ -570,8 +537,7 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         if (result == DriveResult.Moving && !_movement.Recovering && _game.Foreground && _game.IsCurrent(frame))
         {
-            if (_groundRefresh.HasValue) RefreshGround(frame, scene, run, token);
-            else _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs),
+            if (scene.Flying) _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs),
                 _vertical.BlocksParty(frame.CapturedMs) || frame.CapturedMs < _switchAfter,
                 scene.Flying ? PartyHealth.Active(frame) : 0);
             if ((_commandLaunch == null || Mixed) && !_reviewing && !MovingAction &&
@@ -786,11 +752,7 @@ public sealed partial class GroundTravel : IRouteTravel
         _reanchors++;
         var nearest = _localStop ? null : _anchors.Where(p => !_used.Contains(p.Teleport!.Value))
             .MinBy(p => p.Teleport!.Value.DistanceTo(_target!.Position));
-        if (nearest?.Teleport is { } anchor)
-        {
-            _used.Add(anchor);
-            _rotation.ResetGround();
-        }
+        if (nearest?.Teleport is { } anchor) _used.Add(anchor);
         _position.Reset(nearest?.Teleport, departure: nearest);
         _planner.Layers?.Target(true, nearest?.Height);
         _movement.Reset();

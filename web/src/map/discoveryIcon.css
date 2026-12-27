@@ -1,0 +1,24 @@
+.discovery-badge {
+  --rim: #8353cf;
+  position: relative; flex: none; box-sizing: border-box; border-radius: 50%;
+  background: #fff; border: 1px solid var(--rim); color: var(--rim);
+}
+.discovery-badge.egg { --rim: #d38a21; }
+.discovery-badge.suspect { --rim: #6795d6; background: rgb(255 255 255 / 94%); }
+.discovery-badge.suspect::before {
+  content: ''; position: absolute; inset: 0;
+  background: url('./discovery-question.svg') center / contain no-repeat;
+}
+.discovery-icon { display: inline-block; width: 20px; aspect-ratio: 1; }
+/* Leaflet 把地图内的图片宽度设为 auto，按图片实际宽高居中。 */
+.discovery-badge > :is(img, svg) {
+  position: absolute; inset: 0; margin: auto; width: 86%; height: 86%; max-width: none;
+  pointer-events: none; object-fit: contain;
+}
+.farm-discovery-icon {
+  position: relative; display: inline-grid; place-items: center; flex: none;
+  width: 20px; height: 20px; margin-right: 3px;
+}
+.farm-discovery-icon .farm-bolt {
+  position: absolute; top: -3px; right: -5px; filter: drop-shadow(0 0 1px white);
+}

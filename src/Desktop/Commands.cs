@@ -497,12 +497,19 @@ internal sealed partial class Workbench
                 }
         }
 
-        if (file != null && command is "exportRoute" or "exportPack" or "exportPlaylist" or "exportWorkflow" or "diagnostics")
+        if (file != null && command is "exportRoute" or "exportPack" or "exportPlaylist" or "exportWorkflow" or "diagnostics" or "exportStorage")
         {
             string full = Path.GetFullPath(file);
             if (full.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
                 full.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
                 throw new DataError("storage.invalidPath");
+        }
+        if (command == "exportStorage")
+        {
+            if (file == null) return null;
+            CheckToolDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+            CheckToolDirectory(_journal.DirectoryPath);
+            return await StorageFiles.ExportAsync(_root, _journal, file, cancel).ConfigureAwait(false);
         }
 
         await _changes.WaitAsync(cancel).ConfigureAwait(false);
@@ -685,12 +692,6 @@ internal sealed partial class Workbench
                 case "reviewDiscovery":
                     return _journal.ReviewDiscovery(body.GetProperty("id").GetInt64(), ReadString(body, "mapId"),
                         ReadString(body, "state"));
-                case "reviewPatrolDiscoveries":
-                    if (_engine.Active) throw new DataError("settings.running");
-                    await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
-                    var reviewed = await ReviewPatrolBatch(body.GetProperty("id").GetInt64(), cancel).ConfigureAwait(false);
-                    if (reviewed.Failed) throw new DataError("history.reviewFailed");
-                    return reviewed;
                 case "deleteMark":
                     return _journal.DeleteMark(body.GetProperty("id").GetInt64());
                 case "resolveLine":

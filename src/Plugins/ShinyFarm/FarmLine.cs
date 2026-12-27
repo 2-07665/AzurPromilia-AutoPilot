@@ -33,7 +33,7 @@ internal sealed class FarmLine : IActivity
     public int Reached => _mixed?.Reached ?? _engine?.Index ?? 0;
     public bool FindSaved { get; private set; }
     public bool RetryFromStart { get; private set; }
-    public (WorldPoint Pin, int Slots, bool Restoring)? HealingRetry { get; private set; }
+    public (WorldPoint Pin, int Slots)? HealingRetry { get; private set; }
     /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
     public bool Departed => _mixed?.Departed ?? _engine is { Departed: true };
 
@@ -43,7 +43,7 @@ internal sealed class FarmLine : IActivity
     public FarmLine(Route route, GameSession game, RunJournal journal, FarmShots shots,
         AtlasInfo atlas, Func<GameSession, Route, int, GroundTravel, SweepCircuit?, IActivity> station,
         StationCooldowns cooldowns, Action<WorldPoint, long> onCleared,
-        int goalOffset = 0, (WorldPoint Pin, int Slots, bool Restoring)? healing = null, bool lastLine = false)
+        int goalOffset = 0, (WorldPoint Pin, int Slots)? healing = null, bool lastLine = false)
     {
         _route = route;
         _game = game;
@@ -124,11 +124,11 @@ internal sealed class FarmLine : IActivity
         switch (step)
         {
             case FarmStep.RestartLine:
-                if (_game.FallenParty != 0 || _game.RestSlots != 0)
+                if (_game.FallenParty != 0)
                 {
                     var here = _game.FallenAt ?? _route.Points[Reached].Position;
                     if (_game.HealingPin(_route, here) is not { } pin) return run.Unavailable("farm.noHealingPin");
-                    HealingRetry = _game.FallenParty != 0 ? (pin, _game.FallenParty, false) : (pin, _game.RestSlots, true);
+                    HealingRetry = (pin, _game.FallenParty);
                 }
                 RetryFromStart = true;
                 return StepResult.Continue;

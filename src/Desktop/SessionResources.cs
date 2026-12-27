@@ -2,14 +2,14 @@ using System.Globalization;
 
 namespace Apap.Desktop;
 
-internal enum ResourceKind { Icon, Cursor, Kibo, Codex, Overview, Tile, InvalidTile, Found, Current, ChestView }
+internal enum ResourceKind { Icon, Cursor, Kibo, Codex, Overview, Tile, InvalidTile, Found, FoundMini, FoundThumb, Current, ChestView }
 
 internal sealed record SessionResource(ResourceKind Kind, string Name = "", string? Map = null,
     int Z = 0, int X = 0, int Y = 0, bool Versioned = false)
 {
     public string ContentType => Kind switch
     {
-        ResourceKind.Found or ResourceKind.ChestView => "image/jpeg",
+        ResourceKind.Found or ResourceKind.FoundThumb or ResourceKind.ChestView => "image/jpeg",
         ResourceKind.Kibo when Name.EndsWith(".jpg", StringComparison.Ordinal) => "image/jpeg",
         ResourceKind.Icon when Name.EndsWith(".webp", StringComparison.Ordinal) => "image/webp",
         _ => "image/png"
@@ -27,11 +27,13 @@ internal sealed record SessionResource(ResourceKind Kind, string Name = "", stri
     public string Headers(string? contentType = null) =>
         $"Content-Type: {contentType ?? ContentType}\r\nCache-Control: {CacheControl}\r\nX-Content-Type-Options: nosniff";
 
-    public bool Generated => Kind is ResourceKind.Cursor or ResourceKind.Kibo or ResourceKind.Codex or ResourceKind.Tile or ResourceKind.Overview;
+    public bool Generated => Kind is ResourceKind.Cursor or ResourceKind.Kibo or ResourceKind.Codex or ResourceKind.Tile or ResourceKind.Overview
+        or ResourceKind.FoundThumb or ResourceKind.FoundMini;
 
     public async Task<(byte[] Bytes, string ContentType)?> Generate(Workbench w, CancellationToken token) => Kind switch
     {
         ResourceKind.Cursor => await w.CursorImage(Name, token),
+        ResourceKind.FoundThumb or ResourceKind.FoundMini when w.FoundPreview(Name, Kind == ResourceKind.FoundMini) is { } bytes => (bytes, ContentType),
         ResourceKind.Kibo when w.KiboImage(Name) is { } bytes => (bytes, ContentType),
         ResourceKind.Codex when w.CodexImage(Name) is { } bytes => (bytes, ContentType),
         ResourceKind.Tile => w.AtlasTile(Map, Z, X, Y),
@@ -66,6 +68,8 @@ internal sealed record SessionResource(ResourceKind Kind, string Name = "", stri
         return path switch
         {
             "/found.jpg" => new(ResourceKind.Found, query["name"] ?? ""),
+            "/found-mini.png" => new(ResourceKind.FoundMini, query["name"] ?? ""),
+            "/found-thumb.jpg" => new(ResourceKind.FoundThumb, query["name"] ?? ""),
             "/chest.jpg" => new(ResourceKind.ChestView, query["name"] ?? ""),
             "/current.png" => new(ResourceKind.Current, Map: query["map"], Versioned: versioned),
             "/overview.jpg" => new(ResourceKind.Overview, Map: query["map"], Versioned: versioned),

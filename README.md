@@ -74,11 +74,11 @@
 
 默认使用本机模式，前台输入需要游戏窗口获得焦点。完整版还提供 [Windows 子会话](docs/子会话验证.md)：游戏在独立的 Windows 桌面运行，你可以在主桌面查看进度或接管操作。使用前请以管理员权限运行工作台，在首页「运行资源」检查环境。家庭版及 N 版等属于实验性支持，以实际连接结果为准。
 
-### 四套主题与图标
+### 主题与图标
 
-| <img src="web/public/brand/star.webp" width="54" alt="星翼"> | <img src="web/public/brand/sakura.webp" width="54" alt="樱羽"> | <img src="web/public/mark.svg" width="54" alt="经典绿"> | <img src="web/src/chick-mark.svg" width="54" alt="菜鸡色"> |
-| :---: | :---: | :---: | :---: |
-| 星翼 · 默认 | 樱羽 | 经典绿 | 菜鸡色 |
+| <img src="web/public/brand/star.webp" width="54" alt="星翼"> | <img src="web/public/brand/star-q.webp" width="54" alt="星翼-Q版"> | <img src="web/public/brand/sakura.webp" width="54" alt="樱羽"> | <img src="web/public/brand/twins.webp" width="54" alt="绯逸"> | <img src="web/public/mark.svg" width="54" alt="经典绿"> | <img src="web/src/chick-mark.svg" width="54" alt="菜鸡色"> |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 星翼 · 默认 | 星翼-Q版 | 樱羽 | 绯逸 | 经典绿 | 菜鸡色 |
 
 图标可以跟随主题，也可以单独选择。界面支持浅色、深色和跟随系统。
 

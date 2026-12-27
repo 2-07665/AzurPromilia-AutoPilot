@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Archive, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import AboutPanel from './AboutPanel'
+import { partyIssue, patrolLimits, PatrolOptions } from './PatrolOptions'
+import SpecialAlertSettings from './SpecialAlertSettings'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { cloudDefaults } from './cloudView'
 import { ThirdParty } from './Diagnostics'
@@ -306,56 +308,9 @@ const limits = {
   turnPixelsPerDegree: { min: 0.1, max: 100 },
   moveMetersPerSecond: { min: 0.5, max: 100 },
   miniPixelsPerMeter: { min: 0.01, max: 100 },
-  routeRetries: { min: 0, max: 5, step: 1 },
-  reviewMeters: { min: 10, max: 1000, step: 1 },
-  switchSeconds: { min: 1.8, max: 12, step: 0.1 },
+  ...patrolLimits,
 }
 const scales = Object.keys(limits) as (keyof typeof limits)[]
-
-function partyIssue(settings: Settings) {
-  if (!settings.switchParty) return ''
-  const keys = new Set(settings.partyKeys.split(/[,，\s]+/).filter(Boolean))
-  if (keys.size < 2 || [...keys].some(key => !/^[1-4]$/.test(key))) return 'settings.partyInvalid'
-  if ([settings.device.stopKey, ...Object.values(settings.bindings)].some(key => keys.has(key)))
-    return 'settings.partyConflict'
-  return ''
-}
-
-function PatrolOptions({ settings, update }: SectionProps) {
-  const issue = partyIssue(settings)
-  return <section className="panel panel-section stack">
-    <Caption>{t('settings.patrol')}</Caption>
-    <div className="two">
-      <Field label={t('settings.routeRetries')} help={t('settings.retriesHelp')}>
-        <Numeric value={settings.routeRetries} {...limits.routeRetries} onChange={routeRetries => update({ routeRetries })} />
-      </Field>
-      <Field label={t('settings.reviewMeters')} help={t('settings.reviewHelp')}>
-        <Numeric value={settings.reviewMeters} {...limits.reviewMeters} onChange={reviewMeters => update({ reviewMeters })} />
-      </Field>
-    </div>
-    <small>{t('settings.timedHelp')}</small>
-    <Switch label={t('settings.calibrateFlight')} help={t('settings.calibrateHelp')} checked={settings.calibrateFlight}
-      onChange={calibrateFlight => update({ calibrateFlight })} />
-    <Switch label={t('settings.healBetweenBosses')} help={t('settings.healBetweenBossesHelp')} checked={settings.healBetweenBosses}
-      onChange={healBetweenBosses => update({ healBetweenBosses })} />
-    <Switch label={t('settings.travelSprint')} help={t('settings.travelSprintHelp')} checked={settings.travelSprint}
-      onChange={travelSprint => update({ travelSprint })} />
-    <Switch label={t('settings.rejoinFlight')} help={t('settings.rejoinHelp')} checked={settings.rejoinFlight}
-      onChange={rejoinFlight => update({ rejoinFlight })} />
-    <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}
-      onChange={switchParty => update({ switchParty })} />
-    <div className="two">
-      <Field label={t('settings.switchSeconds')} help={t('settings.secondsHelp')}>
-        <Numeric value={settings.switchSeconds} {...limits.switchSeconds} onChange={switchSeconds => update({ switchSeconds })} />
-      </Field>
-      <Field label={t('settings.partyKeys')} help={t('settings.partyHelp')}>
-        <input value={settings.partyKeys} aria-invalid={!!issue} maxLength={32}
-          onChange={e => update({ partyKeys: e.target.value })} />
-        {issue && <small role="alert" className="field-error">{t(issue)}</small>}
-      </Field>
-    </div>
-  </section>
-}
 
 function TurnStatus() {
   const value = useSnapshot()?.learnedTurn
@@ -423,6 +378,7 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
+    <SpecialAlertSettings />
     <SessionRestore clean={settings.sessionClean !== false} change={sessionClean => update({ sessionClean })}
       pads={!!settings.sessionPads} changePads={sessionPads => update({ sessionPads })} />
     <section className="panel panel-section stack">
@@ -575,6 +531,8 @@ function StorageUsage({ usage, tools, loading, refresh, busy }: ReturnType<typeo
 function Storage({ settings, update }: SectionProps) {
   const active = useActive()
   const { busy, run } = useAction()
+  const { busy: exporting, run: exportData } = useAction()
+  const [archive, setArchive] = useState<Commands['exportStorage'][1]>(null)
   const [selection, setSelection] = useState('history')
   const [days, setDays] = useState(7)
   const [preview, setPreview] = useState<Commands['previewStorage'][1]>()
@@ -592,7 +550,7 @@ function Storage({ settings, update }: SectionProps) {
   const scopeName = selected ? t('storage.toolCacheName', { name: selected.name }) : t('storage.' + scope)
   const eggImages = isEggScope(scope)
   const unavailable = eggImages && storage.usage?.eggDetails[scope].unavailable
-  const disabled = active || busy || unavailable || !query || ((eggImages || scope === 'toolCache') && storage.loading)
+  const disabled = active || busy || exporting || unavailable || !query || ((eggImages || scope === 'toolCache') && storage.loading)
   const scopeHelp = t(eggImages ? 'storage.eggHelp' : `storage.${scope}Help`)
   const reviewImages = scope === 'images' || scope === 'legacy'
   const cutoffLabel = eggImages ? 'storage.eggBefore' : history || reviewImages ? 'storage.before' : 'storage.modifiedBefore'
@@ -609,7 +567,24 @@ function Storage({ settings, update }: SectionProps) {
     }
   }
   return <>
-    <StorageUsage {...storage} busy={busy || !!preview} />
+    <section className="panel panel-section storage-export" aria-busy={exporting}>
+      <div className="fill">
+        <h2>{t('storage.exportTitle')}</h2>
+        <small>{t('storage.exportHelp')}</small>
+      </div>
+      <button className="button" disabled={busy || exporting || !!preview} onClick={() => exportData(async () => {
+        setArchive(null)
+        setArchive(await request('exportStorage'))
+      })}>
+        <Archive size={16} />{t(exporting ? 'storage.exporting' : 'storage.exportButton')}
+      </button>
+      {archive && <div className="storage-result copy" role="status">
+        {t('storage.exportDone', { count: archive.count.toLocaleString(), size: fileSize(archive.bytes) })} {archive.path}
+        {archive.skipped > 0 && <small className="warn-ink">{t('storage.exportSkipped', { count: archive.skipped })}</small>}
+        {archive.openFailed && <small className="warn-ink">{t('storage.exportOpenFailed')}</small>}
+      </div>}
+    </section>
+    <StorageUsage {...storage} busy={busy || exporting || !!preview} />
     <section className="panel panel-section stack">
       <Caption>{t('storage.manual')}</Caption>
       <div className="two">
@@ -689,24 +664,37 @@ function Storage({ settings, update }: SectionProps) {
 }
 
 export default function Preferences({ appearance }: { appearance: AppearanceProps }) {
-  const { home, saveSettings, savingSettings, tab, setTab, settingsEdits, setSettingsEdits } = useWorkspace()
+  const { home, saveSettings, savingSettings, tab, setTab, settingsEdits, setSettingsEdits,
+    leavingSettings, finishSettingsLeave } = useWorkspace()
   const draft = home && { ...home.settings, ...settingsEdits }
   const { run } = useAction()
   const [saveConsent, setSaveConsent] = useState(false)
   const active = useActive()
   const dirty = !!settingsEdits
+  const update = (change: Partial<Settings>) => setSettingsEdits(current => {
+    const edits = { ...current, ...change }
+    for (const key of Object.keys(change) as (keyof Settings)[]) {
+      if (JSON.stringify(edits[key]) === JSON.stringify(home?.settings[key])) delete edits[key]
+    }
+    return Object.keys(edits).length ? edits : undefined
+  })
   const warnCore = !!(draft?.excludeFirstCore && !home?.settings.excludeFirstCore)
   const warnHigh = draft?.gamePriority === 'high' && home?.settings.gamePriority !== 'high'
   const warnRetention = !!(draft?.patrolRetentionDays && draft.patrolRetentionDays !== home?.settings.patrolRetentionDays)
+  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
+  const closePrompt = () => {
+    setSaveConsent(false)
+    finishSettingsLeave('cancel')
+  }
   const persist = () => {
     if (!draft || active || savingSettings || invalid) return
-    setSaveConsent(false)
     run(async () => {
       await saveSettings(draft, true)
+      setSaveConsent(false)
+      finishSettingsLeave('saved')
       notify(t('common.saved'))
     })
   }
-  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
   const Section = { device: Device, cloud: Cloud, keys: Keys, map: Calibration, storage: Storage, general: General,
     appearance: null, about: null }[tab]
   return <div className="page preferences">
@@ -717,7 +705,7 @@ export default function Preferences({ appearance }: { appearance: AppearanceProp
       !Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
         {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}
-        <Section settings={draft} update={changed => setSettingsEdits(current => ({ ...current, ...changed }))} />
+        <Section settings={draft} update={update} />
       </div>
       <div className="actions">
         {invalid ?
@@ -728,16 +716,24 @@ export default function Preferences({ appearance }: { appearance: AppearanceProp
         </button>
         <button className="button primary" disabled={savingSettings || active || invalid || !dirty} onClick={() => { if (warnCore || warnHigh || warnRetention) setSaveConsent(true); else persist() }}><Check size={16} />{t('settings.save')}</button>
       </div>
-      {saveConsent && <Dialog title={t(warnRetention ? 'storage.auto' : 'settings.cpuConfirm')} close={() => setSaveConsent(false)}
-        footer={<>
-          <button className="button" onClick={() => setSaveConsent(false)}>{t('common.cancel')}</button>
-          <button className="button primary" disabled={active || savingSettings} onClick={persist}>{t('settings.save')}</button>
-        </>}>
-        {warnCore && <p>{t('settings.cpuWarnCore')}</p>}
-        {warnRetention && <p className="warning">{t('storage.globalRetention')} {t('storage.autoWarning', { days: draft.patrolRetentionDays })}</p>}
-        {warnHigh && <p>{t('settings.cpuWarnHigh')}</p>}
-      </Dialog>}
     </> : <div className="panel fill"><Blank icon={AppWindow}
       title={t('shell.desktopOnly')} text={t('shell.offline')} /></div>}
+    {draft && (leavingSettings || saveConsent) && <Dialog
+      title={t(leavingSettings ? 'settings.unsaved' : warnRetention ? 'storage.auto' : 'settings.cpuConfirm')}
+      close={closePrompt} busy={savingSettings} focusBody
+      footer={<>
+        <button className="button" disabled={savingSettings} onClick={closePrompt}>{t('common.cancel')}</button>
+        {leavingSettings && <button className="button" disabled={savingSettings}
+          onClick={() => finishSettingsLeave('discard')}>{t('settings.leaveDiscard')}</button>}
+        <button className="button primary" disabled={active || savingSettings || invalid}
+          onClick={persist}>{t(leavingSettings ? 'settings.leaveSave' : 'settings.save')}</button>
+      </>}>
+      {leavingSettings && <p>{t('settings.leavePrompt')}</p>}
+      {active && <p className="warning">{t('settings.running')}</p>}
+      {invalid && <p className="warning">{t(partyIssue(draft) || 'settings.leaveInvalid')}</p>}
+      {warnCore && <p>{t('settings.cpuWarnCore')}</p>}
+      {warnRetention && <p className="warning">{t('storage.globalRetention')} {t('storage.autoWarning', { days: draft.patrolRetentionDays })}</p>}
+      {warnHigh && <p>{t('settings.cpuWarnHigh')}</p>}
+    </Dialog>}
   </div>
 }

@@ -3,7 +3,7 @@ import type { Home, Summary } from '../model'
 import { routesFor } from '../routes'
 import { report } from '../ui'
 import { farmShinyRoutesKey, readChecked } from '../workflowPlan'
-import { clearSelection, reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
+import { reorderRoutes, restoreOrder, restorePatrolHidden, selectRoutes, sortedRoutes } from './routeOrder'
 
 type RoutePrefs = { checked: string[]; hidden: string[]; order: string[] }
 type Purpose = 'patrol' | 'farm_shiny'
@@ -16,7 +16,8 @@ function initial(home: Home | undefined, purpose: Purpose, storage: string): Rou
     if (prefs && ids(prefs.checked) && ids(prefs.hidden) && ids(prefs.order)) {
       const checked = [...new Set<string>(prefs.checked)]
       const order = [...new Set<string>(prefs.order)]
-      return { checked, hidden: prefs.hidden, order: restoreOrder(rows, order, checked) }
+      const hidden = purpose === 'patrol' ? restorePatrolHidden(rows, prefs.hidden, prefs.manualVisibility) : prefs.hidden
+      return { checked, hidden, order: restoreOrder(rows, order, checked) }
     }
     if (purpose === 'farm_shiny') {
       const checked = readChecked(localStorage.getItem(farmShinyRoutesKey))
@@ -42,19 +43,19 @@ export function useRouteList(home: Home | undefined, purpose: Purpose) {
   useEffect(() => {
     if (!loaded || loaded !== home?.dataRoot) return
     try {
-      localStorage.setItem(storage, JSON.stringify(prefs))
+      localStorage.setItem(storage, JSON.stringify(purpose === 'patrol' ? { ...prefs, manualVisibility: true } : prefs))
       saveFailed.current = false
     } catch {
       if (!saveFailed.current) report(new Error('patrol.prefsFailed'))
       saveFailed.current = true
     }
-  }, [prefs, loaded, home?.dataRoot, storage])
+  }, [prefs, loaded, home?.dataRoot, storage, purpose])
   const routes = useMemo(() => sortedRoutes(routesFor(home?.routes, purpose), prefs.order), [home?.routes, purpose, prefs.order])
   const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
   const checked = useMemo(() => prefs.checked.map(id => byId.get(id))
     .filter((r): r is Summary => !!r && !r.previewOnly), [prefs.checked, byId])
-  function clear(previewId: string) {
-    set(p => ({ ...p, ...clearSelection(routes, p.checked, p.hidden, previewId) }))
+  function clear() {
+    set(p => ({ ...p, checked: [] }))
   }
   function toggle(ids: string[], add: boolean) {
     set(p => ({ ...p, checked: selectRoutes(routes, p.checked, ids, add) }))

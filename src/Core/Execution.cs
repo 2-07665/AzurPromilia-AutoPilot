@@ -51,14 +51,9 @@ public sealed record RunView(
     public FlowProgress? StoppedFlow { get; init; }
 }
 
-public sealed class RunContext
+public sealed partial class RunContext
 {
-    private readonly Lock _gate = new();
-    private readonly Queue<TrackPoint> _track = new(256);
-    private long _measuredCount;
-    private long _lastFixFrame = -1;
     private readonly Action<long, InputAction> _dispatch;
-    private WorldPoint? _saved;
     private long _lease;
     private ProgressView _current = new("task.starting");
     private long _lastStatusAt;
@@ -82,7 +77,6 @@ public sealed class RunContext
     public RunJournal Journal { get; }
     public RecentLog Log { get; }
     public ProgressView Live => Volatile.Read(ref _current);
-    public long MeasuredCount { get { lock (_gate) return _measuredCount; } }
     public long NowMs => Environment.TickCount64;
     // Set by the scheduler, including adjacent map jobs sharing the same rounds.
     public bool LastInBatch { get; internal init; }
@@ -177,59 +171,6 @@ public sealed class RunContext
     public void Status(string key)
     {
         if (_current.Status != key) Update(_current with { Status = key });
-    }
-
-    public void Measure(SpatialFix spatial, double score, HeightObservation? height = null) =>
-        PublishMeasurement(spatial.Position, score, height == null ? null : Live with { Height = height }, spatial);
-
-    public void Measure(WorldPoint position, double score, ProgressView? observation = null, int scanMeters = 0) =>
-        PublishMeasurement(position, score, observation, null, scanMeters);
-
-    private void PublishMeasurement(WorldPoint position, double score, ProgressView? observation, SpatialFix? spatial, int scanMeters = 0)
-    {
-        Update((observation ?? Live) with { Pose = position, PoseMs = CapturedMs, PoseCapture = CaptureId,
-            Confidence = score, Spatial = spatial });
-        _lastFixFrame = FrameSequence;
-        AddSample(position, false, scanMeters);
-    }
-
-    // A pulse marks a requested refresh at a measured position, never an input acknowledgement.
-    public void MarkPulse(int scanMeters = 0)
-    {
-        if (_lastFixFrame == FrameSequence && Live.Pose is { } position) AddSample(position, true, scanMeters);
-    }
-
-    private void AddSample(WorldPoint position, bool pulse, int scanMeters)
-    {
-        var point = new TrackPoint(position.X, position.Y, pulse);
-        lock (_gate)
-        {
-            if (!pulse && scanMeters == 0 && _track.Count > 0 && _last is { } p && p.DistanceTo(position) < .75) return;
-            if (_track.Count == 256) _track.Dequeue();
-            _measuredCount++;
-            _track.Enqueue(point);
-            _last = position;
-        }
-        if (pulse || scanMeters > 0 || _saved == null || _saved.Value.DistanceTo(position) >= 4)
-        {
-            Journal.Sample(Id, point, _measuredCount, scanMeters);
-            _saved = position;
-        }
-    }
-
-    internal void FlushEndpoint()
-    {
-        if (_last is { } end && end != _saved) Journal.Sample(Id, new(end.X, end.Y), _measuredCount);
-    }
-
-    private WorldPoint? _last;
-    internal TrackPoint[] Track(out long count, long knownCount)
-    {
-        lock (_gate)
-        {
-            count = _measuredCount;
-            return count == knownCount ? [] : _track.ToArray();
-        }
     }
 }
 
@@ -737,6 +678,7 @@ public sealed partial class Engine : IAsyncDisposable
                     reset = false;
                 }
                 int wait;
+                await run.CheckInputAsync(RecoverInput, pulse).ConfigureAwait(false);
                 using (var frame = _acquire())
                 {
                     run.CaptureId = frame?.CaptureId ?? 0;
@@ -785,7 +727,6 @@ public sealed partial class Engine : IAsyncDisposable
             }
         }
     }
-
     public async ValueTask DisposeAsync()
     {
         Task worker;

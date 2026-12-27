@@ -40,21 +40,32 @@ public sealed class BattleSequence
     private static readonly string[] Skills = ["R", "E", "Q"];
     private static readonly string[] Numbers = ["", "1", "2", "3"];
     private static readonly int[] AllSlots = [1, 2, 3];
-    private readonly Dictionary<(int Slot, string Key), long> _ready = [];
     private readonly Dictionary<string, long> _lit = [];
-    private readonly long[] _ultAfter = new long[4];
+    private readonly long[] _autoUltSwitchAfter = new long[4];
     private readonly long[] _tryAfter = new long[4];
     private (int Slot, bool Ultimate, bool Retry, long RetryAt, int From)? _request;
     private int _index, _combo, _slot, _manualSlot;
-    private long _next, _entered, _comboAfter, _breakAfter, _smartAfterR, _ultUntil, _checkAt, _lastSeen;
-    // An E can still be winding up when the lock or the active badge changes.
-    internal const int EToRMs = 1400;
-    private long _rAfterE;
-    // An S opener can cast E before the shared rotation takes over.
-    internal void ProtectE(long now) => _rAfterE = now + EToRMs;
+    private long _next, _entered, _comboAfter, _breakAfter, _ultUntil, _checkAt, _lastSeen;
+    // The casting slot determines the window once. A target or badge change
+    // must not shorten it, including when an S opener hands off to the rotation.
+    private long _skillsAfter;
+    internal bool Recovering(long now) => now < _skillsAfter;
+    // An S opener and its first confirmed action share the same action interval.
+    internal string? OpeningHit(BattlePlan? plan, bool? e, long now)
+    {
+        if (now < _next) return null;
+        if (plan != null) _next = now + plan.Delay;
+        return e == true && plan?.Enabled("E") != false && !Recovering(now) ? "E" : "attack";
+    }
+
+    internal void ProtectCast(BattlePlan? plan, int slot, string key, long now)
+    {
+        int duration = plan?.RecoveryMs(slot, key) ?? BattlePlan.DefaultRecoveryMs(key);
+        _skillsAfter = Math.Max(_skillsAfter, now + duration);
+    }
     private double? _brightness;
     private string? _verify;
-    private bool _weave, _hidden;
+    private bool _hidden;
     private long _switchAfter, _retryAt, _resumeAfter;
 
     internal bool FreeToLock(long now) => now >= _next && _verify == null && _request == null;
@@ -63,9 +74,9 @@ public sealed class BattleSequence
     internal void Restart()
     {
         _index = _combo = _slot = _manualSlot = 0;
-        _next = _entered = _comboAfter = _smartAfterR = _ultUntil = _lastSeen = _switchAfter = _resumeAfter = 0;
+        _next = _entered = _comboAfter = _ultUntil = _lastSeen = _switchAfter = _resumeAfter = 0;
         _verify = null;
-        _hidden = _weave = false;
+        _hidden = false;
         _returnFrame = null;
         _request = null;
         Array.Clear(_tryAfter);
@@ -121,10 +132,9 @@ public sealed class BattleSequence
         _tryAfter[slot] = 0;
         _entered = now;
         _combo = 0;
-        _comboAfter = _smartAfterR = 0;
+        _comboAfter = 0;
         _lit.Clear();
         _verify = null;
-        _weave = false;
     }
 
     // A request owns the next action, but only a fresh badge changes the
@@ -156,6 +166,7 @@ public sealed class BattleSequence
                 if (now >= _tryAfter[i] && view.Health(i) >= .5 && view.Health(i) > view.Health(best)) best = i;
             if (best > 0) return Select(best, now);
         }
+        if (Recovering(now)) return null;
         int[] slots = plan.Slots;
         if (plan.Smart)
         {
@@ -173,7 +184,7 @@ public sealed class BattleSequence
                 }
             }
         }
-        if (plan.UltSwitch && now >= Math.Max(_resumeAfter, _rAfterE))
+        if (plan.UltSwitch && now >= _resumeAfter)
             foreach (int slot in plan.Smart ? slots : AllSlots)
                 if (slot != _slot && CanUlt(plan, view, slot, now)) return Select(slot, now, true);
         return null;
@@ -184,7 +195,7 @@ public sealed class BattleSequence
 
     private bool CanUlt(BattlePlan plan, BattleReading view, int slot, long now) =>
         (view.UltMask & (1 << (slot - 1))) != 0 && CanSelect(plan, view, slot, now) &&
-        now >= _ultAfter[slot] && now >= _ready.GetValueOrDefault((slot, "R"));
+        now >= _autoUltSwitchAfter[slot];
 
     // The prompt can outlive the bar. It must not advance or restart the rotation.
     internal bool TryBreak(long now)
@@ -217,8 +228,8 @@ public sealed class BattleSequence
             _tryAfter[wanted] = now + 3000;
             return Action(plan, "attack", now);
         }
-        if (ultimate && view.R == true && view.Available(wanted, plan.LowHp) &&
-            now >= _ready.GetValueOrDefault((wanted, "R"))) return Cast(plan, view, "R", now);
+        if (ultimate && view.R == true && view.Available(wanted, plan.LowHp) && !Recovering(now))
+            return Cast(plan, view, "R", now);
         return null;
     }
 
@@ -254,13 +265,11 @@ public sealed class BattleSequence
         if (plan.Smart)
         {
             if (view.Active == 0) return Action(plan, "attack", now);
-            if (!_weave)
-                foreach (var skill in Skills)
-                    if (plan.Enabled(skill) && view.Ready(skill) == true && (skill != "R" || now >= _rAfterE) &&
-                        (skill == "Q" || now >= Math.Max(_smartAfterR, _resumeAfter)) && now >= _ready.GetValueOrDefault((_slot, skill)) &&
-                        _lit.TryGetValue(skill, out long since) && seen - since >= (skill == "E" ? 250 : 600))
-                        return Cast(plan, view, skill, now);
-            _weave = false;
+            if (Recovering(now)) return FillRecovery(plan, now);
+            foreach (var skill in Skills)
+                if (plan.Enabled(skill) && view.Ready(skill) == true && (skill == "Q" || now >= _resumeAfter) &&
+                    _lit.TryGetValue(skill, out long since) && seen - since >= (skill == "E" ? 250 : 600))
+                    return Cast(plan, view, skill, now);
             var token = _slot == plan.ComboSlot && plan.Combo.Length > 0 && now >= _comboAfter
                 ? plan.Combo[_combo++ % plan.Combo.Length] : "attack";
             return Action(plan, token, now);
@@ -269,8 +278,12 @@ public sealed class BattleSequence
         for (int i = 0; i < plan.Axis.Length; i++)
         {
             string token = plan.Axis[_index];
-            if (token is "E" or "R" && plan.Enabled(token) && now < _resumeAfter) return null;
-            int current = _index;
+            if (token is "Q" or "E" or "R" && plan.Enabled(token))
+            {
+                // Do not consume the pending skill while filling its predecessor's recovery.
+                if (Recovering(now)) return FillRecovery(plan, now);
+                if (token != "Q" && now < _resumeAfter) return null;
+            }
             _index = (_index + 1) % plan.Axis.Length;
             if (!plan.Enabled(token)) continue;
             if (token == "4")
@@ -294,18 +307,16 @@ public sealed class BattleSequence
             // of manual skills to one character until the next number.
             bool wrongSlot = _manualSlot == 0 ? now < _tryAfter[plan.AfterPull]
                 : _manualSlot != view.Active || !view.Available(_manualSlot, plan.LowHp);
-            if (view.Active == 0 || wrongSlot ||
-                view.Ready(token) == false || now < _ready.GetValueOrDefault((_slot, token)))
+            if (view.Active == 0 || wrongSlot || view.Ready(token) != true)
                 return Action(plan, "attack", now);
-            if (token == "R" && now < _rAfterE)
-            {
-                _index = current;
-                return null;
-            }
             return Cast(plan, view, token, now);
         }
         return Action(plan, "attack", now);
     }
+
+    // Leave room for the next skill instead of delaying it with one last basic attack.
+    private BattleStep? FillRecovery(BattlePlan plan, long now) =>
+        _skillsAfter - now >= Math.Max(plan.Delay, 45) ? Action(plan, "attack", now) : null;
 
     private BattleStep? Action(BattlePlan plan, string key, long now)
     {
@@ -323,25 +334,20 @@ public sealed class BattleSequence
     private BattleStep Cast(BattlePlan plan, BattleReading view, string key, long now, bool retry = false)
     {
         _lit.Remove(key);
-        _weave = plan.Smart;
-        // A still-lit E must not restart the wind-up before R gets its turn.
-        int smartGap = key == "E" && plan.Enabled("R") ? EToRMs : 1200;
-        _ready[(_slot, key)] = now + (plan.Smart ? smartGap : plan.Cooldown(_slot, key));
+        ProtectCast(plan, _slot, key, now);
         _verify = !retry && view.Ready(key) == true && (!plan.Smart || key == "E") ? key : null;
         _brightness = view.Brightness;
         _checkAt = now + (plan.Smart || key == "R" ? 260 : 180);
         _retryAt = plan.Smart ? now + 550 : _checkAt;
-        _next = now + Math.Max(plan.Delay, key == "R" ? 650 : _verify != null ? (int)(_checkAt - now) : 100);
+        _next = now + Math.Max(plan.Delay, _verify != null ? (int)(_checkAt - now) : 100);
         if (key == "R")
         {
-            // Watch for delayed cinematics independently of the 650 ms action gap.
+            // Cinematic detection and automatic switch throttling are independent of skill recovery.
             _ultUntil = now + 1200;
-            _ultAfter[_slot] = now + 8000;
+            _autoUltSwitchAfter[_slot] = now + 8000;
         }
         if (key is "R" or "E")
         {
-            if (key == "E") ProtectE(now);
-            else _smartAfterR = now + 1000;
             _combo = 0;
             _comboAfter = Math.Max(_comboAfter, now + (key == "R" ? plan.AfterR : plan.AfterE));
         }

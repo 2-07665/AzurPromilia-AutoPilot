@@ -17,7 +17,7 @@ export type Page = 'egg' | 'farm_shiny' | 'farm' | 'dailyChests' | 'codex' | 'to
 export type Preferences = 'about' | 'appearance' | 'device' | 'cloud' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
-type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
+type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery; records?: boolean }
 
 export function workflowResult(started: number, result: WorkflowResult, count: number, source?: Job['sourcePack'] | 'exportWorkflow' | 'exportPlaylist') {
   if (desktop) void request('workflowResult', { result, count, durationMs: Math.round(performance.now() - started),
@@ -77,6 +77,7 @@ export function useWorkspaceState() {
   }, [updateStatus])
   const [settingsEdits, setSettingsEdits] = useState<Partial<Settings>>()
   const [savingSettings, setSavingSettings] = useState(false)
+  const [settingsDestination, setSettingsDestination] = useState<Page>()
   const [historyTab, setHistoryTab] = useState<HistoryTab>('history')
   const [discoveryTarget, setDiscoveryTarget] = useState<DiscoveryTarget>({})
   const [eggTarget, setEggTarget] = useState<{ mapId: string; nestId: string; takenAt: string }>()
@@ -181,9 +182,9 @@ export function useWorkspaceState() {
     setTab(view === 'atlas' ? 'map' : view)
     go('settings')
   }
-  function showDiscoveries(mapId?: string, mark?: Discovery) {
-    setDiscoveryTarget({ mapId, mark, group: (mark ? isFarm(mark) : page === 'farm' || page === 'farm_shiny') ? 'farm' : 'patrol' })
-    setAllDates(!!mark && Date.parse(mark.time) < scanStart())
+  function showDiscoveries(mapId?: string, mark?: Discovery, records = false) {
+    setDiscoveryTarget({ mapId, mark, records, group: (mark ? isFarm(mark) : page === 'farm' || page === 'farm_shiny') ? 'farm' : 'patrol' })
+    setAllDates(records || !!mark && Date.parse(mark.time) < scanStart())
     setHistoryTab('discoveries')
     setHighlight(undefined)
     go('history')
@@ -282,6 +283,20 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   function go(next: Page) {
+    if (page === 'settings' && next !== page && settingsEdits) {
+      if (!savingSettings) setSettingsDestination(next)
+      return
+    }
+    navigate(next)
+  }
+  function finishSettingsLeave(action: 'cancel' | 'discard' | 'saved') {
+    if (!settingsDestination) return
+    setSettingsDestination(undefined)
+    if (action === 'cancel') return
+    if (action === 'discard') setSettingsEdits(undefined)
+    navigate(settingsDestination)
+  }
+  function navigate(next: Page) {
     if (next !== 'egg' || disabledPlugins.includes('egg')) setEggTarget(undefined)
     if (next !== 'resources') setShareId('')
     if (next !== 'session') setSessionLogin(false)
@@ -354,6 +369,7 @@ export function useWorkspaceState() {
     cloud, cloudError, cloudPending, cloudConnect, cloudDisconnect,
     page, go, shareId, setShareId, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
+    leavingSettings: !!settingsDestination, finishSettingsLeave,
     discoveryTarget, showDiscoveries, allDates, setAllDates, eggTarget, setEggTarget,
     selected, setSelected, focusRoute, routeFocus, requestRouteFocus, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,
     historyTarget, highlight, setHighlight, inspect, editRequest, edit,

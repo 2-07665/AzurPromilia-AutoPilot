@@ -269,6 +269,7 @@ internal sealed partial class Shell
                     var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage, prior == null);
                     return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
                 }, cancel);
+                _specialAlert.Observe(_remote?.SpecialAlertAt ?? _workspace!.SpecialAlertAt);
                 if (!string.IsNullOrEmpty(payload) && payload != prior && !cancel.IsCancellationRequested &&
                     _ready && generation == _pageGeneration && _web?.CoreWebView2 is { } core)
                 {
@@ -313,6 +314,7 @@ internal sealed partial class Shell
         {
             "chooseMap" => new OpenFileDialog { Title = T("dialog.map"), Filter = T("filter.image") },
             "chooseExe" => new OpenFileDialog { Title = T("dialog.client"), Filter = T("filter.exe") },
+            "chooseAlertSound" => new OpenFileDialog { Title = T("alert.choose"), Filter = T("alert.filter") },
             "chooseLauncher" => new OpenFileDialog { Title = T("dialog.launcher"), Filter = T("filter.exe") },
             "exportWorkflow" => new SaveFileDialog
             {
@@ -324,6 +326,11 @@ internal sealed partial class Shell
             "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog
             {
                 Title = T("dialog.export"), Filter = T("filter.zip"), FileName = "APAP-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+            },
+            "exportStorage" => new SaveFileDialog
+            {
+                Title = T("dialog.exportStorage"), Filter = T("dialog.zip"), DefaultExt = ".zip",
+                AddExtension = true, OverwritePrompt = true, FileName = $"APAP-NEXT-Data-{DateTime.Now:yyyyMMdd-HHmmss}.zip"
             },
             "diagnostics" => new SaveFileDialog
             {
@@ -461,6 +468,11 @@ internal sealed partial class Shell
                 }
                 reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
             }
+            else if (command is "alertSound" or "chooseAlertSound" or "setAlertSound" or "previewAlertSound" or "stopAlertSound")
+            {
+                var data = await _specialAlert.CommandAsync(command, body, file, cancel);
+                reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
+            }
             else if (command == "desktopShortcut")
             {
                 await UpdateShortcutAsync(create: true);
@@ -480,6 +492,19 @@ internal sealed partial class Shell
                 object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
                 return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }, cancel);
+            // The file dialog and Explorer belong to the visible desktop, even when a child worker wrote the ZIP.
+            if (command == "exportStorage" && file != null && !cancel.IsCancellationRequested &&
+                System.Text.Json.Nodes.JsonNode.Parse(reply)?["data"] is System.Text.Json.Nodes.JsonObject exported &&
+                exported["path"]?.GetValue<string>() == file)
+            {
+                try { await Task.Run(() => GameDevice.OpenDirectory(Path.GetDirectoryName(file)!), cancel); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+                    System.ComponentModel.Win32Exception or ArgumentException or InvalidOperationException)
+                {
+                    exported["openFailed"] = true;
+                    reply = exported.Root.ToJsonString(JsonFile.Options);
+                }
+            }
             if (!_closing.IsCancellationRequested && _remote == null && command == "applyUpdate") { Close(); return; }
         }
         catch (Exception error)

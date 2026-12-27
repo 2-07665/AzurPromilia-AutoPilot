@@ -168,6 +168,16 @@
     const key = slot(g.action, g.id);
     if (grants.get(key) === g) grants.delete(key);
   }
+  function releaseOwner(id, owner) {
+    const pending = grants.get(slot('down', id));
+    const held = pressed.get(id);
+    if (held && held.token !== owner) return 'stale';
+    if (pending?.id === id && pending.action === 'down') {
+      if (pending.token !== owner) return 'stale';
+      revoke(pending); // A late event can no longer consume this down.
+    }
+    return held || 'clear';
+  }
   const modifiersOf = (add, remove) => {
     let mask = 0;
     for (const id of [...pressed.keys(), add]) {
@@ -274,20 +284,30 @@
     releaseState(id, surfaceStamp, owner, px, py) {
       const s = currentSurface();
       if (stamp !== surfaceStamp) return 'stale';
-      const pending = grants.get(slot('down', id));
-      const g = pressed.get(id);
-      if (g && g.token !== owner) return 'stale';
-      if (pending?.id === id && pending.action === 'down') {
-        if (pending.token !== owner) return 'stale';
-        revoke(pending);
-      }
-      if (g && !sameSurface(g)) return 'wait';
-      if (!g && !s) return 'wait';
-      const { el, host } = g || s;
-      const extra = { el, host, path: location.pathname, owner, px, py, target: g?.target || el };
+      const g = releaseOwner(id, owner);
+      if (g === 'stale') return 'stale';
+      if (g === 'clear') return s && now() >= readyAt ? 'clear' : 'wait';
+      if (!sameSurface(g)) return 'wait';
+      const { el, host } = g;
+      const extra = { el, host, path: location.pathname, owner, px, py, target: g.target || el };
       if (id.startsWith('key:')) return grant('up', id, extra, 0, 0);
       const rect = s || measure(el);
       return rect ? grant('up', id, extra, ...project(rect, px, py)) : 'wait';
+    },
+
+    recoverInput(expectedStamp) {
+      const s = currentSurface();
+      if (!s || stamp !== expectedStamp || now() < readyAt) return 'surface';
+      if (pressed.size) return 'held';
+      if (!insideGame(s.host, document.activeElement)) return 'focus';
+      // Called with the sender quiescent. Never reload the game or replay a click.
+      grants.clear();
+      // Blurring an already focused surface would invalidate the very lease being recovered.
+      if (document.activeElement === s.el) {
+        focusLost = false;
+        return 'ready';
+      }
+      return keyboardFocus(s) === s.el && expectedStamp === stamp ? 'ready' : 'focus';
     },
 
     cancelGrant(token) {
@@ -303,14 +323,15 @@
 
     received(action, id, token) {
       const g = grants.get(slot(action, id));
-      if (!g || g.token !== token || g.action !== action) return Promise.resolve(null);
-      if (g.result !== null) return Promise.resolve(g.result);
+      if (!g || g.token !== token || g.action !== action) return Promise.resolve('retired');
+      const receipt = () => g.result === false ? g.denied || 'target' : g.result ?? 'no-event';
+      if (g.result !== null) return Promise.resolve(receipt());
       return new Promise(resolve => {
         const timer = setTimeout(() => {
           if (g.result === null) revoke(g);
-          resolve(g.result);
+          resolve(receipt());
         }, 450);
-        g.notify = () => { clearTimeout(timer); resolve(g.result); };
+        g.notify = () => { clearTimeout(timer); resolve(receipt()); };
       });
     },
   }});
@@ -406,8 +427,14 @@
       }
       const mask = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 8 : 0);
       const add = g.action === 'down' ? g.id : null, remove = g.action === 'up' ? g.id : null;
-      if (g.action === 'down' && g.until != null && Date.now() >= g.until) allowed = false;
-      allowed = allowed && mask === modifiersOf(add, remove);
+      if (g.action === 'down' && g.until != null && Date.now() >= g.until) {
+        g.denied = 'expired';
+        allowed = false;
+      }
+      if (allowed && mask !== modifiersOf(add, remove)) {
+        g.denied = 'modifiers';
+        allowed = false;
+      }
       if (!key && (g.action === 'down' || g.action === 'up') && /(?:down|up)$/.test(e.type))
         allowed = allowed && g.id === 'mouse:' + ['left', 'middle', 'right'][e.button];
       if (!key && PRIMARY[g.action].includes(e.type))

@@ -197,7 +197,7 @@ test('find policy follows each map, workflow and queue without changing shared r
     assert.ok(playlistForExport(plan(row('farm_shiny')), [], selected, selected, loop).jobs.every(j => !j.farmSettings))
   }
   for (const settings of [{ pauseOnFind: true }, { pauseOnFind: false }, { findAction: 'bad' }])
-    assert.equal(farmPreferences(readFarmLoop(JSON.stringify({ settings }))).settings.findAction, 'skip')
+    assert.equal(farmPreferences(readFarmLoop(JSON.stringify({ settings }))).settings.findAction, settings.pauseOnFind === true ? 'pause' : 'skip')
 })
 
 test('ground defaults preserve authored rounds until explicitly overridden', () => {
@@ -214,13 +214,16 @@ test('farm settings migrate slots and reset skill and combat preferences indepen
   assert.equal(loop.settings.rotation.smart_mash_main_char, 2)
   assert.equal(loop.settings.rotation.ranged_pull_char, 0)
   assert.equal(loop.settings.findAction, 'skip')
+  assert.equal(loop.settings.bossVisit, 'dailyVisit')
+  assert.equal(loop.settings.requireWorld, true)
+  assert.equal(loop.settings.deathRetryCount, 0)
   loop.settings.findAction = 'pause'
   assert.equal(farmPreferences(readFarmLoop(JSON.stringify(loop))).settings.findAction, 'pause')
   assert.equal(farmPreferences(loop, 'general').settings.findAction, 'skip')
   loop.settings.shinyAxis = true
   loop.settings.scan = true
   const fresh = farmPreferences(loop, 'axis').settings
-  assert.equal(fresh.scan, true)
+  assert.equal(fresh.scan, undefined)
   assert.equal(fresh.findAction, 'pause')
   assert.equal(fresh.shinyAxis, false)
   assert.deepEqual(fresh.rotation, farmPreferences(defaultFarmLoop).settings.rotation)
@@ -228,10 +231,14 @@ test('farm settings migrate slots and reset skill and combat preferences indepen
   assert.equal(fresh.rotation.smart_mash_main_char, 1)
   assert.equal(fresh.rotation.ranged_pull_char, 1)
   assert.equal(fresh.rotation.ranged_pull_next_char, 1)
-  assert.equal(fresh.rotation.smart_mash_main_s, 24)
+  assert.equal(fresh.rotation.smart_mash_main_s, 18)
   assert.equal(fresh.rotation.smart_mash_sub_s, 5)
   assert.equal(fresh.rotation.low_hp_switch, false)
-  assert.equal(fresh.rotation.ring_action, 'off')
+  assert.equal(fresh.rotation.auto_f_break, true)
+  assert.equal(fresh.rotation.auto_ult_switch, false)
+  assert.equal(fresh.smart, true)
+  assert.equal(fresh.delay, 140)
+  assert.equal(fresh.rotation.ring_action, 'guard')
   const legacy = { ...loop, settings: { ...fresh, rotation: { dodge_ring: true } } }
   const updated = farmPreferences(legacy)
   assert.equal(updated.settings.rotation.ring_action, 'dodge')
@@ -239,13 +246,34 @@ test('farm settings migrate slots and reset skill and combat preferences indepen
   updated.settings.rotation.ring_action = 'guard'
   const guarded = farmPreferences(readFarmLoop(JSON.stringify(updated)))
   assert.equal(guarded.settings.rotation.ring_action, 'guard')
-  assert.equal(farmPreferences(guarded, 'axis').settings.rotation.ring_action, 'off')
+  assert.equal(farmPreferences(guarded, 'axis').settings.rotation.ring_action, 'guard')
   const reset = farmPreferences(loop, 'general')
   assert.equal(reset.settings.rotation.ranged_pull_char, 0)
   assert.equal(reset.settings.shinyAxis, true)
-  assert.equal(reset.settings.scan, false)
+  assert.equal(reset.settings.scan, undefined)
   assert.equal(reset.settings.rotation.smart_mash_main_char, 2)
   assert.deepEqual(farmPreferences(readFarmLoop(JSON.stringify(reset))).settings.rotation, reset.settings.rotation)
+})
+
+test('skill recovery is shared by both axes and resets independently of encounter settings', () => {
+  const loop = farmPreferences(defaultFarmLoop)
+  assert.deepEqual(loop.settings.rotation.skill_cooldowns, { 1: { e: 2, r: 5 }, 2: { e: 2, r: 5 }, 3: { e: 2, r: 5 } })
+  assert.equal(loop.settings.findAction, 'skip')
+  assert.equal(loop.settings.patrolLanding, true)
+  assert.equal(loop.settings.minimapScore, 0)
+  assert.deepEqual(farmJobLoop(loop, 'task'), { rounds: 1, intervalSec: 0 })
+  loop.settings.rotation.skill_cooldowns[2] = { q: 5, e: 0, r: 1.7 }
+  loop.settings.rotation.low_hp_switch = true
+  loop.settings.smart = false
+  const saved = farmPreferences(readFarmLoop(JSON.stringify(loop)))
+  assert.deepEqual(saved.settings.rotation.skill_cooldowns[2], { e: 0, r: 1.7 })
+  assert.equal(saved.settings.rotation.low_hp_switch, true)
+  assert.deepEqual(farmPreferences(saved, 'general').settings.rotation, saved.settings.rotation)
+  assert.deepEqual(farmPreferences(saved, 'axis').settings.rotation.skill_cooldowns[2], { e: 2, r: 5 })
+  saved.settings.smart = true
+  const mixed = [{ ...lines[0], purpose: 'farm_mixed' }]
+  assert.deepEqual(farmJobs(mixed, saved)[0].farmSettings.rotation.skill_cooldowns[2], { e: 0, r: 1.7 })
+  assert.deepEqual(farmJobs(lines, saved)[0].farmSettings, { findAction: 'skip' })
 })
 
 test('partial saved profiles fill missing slot defaults and keep explicit disabled switches', () => {

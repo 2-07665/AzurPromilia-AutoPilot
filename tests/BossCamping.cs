@@ -78,6 +78,20 @@ internal static partial class Program
         phase.ObserveStation(flicker, new(1, .16));
         Check(phase.AwaitingRefill, "a different fill cannot erase a multi-bar sighting");
         phase = default;
+        phase.ObserveStation(null, new(2, .268));
+        Check(phase.ObserveStation(new(2, .268), new(1, .995)), "a measured refill establishes the final phase");
+        phase.ObserveStation(new(1, .944), new(2, .929));
+        Check(phase.AwaitingRefill && !phase.ObserveStation(new(2, .929), new(1, .935)) &&
+            !phase.AwaitingRefill, "a single noisy second pip after the refill is not another phase");
+        phase.ObserveStation(new(1, .935), new(1, .024));
+        Check(!phase.AwaitingRefill && BossOutcome.KeepFinalFill(new(1, .024), new(1, null), 215) &&
+            BossOutcome.MayReview(1, .024, true, true, false, 1701),
+            "a short unknown tail after the final sliver still permits the normal kill review");
+        phase.ObserveStation(new(1, .90), new(2, .89));
+        phase.ObserveStation(new(2, .89), new(2, .89));
+        phase.ObserveStation(new(2, .89), new(1, .88));
+        Check(phase.AwaitingRefill, "a repeated second pip still blocks the kill even after a refill");
+        phase = default;
         phase.Observe(3, .01);
         phase.Observe(2, 1);
         phase.Observe(2, .04);
@@ -238,6 +252,32 @@ internal static partial class Program
             !PartyEvidence.LiveCombatHud(true, true, false, 0) &&
             !PartyEvidence.LiveCombatHud(false, false, false, 2) &&
             !PartyEvidence.LiveCombatHud(true, true, true, 2), "combat HUD can override a near-empty HP pause only");
+        var risk = new PartyEvidence();
+        Check(!risk.SuspectWipe(.85, 0, 0) && !risk.NearWipe &&
+            !risk.SuspectWipe(.25, 0, 0) && risk.NearWipe, "only a low solo slot needs early revival checks");
+        risk.SuspectWipe(.8, .9, .6);
+        risk.SuspectWipe(0, .9, .6);
+        Check(!risk.NearWipe && !risk.SuspectWipe(0, .9, 0) && risk.NearWipe && risk.Alive,
+            "one survivor can still fight while watching for a defeat dialog");
+        var probe = new RevivalProbe();
+        probe.Observe(1000, risk.NearWipe);
+        Check(probe.CheckHud(1000) && !probe.CheckHud(1499) && probe.CheckHud(1500) &&
+            !probe.TryRead(1500), "visible skills skip optional text reads");
+        Check(probe.TryRead(1550, missingHud: true) &&
+            !probe.TryRead(4049, missingHud: true) && probe.TryRead(4050, missingHud: true),
+            "early optional reads are separated by 2.5 seconds");
+        Check(!probe.CheckHud(7000) && !probe.TryRead(7000, missingHud: true),
+            "old health evidence expires even with no further observations");
+        probe.Reset();
+        Check(!probe.CheckHud(1000) && !probe.TryRead(1000, title: true, button: true) &&
+            !probe.TryRead(1000, title: true, blocked: true) && probe.TryRead(1000, title: true),
+            "complete and protected dialogs need no retry, a partial title can trigger one immediately");
+        Check(!probe.TryRead(2199, panel: true) && probe.TryRead(2200, button: true) &&
+            !probe.TryRead(2201, panel: true), "all panel indicators share the same read limit");
+        probe.Observe(5000, true);
+        probe.Observe(5100, false);
+        Check(!probe.CheckHud(5500) && !probe.TryRead(5500, missingHud: true),
+            "fresh healthy readings cancel early checks");
         var party = new PartyEvidence();
         party.SuspectWipe(.03,0,0);
         Check(!party.Alive, "unknown team health cannot confirm a kill");
@@ -257,17 +297,33 @@ internal static partial class Program
             !party.ConfirmPartial(1, 1, 1400) && !party.ConfirmPartial(1, 2, 1319),
             "a static reading or a short flicker cannot start healing");
         party.SuspectWipe(.8, .5, 0);
-        Check(!party.ConfirmPartial(1, 3, 1320) && !party.ConfirmPartial(1, 4, 1639) &&
-            party.ConfirmPartial(1, 5, 1640) && party.Fallen == 4 && !party.CheckingPartial,
-            "changing casualties restarts the 320 ms check for the same slots");
-        party.ConfirmPartial(1, 6, 1700);
+        Check(!party.ConfirmPartial(1, 3, 1320) && !party.ConfirmPartial(1, 4, 1950) &&
+            !party.ConfirmPartial(1, 5, 2450) && !party.ConfirmPartial(1, 6, 3119) &&
+            party.ConfirmPartial(1, 7, 3120) && party.HealingSlots == 4 && !party.CheckingPartial,
+            "changing casualties restarts the 1.8 second confirmation");
+        Check(!party.ConfirmPartial(0, 8, 3500, 4, 4) && !party.ConfirmPartial(0, 9, 4450, 4, 4) &&
+            !party.ConfirmPartial(0, 10, 5350, 4, 4) && !party.ConfirmPartial(0, 10, 5500, 4, 4) &&
+            party.ConfirmPartial(0, 11, 5650, 4, 4), "solo output still needs four distinct frames with a survivor");
+        party.ConfirmPartial(1, 12, 6000);
         party.CancelPartial();
-        Check(!party.ConfirmPartial(1, 7, 2100) && !party.ConfirmPartial(2, 8, 2450) && !party.CheckingPartial,
+        Check(!party.ConfirmPartial(1, 13, 8100) && !party.ConfirmPartial(2, 14, 8450) && !party.CheckingPartial,
             "station exit, hidden HUD or a higher threshold cancels a pending check");
+        Check(!party.Partial(1, 3, 1) && !party.Partial(0, 5, 1) && party.Partial(0, 5, 4) &&
+            party.Partial(2, 5, 4) && party.Partial(2, 4), "bench ignored, main or last fighter overrides the threshold");
         party.SuspectWipe(0, .5, 0);
-        party.ConfirmPartial(2, 9, 2800);
-        Check(party.SuspectWipe(0, 0, 0) && !party.ConfirmPartial(2, 10, 3200) && !party.CheckingPartial,
+        Check(party.Partial(0, 5) && !party.Partial(0, 7) && !party.Partial(-1, 5, 1),
+            "both selected fighters down, third slot alive, healing requires a pin");
+        party.ConfirmPartial(2, 15, 8800);
+        Check(party.SuspectWipe(0, 0, 0) && !party.ConfirmPartial(2, 16, 9200, 5, 1) && !party.CheckingPartial,
             "a full wipe during the check supersedes partial healing");
+        party.SuspectWipe(0, .05, 0);
+        Check(!party.Partial(0, 5, 1), "ambiguous survivor cannot cause a teleport");
+        party.SuspectWipe(.9, .35, .25);
+        Check(!party.Partial(1, 7, 1), "low HP alone does not cause a boss rest");
+        party.SuspectWipe(0, .35, .25);
+        Check(!party.ConfirmPartial(0, 17, 9600, 1, 1) && !party.ConfirmPartial(0, 18, 9800, 1, 1) &&
+            !party.ConfirmPartial(0, 19, 10100, 1, 1) && !party.ConfirmPartial(0, 20, 13000, 1, 1),
+            "a long observation gap invalidates partial confirmation");
         var start = new WorldPoint(150,150);
         var line = new Route("r","r","m","1",1,[new(150,150,Teleport:start)]);
         Check(line.HealingPin(null) == start, "ordinary start pin");
@@ -293,6 +349,24 @@ internal static partial class Program
         Check(area.AtBoss(new(125,100), site, [site]), "legacy hard radius no longer suppresses boss evidence");
         var camp = new BossCamp(new(100,100,Station:area), site, "a", 1);
         Check(camp.ReturnPoint().Position == site, "return within fences");
+        var ground = new CombatGround(null, null);
+        var arena = new Waypoint(339, 810, Station: new(30, 0, Mode: "boss"));
+        var edge = new WorldPoint(361.4, 814.8);
+        double face = Geometry.Bearing(edge, arena.Position);
+        Check(ground.TowardBoss(arena, null, edge, arena.Position, face, default) is { Side: 0, Ms: 380 },
+            "return inward from a measured 22.9m offset beyond the ordinary chase radius");
+        Check(ground.TowardBoss(arena, null, edge, arena.Position, null, default) == null &&
+            ground.TowardBoss(arena, null, edge, arena.Position, face + 20, default) == null,
+            "a missing or unaligned camera cannot authorize a return step");
+        Check(ground.TowardBoss(camp.Anchor, null, center, site, 90, default) is { Side: 0, Ms: 240 } &&
+            ground.TowardBoss(camp.Anchor, null, new(102,100), site, 90, default) == null,
+            "slow down near the spawn and stop within the camp radius");
+        WorldPoint[][] excluded = [[new(101,99),new(101,101),new(102,101),new(102,99)]];
+        Check(ground.TowardBoss(camp.Anchor, excluded, center, site, 90, default) == null &&
+            ground.TowardBoss(camp.Anchor, null, center, new(114,100), 90, default) == null,
+            "return cannot cross exclusions or follow a spawn outside the soft boundary");
+        Check(ground.TowardBoss(arena with { Station = new(30, 0, Mode: "normal") }, null, edge,
+            arena.Position, face, default) == null, "ordinary encounters do not inherit the boss return");
         Check(camp.Done(5) && !camp.Done(4), "daily limit precedes stay");
         camp.ResumeWait(90000, 10000);
         Check(camp.ObserveAfter == 100000 && camp.Due == 140000, "resume remaining wait and early detection");
