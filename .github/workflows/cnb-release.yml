@@ -35,6 +35,7 @@ jobs:
           sparse-checkout: tools
       - name: Verify and mirror release assets
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
           CNB_RELEASE_TOKEN: ${{ secrets.CNB_RELEASE_TOKEN }}
         run: node tools/sync-cnb.mjs
