@@ -6,6 +6,7 @@ public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot, b
     string? TimingKey = null, bool RestartOnNewDay = false)
 {
     public Func<long, CancellationToken, Task>? ReviewBatch { get; init; }
+    public string? ArchiveVersion { get; init; }
 
     // The original selection includes lines skipped by yesterday's resume filter.
     public static int? RestartIndex(Job[] jobs, int first, int index, DateOnly started, DateTimeOffset now)

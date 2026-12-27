@@ -119,7 +119,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             UPDATE discoveries SET note='farmShiny.hit.' || substr(note, 10) WHERE note LIKE 'farm.hit.%';
             """);
         // Existing installations keep their runs and samples. New rows carry stable route and map identities.
-        foreach (var column in new[] { "route_id", "map_id", "reason", "timing_key", "profile" })
+        foreach (var column in new[] { "route_id", "map_id", "reason", "timing_key", "profile", "archive_name", "archive_version" })
         {
             using var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name=$0", column);
             if ((long)check.ExecuteScalar()! == 0)
@@ -144,6 +144,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         Execute(db, "UPDATE runs SET status='task.interrupted', interrupted_at=$0 WHERE status='task.running'",
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         Execute(db, "CREATE INDEX IF NOT EXISTS runs_batch ON runs(plugin,batch,id)");
+        InitializeArchive(db);
         var today = GameDay.Today;
         using (var counts = Query(db, """
             SELECT subject, sum(at_ms >= $0), max(at_ms) FROM completions WHERE day >= $1 GROUP BY subject
@@ -246,7 +247,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     private string Profile => CurrentProfile?.Invoke() ?? "";
 
     internal ValueTask WriteAttemptAsync(HistoryRow run, RunSlot slot, ModuleLog? entry = null,
-        string? timingKey = null, CancellationToken cancel = default)
+        string? timingKey = null, CancellationToken cancel = default, string? archiveVersion = null)
     {
         string profile = Profile;
         return EnqueueAsync(db =>
@@ -256,14 +257,15 @@ public sealed partial class RunJournal : IAsyncDisposable
             using var tx = db.BeginTransaction();
             using var save = Query(db, """
                 INSERT INTO runs (id,started,plugin,label,status,total,route_id,map_id,batch,slot,iteration,retry,profile,
-                    goal,duration,reason,timing_key,completed_actions)
-                VALUES ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                    goal,duration,reason,timing_key,completed_actions,archive_name,archive_version)
+                VALUES ($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+                    coalesce((SELECT name FROM archive_active WHERE profile=$12),''),$18)
                 ON CONFLICT(id) DO UPDATE SET status=excluded.status,goal=excluded.goal,duration=excluded.duration,
                     reason=excluded.reason,timing_key=excluded.timing_key,completed_actions=excluded.completed_actions
                 WHERE runs.status='task.running' AND excluded.status<>'task.running' AND runs.started=excluded.started
                 """, run.Id, run.Time.ToUnixTimeMilliseconds(), run.Plugin, run.RouteName, run.Status, run.GoalCount,
                 run.RouteId, run.MapId, slot.Batch, slot.Index, slot.Round, slot.Retry, profile, run.GoalIndex,
-                run.DurationMs, run.Reason, timingKey ?? "", entry?.CompletedActions);
+                run.DurationMs, run.Reason, timingKey ?? "", entry?.CompletedActions, archiveVersion ?? "");
             save.Transaction = tx;
             if (save.ExecuteNonQuery() != 1) throw new DataError("storage.writeFailed");
             if (entry != null)
@@ -438,11 +440,14 @@ public sealed partial class RunJournal : IAsyncDisposable
     {
         using var db = Open();
         var now = DateTimeOffset.Now;
+        using var tx = db.BeginTransaction();
         using var cmd = Query(db, """
-            INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6);
-            SELECT last_insert_rowid();
+            INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6) RETURNING id
             """, now.ToUnixTimeMilliseconds(), kind, point.X, point.Y, mapId, source, detail);
+        cmd.Transaction = tx;
         long id = (long)cmd.ExecuteScalar()!;
+        AssignArchive(db, tx, id);
+        tx.Commit();
         Interlocked.Increment(ref _revision);
         return new(id, now, kind, point, mapId, source, detail);
     }

@@ -8,7 +8,7 @@ public sealed partial class RunJournal
     public long RetentionRevision => Volatile.Read(ref _retentionRevision);
 
     public sealed record HistorySize(long Batches, long Runs, long DefaultRuns, long ProfileRuns,
-        long Samples, long Discoveries, long Reviewed, long ModuleLogs,
+        long Samples, long Discoveries, long Reviewed, long ModuleLogs, long ArchiveRows,
         [property: System.Text.Json.Serialization.JsonIgnore] long Changes,
         [property: System.Text.Json.Serialization.JsonIgnore] long Revision);
 
@@ -106,9 +106,12 @@ public sealed partial class RunJournal
             Count("SELECT count(*) FROM samples WHERE run IN expired_runs"), Count("SELECT count(*) FROM expired_discoveries"),
             Count("SELECT count(*) FROM discovery_review WHERE id IN expired_discoveries AND state<>''"),
             Count("SELECT count(*) FROM module_log WHERE attempt IN expired_runs AND flow IS NOT NULL"),
+            allPatrol ? Count("SELECT count(*) FROM archive_runs WHERE plugin=$0", plugin) +
+                Count("SELECT count(*) FROM archive_finds WHERE plugin=$0", plugin) : 0,
             apply ? changes : Count("SELECT total_changes()"), revision);
         if (expected != null && expected != size) throw new DataError("storage.stale");
-        if (!apply || size.Batches + size.Runs + size.Discoveries == 0) return size;
+        if (!apply || size.Batches + size.Runs + size.Discoveries + size.ArchiveRows == 0) return size;
+        RetainArchive(db, tx, plugin, allPatrol);
         using var remove = Query(db, """
                 DELETE FROM discoveries WHERE id IN expired_discoveries;
                 DELETE FROM samples WHERE run IN expired_runs;

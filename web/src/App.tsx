@@ -9,6 +9,7 @@ import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, useAction, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
+import { ChartNoAxesCombined } from 'lucide-react'
 import { appearanceKey, currentIcon, iconUrl, readAppearance, readColorMode, resolveTheme, skinFor } from './appearance'
 import { QuickAppearance, type AppearanceProps } from './AppearancePanel'
 import { OcrDialog } from './Readiness'
@@ -28,6 +29,7 @@ const ResourceHub = lazy(() => import('./ResourceHub'))
 const Diagnostics = lazy(() => import('./Diagnostics'))
 const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
 const KiboCodex = lazy(() => import('./KiboCodex'))
+const ExplorationArchive = lazy(() => import('./ExplorationArchive'))
 
 function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; logo: string }) {
   const { page, go, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
@@ -94,6 +96,7 @@ function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; l
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
         {item('history', 'discover', MapPin, 'discoveries')}
         {item('history', 'runs', ClipboardCheck, 'history')}
+        {item('archive', 'archive', ChartNoAxesCombined)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
         {item('editor', 'lines', Waypoints)}
@@ -293,6 +296,7 @@ function Shell() {
           {!isMap && <ViewBoundary key={page === 'workshop' ? 'resources' : page}><Suspense fallback={<Loading />}>
             {home?.awaitingStartup && <ConfirmStartup />}
             {page === 'home' && <Dashboard />}
+            {page === 'archive' && <ExplorationArchive />}
             {page === 'session' && home?.sessionChild && <SessionWindow />}
             {page === 'cloud' && !home?.sessionChild && home?.settings.cloud?.enabled && <CloudWindow />}
             {page === 'egg' && <EggWorkspace />}

@@ -438,6 +438,27 @@ export type Work = {
   remoteType: string
   description: string
 }
+export type ArchiveFilter = {
+  from: string | null; to: string | null; map: string; plugin: string; unassigned: boolean
+  page: number; kind: string; state: string
+}
+export type ExplorationTotals = {
+  specials: number; eggs: number; caught: number; missed: number; pending: number
+  manual: number; attempts: number; duration: number; missingDuration: number
+}
+export type ExplorationReport = {
+  name: string; names: string[]; today: string; earliest?: string; updated: string; retained: number
+  total: ExplorationTotals
+  maps: { map: string; totals: ExplorationTotals }[]
+  days: { day: string; totals: ExplorationTotals }[]
+  routes: {
+    plugin: string; map: string; route: string; label: string; version: string; legacy: boolean
+    attempts: number; settled: number; firstDone: number; done: number; failed: number; partial: number
+    stopped: number; unavailable: number; interrupted: number; running: number
+    median?: number; p90?: number; failureMs: number; timed: number
+  }[]
+  finds: PageResult<{ discovery: Discovery; state: string; timestamp: number }>
+}
 type PageQuery = { page: number; size: number }
 export type PageResult<T> = { total: number; items: T[] }
 export type TrackPage = { points: TrackPoint[]; before?: number | null }
@@ -611,6 +632,9 @@ export interface Commands {
   flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   batches: [PageQuery & { plugin: HistoryGroup | 'farm_shiny'; combined?: boolean }, PageResult<Batch>]
   batchPlan: [{ id: number; slot: number }, { plans: SavedPlan[]; missing: boolean } | null]
+  explorationArchive: [ArchiveFilter, ExplorationReport]
+  selectArchive: [{ name: string }, boolean]
+  archiveAnnotation: [{ id: number; source: string; timestamp: number; assign: boolean; missed: boolean }, boolean]
   history: [PageQuery & { plugin?: string }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
@@ -627,7 +651,7 @@ export interface Commands {
     id: string; cutoff: string; count: number; bytes: number
     history?: {
       batches: number; runs: number; defaultRuns: number; japaneseRuns: number
-      samples: number; moduleLogs: number; discoveries: number; reviewed: number
+      samples: number; moduleLogs: number; discoveries: number; reviewed: number; archiveRows: number
     } | null
   }]
   cleanStorage: [{ id: string }, { count: number; bytes: number; skipped: number }]

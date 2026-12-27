@@ -207,7 +207,7 @@ internal sealed partial class Workbench
         if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "setUpdateProxy" or "downloadUpdate"
             or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "openAboutLink" or "installOcr" or "downloadRuntime")
             throw new DataError("session.guard.install");
-        if (command is "history" or "flowLogs" or "batches" or "track" or "dailyChestsPlan" or "patrolEstimates")
+        if (command is "explorationArchive" or "history" or "flowLogs" or "batches" or "track" or "dailyChestsPlan" or "patrolEstimates")
         {
             await _engine.WhenStopped(retiringOnly: true).WaitAsync(TimeSpan.FromSeconds(5), cancel).ConfigureAwait(false);
             await _journal.FlushAsync(cancel).ConfigureAwait(false);
@@ -368,6 +368,9 @@ internal sealed partial class Workbench
                 }
                 return new { plans, missing = entries.Length == 0 || plans.Count != entries.Length };
             }
+            case "explorationArchive":
+                var archiveFilter = Body<ArchiveFilter>(body);
+                return await Task.Run(() => _kiboResources.Archive(_journal, archiveFilter, KiboCatalog, cancel), cancel).ConfigureAwait(false);
             case "history":
             {
                 int page = body.GetProperty("page").GetInt32(), size = body.GetProperty("size").GetInt32();
@@ -691,6 +694,15 @@ internal sealed partial class Workbench
                     if (Automating) throw new DataError("settings.running");
                     await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
                     return await ManageStorage(command, body, cancel).ConfigureAwait(false);
+                case "selectArchive":
+                    if (Automating) throw new DataError("settings.running");
+                    await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
+                    _journal.SelectArchive(ReadString(body, "name"));
+                    return true;
+                case "archiveAnnotation":
+                    _journal.AnnotateArchive(body.GetProperty("id").GetInt64(), ReadString(body, "source"),
+                        body.GetProperty("timestamp").GetInt64(), body.GetProperty("assign").GetBoolean(), body.GetProperty("missed").GetBoolean());
+                    return true;
                 case "reviewDiscovery":
                     return _journal.ReviewDiscovery(body.GetProperty("id").GetInt64(), ReadString(body, "mapId"),
                         ReadString(body, "state"));

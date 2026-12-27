@@ -49,10 +49,10 @@ public sealed partial class RunJournal
             // The line event's nullable coordinates distinguish it from a real fix.
             var at = position.GetValueOrDefault();
             using var mark = Query(db, """
-                INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6)
+                INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6) RETURNING id
                 """, stamp, kind, at.X, at.Y, mapId, MarkOrigin(scope, line, id), note);
             mark.Transaction = tx;
-            mark.ExecuteNonQuery();
+            AssignArchive(db, tx, (long)mark.ExecuteScalar()!);
             tx.Commit();
             lock (_held) _opening!.Remove(key);
             Interlocked.Increment(ref _revision);
