@@ -93,6 +93,33 @@ public sealed partial class GameVision : IDisposable
 
     public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);
     public bool? ReadLockCrop(Frame frame) => CombatMarks.ReadLockCrop(frame, rules);
+
+    // Use the same camera signals for authoring and playback. An idle character
+    // can face the opposite direction, so the player arrow is never a substitute.
+    public double? FarmCamera(Frame frame, Scene scene, MapLocator? locator, WorldPoint? point, double score)
+    {
+        if (scene.FrameId != frame.Sequence || scene.Page != "ap.world" || scene.Overlay != null ||
+            scene.MiniMap is not { } mini) return null;
+        var registered = point is { } p ? locator?.ReadCamera(frame, scene, p, score) : null;
+        if (registered is { Reliable: true } measured)
+            return scene.CameraDeg is double yaw && Math.Abs(Geometry.Turn(yaw, measured.Angle)) <= 8
+                ? yaw : measured.Angle;
+        // A weak registration can disagree with a clear pair of cone edges.
+        // Recheck the wider arc seen in the recorded HUD before accepting an outlier.
+        if (scene.CameraDeg is double direct &&
+            (registered == null || Math.Abs(Geometry.Turn(direct, registered.Value.Angle)) <= 12)) return direct;
+        var wide = Compass.Camera(frame, mini, rules.Hud with { ArcDeg = 98 });
+        if (wide is double alternate && (registered == null ||
+            Math.Abs(Geometry.Turn(alternate, registered.Value.Angle)) <= 12)) return alternate;
+        return scene.CameraDeg is double primary && wide is double other &&
+            Math.Abs(Geometry.Turn(primary, other)) <= 8 ? primary : null;
+    }
+
+    public bool HasWorldCompass(Frame frame)
+    {
+        using var screen = new ScreenAnalysis(frame, rules, readText, LocalReader, ocrEngine, graph);
+        return screen.DetectCompass() != null;
+    }
     internal OpenCvSharp.Point? Star1080(Frame frame) => CombatMarks.Star1080(frame, rules);
 
     public void Dispose()

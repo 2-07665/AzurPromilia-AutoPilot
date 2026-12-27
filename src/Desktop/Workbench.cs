@@ -358,8 +358,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
             state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
-            Explore = options, Coverage = reuse ? null : points,
-            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" ? _text(state.RouteName) : state.RouteName),
+            Explore = options, Coverage = reuse ? null : points, FarmRecording = _farmTape?.Stats,
+            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
             PageCurrent = state.State == RunState.Running && live.PageCurrent(device, Environment.TickCount64, state.PageAfterMs),
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
@@ -640,7 +640,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                     farmCooldowns[job.Lines!] = cooldowns = new(job.FarmSettings?.StationSeconds ?? job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, startClient, true,
-                    calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation)
+                    calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation,
+                    farmSettings: job.FarmSettings)
                     { CloudDelay = NewCloudDelay(), OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),

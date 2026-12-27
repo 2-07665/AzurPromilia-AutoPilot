@@ -181,8 +181,13 @@ public sealed partial class GameSession : IDisposable
     // The observation owns the frame; asynchronous consumers must retain it.
     public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
     public bool Foreground => _device().Foreground;
+    internal bool HasWorldCompass(Frame frame) => IsCurrent(frame) && _vision.HasWorldCompass(frame);
+    internal double? FarmCamera(Frame frame, Scene scene, WorldPoint? position, double score) =>
+        _vision.FarmCamera(frame, scene, Locator, position, score);
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
+    internal bool FullSearch { get; }
+    internal bool VerifyTeam { get; }
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
 
     /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
@@ -190,8 +195,10 @@ public sealed partial class GameSession : IDisposable
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
         FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true,
-        Func<string, RegionDecision?>? navigation = null)
+        Func<string, RegionDecision?>? navigation = null, FarmOverrides? farmSettings = null)
     {
+        FullSearch = farmSettings?.FullSearch ?? true;
+        VerifyTeam = farmSettings?.VerifyTeam ?? false;
         _modelRoot = assets.ModelRoot;
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
@@ -222,6 +229,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        _stationTeam.Reset();
+        _pendingClearAt = null;
         CloudDelay?.Reset();
         _delayFrame = -1;
         Spatial.Reset();
@@ -414,6 +423,12 @@ public sealed partial class GameSession : IDisposable
     {
         CombatViewMissing = false;
         BlockedReason = null;
+        if (_stationTeam.Pending)
+        {
+            cancel.ThrowIfCancellationRequested();
+            CheckStationExit(frame, run);
+            return null;
+        }
         if (run.InputWaitMs != _inputWait)
         {
             position?.Teleport?.ExcludeInputWait(run.InputWaitMs - _inputWait);

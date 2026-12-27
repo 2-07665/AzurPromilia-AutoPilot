@@ -57,6 +57,10 @@ export function useRouteList(home: Home | undefined, purpose: Purpose) {
   function clear() {
     set(p => ({ ...p, checked: [] }))
   }
+  function forget(id: string) {
+    const keep = (key: string) => key !== id
+    set(p => ({ checked: p.checked.filter(keep), hidden: p.hidden.filter(keep), order: p.order.filter(keep) }))
+  }
   function toggle(ids: string[], add: boolean) {
     set(p => ({ ...p, checked: selectRoutes(routes, p.checked, ids, add) }))
   }
@@ -73,5 +77,5 @@ export function useRouteList(home: Home | undefined, purpose: Purpose) {
     const ids = sortedRoutes(routesFor(routes, purpose, map)).map(row => row.id)
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, map, ids) }))
   }
-  return { routes, checked, toggle, clear, hasSelection: !!prefs.checked.length, hidden: prefs.hidden, visibility, move, resetOrder }
+  return { routes, checked, toggle, clear, forget, hasSelection: !!prefs.checked.length, hidden: prefs.hidden, visibility, move, resetOrder }
 }

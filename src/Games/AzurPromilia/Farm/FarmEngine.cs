@@ -171,6 +171,8 @@ public sealed partial class FarmEngine : IDisposable
     public async ValueTask<FarmStep> Step(Frame? frame, RunContext run, CancellationToken token)
     {
         _lastStepAt = run.NowMs;
+        token.ThrowIfCancellationRequested();
+        if (_team.Pending) return AwaitTeam(frame, run, _lastStepAt);
         if (_mode == Mode.Fight && (_lastStepAt - _reviewStartedAt >= _settings.ReviewAfterS * 1000 ||
             _combatGap.Active && _combatGap.Expired(_lastStepAt)))
         {
@@ -352,6 +354,9 @@ public sealed partial class FarmEngine : IDisposable
 
     public void Interrupt(long releasedAt)
     {
+        _team.Reset();
+        _aimStartedAt = _aimSettleUntil = 0;
+        _aimTurns = 0;
         _defenseUntil = 0;
         _returnTurns = _returnSteps = 0;
         _returnAfter = 0;

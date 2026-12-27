@@ -242,6 +242,24 @@ internal static partial class Program
         stopped.ObserveStop(default, 1250);
         Check(stopped.Settled && stopped.NextSlot(2499) == null && stopped.NextSlot(2500) == 0,
             "one fresh stop check, then the landing party scan");
+        var sparse = new LandingScan(1000, 1000, 3, stopped: true);
+        sparse.ObserveStop(new(1, 2), 1000);
+        sparse.ObserveStop(new(1.2, 2), 1850);
+        Check(sparse.Settled && sparse.Samples == 2, "braked flight tolerates sparse, stable positions");
+        var drift = new LandingScan(1000, 1000, 3, stopped: true);
+        drift.ObserveStop(new(1, 2), 1000);
+        drift.ObserveStop(new(1, 2), 2300);
+        drift.ObserveStop(new(4, 2), 3150);
+        Check(!drift.Settled && !drift.Recheck(3199, true) && drift.Recheck(3200, true),
+            "a stale pair or movement requires a bounded local recheck");
+        drift.ObserveStop(new(4, 2), 3250);
+        drift.ObserveStop(new(4, 2), 3500);
+        Check(!drift.Settled && drift.Samples == 1, "rebraking discards all pre-brake positions");
+        drift.ObserveStop(new(4.2, 2), 3730);
+        Check(drift.Settled && drift.NextSlot(3730) == 0, "a successful recheck resumes the landing scan");
+        var missing = new LandingScan(1000, 1000, 3, stopped: true);
+        Check(missing.Recheck(3200, false) && missing.Recheck(6400, false) &&
+            !missing.Recheck(9600, false) && !missing.Settled, "position loss cannot hang or certify landing");
         var stop = new LandingScan(0, 1000, 3);
         stop.TakeBrake(1100);
         stop.ObserveStop(default, 1150);

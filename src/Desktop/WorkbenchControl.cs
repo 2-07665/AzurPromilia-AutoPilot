@@ -52,7 +52,7 @@ internal sealed partial class Workbench
         lock (_control)
         {
             if (_closed) throw new DataError("error.cancelled");
-            if (!_child && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume" && expectedEpoch != _controlEpoch)
+            if (!_child && command is "start" or "explore" or "farmRecordStart" or "codexScanStart" or "codexFarmStart" or "resume" && expectedEpoch != _controlEpoch)
                 throw new DataError("error.cancelled");
             if (command == "stop") Stop();
             else if (command == "feedbackMark") Emergency(true, "button");
@@ -63,7 +63,7 @@ internal sealed partial class Workbench
                 _engine.Resume();
                 shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
-            else if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "cloudDisconnect" ||
+            else if (command is "start" or "explore" or "farmRecordStart" or "codexScanStart" or "codexFarmStart" or "cloudDisconnect" ||
                 command == "codexScanStop" && _cloudCommand == "codexScanStart" ||
                 command == "codexFarmStop" && _cloudCommand == "codexFarmStart" ||
                 _cloudCommand == "homeVisit" && command is "settings" or "japaneseClient" or "cloudConnect")

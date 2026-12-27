@@ -54,7 +54,14 @@ public sealed partial class FarmEngine
         if (run.Live.Flying)
         {
             // Arrival already stopped forward input. Verify rest before the party scan.
-            _landingScan = new(run.NowMs, run.NowMs, _party.Length, stopped: true);
+            long now = run.NowMs;
+            var live = run.Live;
+            // Reuse the controller's measured arrival, never its prediction. The
+            // stop still needs a second, independently captured position.
+            bool measured = live.Pose != null && live.PoseCapture != 0 && live.PoseCapture == live.PageCapture &&
+                live.PoseMs == live.PageMs && FarmGuard.LaunchFix(now, live.PoseMs, 0);
+            _landingScan = new(now, measured ? live.PoseMs : now, _party.Length, stopped: true);
+            if (measured && live.Pose is { } fix) _landingScan.ObserveStop(fix, live.PoseMs);
             run.Status("farmShiny.landingScan");
         }
         else run.Status("farmShiny.landing");

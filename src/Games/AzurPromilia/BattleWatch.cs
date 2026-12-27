@@ -243,6 +243,8 @@ public sealed partial class GameSession
 
     public void EndStation(bool returning = false)
     {
+        _stationTeam.Reset();
+        _pendingClearAt = null;
         ReturningFromMob = returning && OrdinaryStation;
         if (!ReturningFromMob) ResetWalkingLock();
         ResetApproach();
@@ -299,7 +301,7 @@ public sealed partial class GameSession
         }
         _probeAfter = _lookAt + 1020;
         // Turn once per fully missed probe and let the view settle.
-        if (stationarySearch != null && !Patrolling && !InStationBattle && _station.Station.TurnsWhileWaiting())
+        if (FullSearch && stationarySearch != null && !Patrolling && !InStationBattle && _station.Station.TurnsWhileWaiting())
         {
             QueueSearchTurn(stationarySearch);
             return true;

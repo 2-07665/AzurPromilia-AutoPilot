@@ -28,7 +28,7 @@ export type Waypoint = Point & {
   station?: {
     seconds:number; soft:number; mode?:string; inner?:Point[]; sweep?:Point[]; laps?:number
     bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
-    search?: 'sweep' | 'rotate'; combat?: 'normal' | 's'; closedSweep?: boolean
+    search?: 'sweep' | 'rotate'; combat?: 'normal' | 's'; closedSweep?: boolean; lockYawDeg?: number
   } | null
   kind: PointKind
   radius: number
@@ -169,6 +169,7 @@ export type Settings = {
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
   findAction?: 'off' | 'skip' | 'pause'
+  fullSearch?: boolean; verifyTeam?: boolean
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type ProductionOrder = { recipe: number; quantity: number; high?: boolean }
@@ -257,6 +258,7 @@ export type OverlayOptions = {
 }
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
+  farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
   activeLine?: string
@@ -588,6 +590,8 @@ export interface Commands {
   convertRoutes: [{ source: string; mapId: string; mixed?: boolean }, ConvertedLine[]]
   conversionResult: [ConversionSummary & { readFailed: number; durationMs: number }, boolean]
   importRoute: [{ purpose?: 'farm_shiny' }, Route | null]
+  farmRecordStart: [{ name: string; mapId: string; speed: number }, boolean]
+  farmRecordFinish: [{ discard: boolean }, string[]]
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]
