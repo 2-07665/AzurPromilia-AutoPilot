@@ -117,7 +117,9 @@ internal sealed partial class SessionRpc : IAsyncDisposable
 
     // Length-prefixed JSON metadata; large images and WebView JSON travel as raw bytes.
     private sealed record Request(long Id, int Epoch, long Until, string Op, JsonElement Value);
-    private sealed record Header(long Id, int Length, string? Type, string? Error);
+    private sealed record Header(long Id, int Length, string? Type, string? Error, long SpecialAlertAt = 0);
+    private long _specialAlertAt;
+    internal long SpecialAlertAt => Volatile.Read(ref _specialAlertAt);
     private sealed record Result(byte[] Bytes, string? Type = null);
 
     private static async Task Write<T>(Stream pipe, T value, CancellationToken token)
@@ -149,6 +151,7 @@ internal sealed partial class SessionRpc : IAsyncDisposable
                 byte[] bytes = new byte[header.Length];
                 await source.ReadExactlyAsync(bytes, _end.Token);
                 if (!_pending.TryRemove(header.Id, out var waiter)) continue;
+                if (header.SpecialAlertAt > 0) Volatile.Write(ref _specialAlertAt, header.SpecialAlertAt);
                 if (header.Error != null) waiter.TrySetException(new DataError(header.Error));
                 else waiter.TrySetResult(new(bytes, header.Type));
             }
@@ -246,7 +249,8 @@ internal sealed partial class SessionRpc : IAsyncDisposable
         catch (Exception ex) { Break(ex); }
     }
 
-    private async Task<Result> Call(string op, object? value, int seconds, int? originalEpoch = null)
+    private async Task<Result> Call(string op, object? value, int seconds, int? originalEpoch = null,
+        bool optionalReply = false)
     {
         int epoch = originalEpoch ?? Epoch;
         if (op != "exit" && Volatile.Read(ref _closing) != 0) throw new ObjectDisposedException(nameof(SessionRpc));
@@ -254,6 +258,7 @@ internal sealed partial class SessionRpc : IAsyncDisposable
         long until = Environment.TickCount64 + seconds * 1000L;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_end.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
+        bool sent = false;
         var waiter = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = waiter;
         try
@@ -267,16 +272,21 @@ internal sealed partial class SessionRpc : IAsyncDisposable
             }
             catch (Exception ex) { Break(ex); throw; }
             finally { _send.Release(); }
+            sent = true;
             return await waiter.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!_end.IsCancellationRequested)
         {
             var error = new TimeoutException();
-            if (op is not ("image" or "tick")) Break(error);
+            if (op is not ("image" or "tick") && !(optionalReply && sent)) Break(error);
             throw error;
         }
         finally { _pending.TryRemove(id, out _); }
     }
+
+    // Startup also uses sessionLog, but requires its acknowledgement.
+    public Task PreviewLog(string detail, bool failure) =>
+        Call("sessionLog", new { detail, failure }, 15, optionalReply: true);
 
     public async Task<string> Ask(string op, object? value = null, int seconds = 15, int? originalEpoch = null) =>
         Encoding.UTF8.GetString((await Call(op, value, seconds, originalEpoch).ConfigureAwait(false)).Bytes);

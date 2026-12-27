@@ -13,7 +13,18 @@ public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
 internal static class PatrolEstimate
 {
     public const double MaxRangeMeters = 175;
+    public const long RevisitMs = 35000;
     public static double RangeLimit(int meters) => meters + Math.Max(3, meters * .05);
+
+    public static bool RangeConsistent(AtlasInfo atlas, WorldPoint point,
+        IEnumerable<(WorldPoint Origin, int Meters)> readings, int minimumFits = 0)
+    {
+        int fits = 0, conflicts = 0;
+        foreach (var (origin, meters) in readings)
+            if (atlas.DistanceMeters(origin, point) <= RangeLimit(meters)) fits++;
+            else conflicts++;
+        return fits >= minimumFits && (conflicts < 2 || conflicts <= fits);
+    }
 
     // A 3D distance is only an upper bound on the planar distance. Keep the feasible
     // segment so a later measurement can replace the preview without inheriting its error.
@@ -31,13 +42,14 @@ internal static class PatrolEstimate
         return new(At(near), At(Math.Max(near, far)));
     }
 
-    public static bool Corroborates(DiscoveryProof a, DiscoveryProof b, WorldPoint site)
+    public static bool Corroborates(DiscoveryProof a, DiscoveryProof b, WorldPoint site, bool live)
     {
+        long gap = Math.Max(a.FirstMs, b.FirstMs) - Math.Min(a.LastMs, b.LastMs);
         if (a.Track == b.Track || a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true ||
             a.Estimate is not { } ray || b.Estimate is not { } other ||
             ray.Start == ray.End || other.Start == other.End ||
-            Math.Max(a.FirstMs, b.FirstMs) - Math.Min(a.LastMs, b.LastMs) is not (>= 0 and <= 20000) ||
-            Geometry.Distance(site, other.Start, other.End) > 3) return false;
+            gap < 0 || gap > (live ? RevisitMs : 20000) ||
+            Geometry.Distance(site, other.Start, other.End) > (live ? 4 : 3)) return false;
         // Two almost parallel rim sightings cannot resolve a competing habitat farther along the ray.
         double angle = Math.Abs(Geometry.Turn(Geometry.Bearing(ray.Start, ray.End), Geometry.Bearing(other.Start, other.End)));
         return angle is >= 20 and <= 160;
@@ -53,7 +65,7 @@ public sealed record KiboAssociation(string? Association, KiboAnchor? Habitat = 
 // The database keeps a compact note in its existing text column. Send typed counts to the UI.
 public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Reviewed)
 {
-    internal static DiscoveryCounts? Read(Discovery item)
+    internal static DiscoveryCounts? Read(Discovery item, bool handoffPending = false)
     {
         if (KiboResources.RunId(item) == null) return null;
         var parts = item.Detail.Split('|');
@@ -61,7 +73,7 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
             "discovery.patrolPreview" or "discovery.patrolUncertain" or "discovery.patrolSite" or "discovery.moving" or "discovery.reviewGlow"), _, _, ..] ||
             parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
             !int.TryParse(parts[1], out int mini) || !int.TryParse(parts[2], out int world)) return null;
-        return new(parts[0], mini, world, parts.Length == 4);
+        return new(handoffPending ? "discovery.patrolHandoffPending" : parts[0], mini, world, parts.Length == 4);
     }
 }
 
@@ -75,9 +87,10 @@ public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, 
 
     public static MappedDiscovery From(Discovery item, DiscoverySnapshot snapshot, KiboAssociation match) =>
         new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
-            item.Detail, match.Habitat, match.Association, DiscoveryCounts.Read(item), item.Review,
+            item.Detail, match.Habitat, match.Association,
+            DiscoveryCounts.Read(item, snapshot.Measurements.GetValueOrDefault(item.Id)?.Proof?.PendingFrom != null), item.Review,
             KiboResources.FarmSource(item), KiboResources.Encounter(item), snapshot.Unlocated(item))
-            { PreviewKind = KiboResources.PreviewKind(item) };
+            { PreviewKind = snapshot.DisplayPreviewKind(item) };
 }
 
 public sealed partial class KiboResources
@@ -189,8 +202,9 @@ public sealed partial class KiboResources
             bool intersected = reading.Quality is >= 102 and <= 108;
             if (!near && !intersected) return new("unverified");
 
-            if (reading.Item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal) &&
-                reading.Proof is { FirstPoint: { } entry } && entry.DistanceTo(p) <= 14)
+            if ((reading.ContinuationStart ?? reading.Proof?.FirstPoint) is { } entry &&
+                reading.Item.Detail.StartsWith("discovery.moving|", StringComparison.Ordinal) &&
+                (reading.ContinuationStart.HasValue || entry.DistanceTo(p) <= 14))
             {
                 var (spawn, distance, alternative) = Nearest(entry);
                 if (spawn != null && distance <= 2 && alternative >= 16 &&
@@ -215,7 +229,7 @@ public sealed partial class KiboResources
             return new("matched", new(best.Id, best.Label, best.X, best.Y, first));
         }
 
-        public WorldPoint? UniqueSite(DiscoveryProof preview, IEnumerable<DiscoveryProof> sameRun)
+        public WorldPoint? UniqueSite(DiscoveryProof preview, IEnumerable<DiscoveryProof> sameRun, bool live)
         {
             var span = preview.Estimate!;
             var candidates = new List<WorldPoint>();
@@ -227,8 +241,10 @@ public sealed partial class KiboResources
                 if (BossCompetes(point, point, 0)) return null;
                 candidates.Add(point);
             }
-            if (candidates.Count > 1)
-                candidates.RemoveAll(p => !sameRun.Any(other => PatrolEstimate.Corroborates(preview, other, p)));
+            // A provisional track has only its first bearing. Require a second
+            // direction and use the same corridor on both sides of the pair.
+            if (live || candidates.Count > 1)
+                candidates.RemoveAll(p => !sameRun.Any(other => PatrolEstimate.Corroborates(preview, other, p, live)));
             return candidates is [var unique] ? unique : null;
         }
 

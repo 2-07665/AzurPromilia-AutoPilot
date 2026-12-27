@@ -85,7 +85,7 @@ export function useTakenNests(mapId?: string) {
 export function useRetentionRevision() {
   return useSyncExternalStore(subscribe, () => last?.retentionRevision)
 }
-const active = () => last?.state === 'paused' || last?.state === 'running'
+const active = () => !!last?.codexActive || last?.state === 'paused' || last?.state === 'running'
 export function useRunningPlugin() {
   return useSyncExternalStore(subscribe, () => active() ? last?.plugin ?? '' : '')
 }
@@ -122,8 +122,11 @@ function handleMessage({ data }: MessageEvent) {
     window.dispatchEvent(new CustomEvent('apap-hub', { detail: data.value }))
   } else if (data.event === 'controlEpoch') {
     if (Number.isInteger(data.epoch) && (controlEpoch === undefined || data.epoch > controlEpoch)) controlEpoch = data.epoch
-  } else if (data.event === 'tick') receive(data.data)
-  else pending.get(data.id)?.(data)
+  } else if (data.event === 'tick') {
+    receive(data.data)
+    if (data.coverageTick && data.data.coverage && last?.coverage === data.data.coverage)
+      bridge?.postMessage({ coverageAck: data.coverageTick })
+  } else pending.get(data.id)?.(data)
 }
 bridge?.addEventListener('message', handleMessage)
 // Subscribe first on every document load, including reloads before the first tick.
@@ -139,6 +142,7 @@ window.addEventListener('pagehide', event => {
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
   'patrolEstimates', 'sessionCheck', 'planFlight', 'flightLayers', 'planSpawns', 'wikiRestorePreview', 'visitedSites',
+  'cloudStatus',
   'init', 'shareRoute', 'convertRoutes', 'relief', 'kiboCatalog', 'kiboDetail', 'cursorCatalog', 'readiness', 'windows', 'route', 'suggestCircuit', 'preview', 'ping', 'patrolResults', 'lastPatrol', 'batches', 'batchPlan', 'lineEvents', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
 export function request<K extends keyof Commands>(

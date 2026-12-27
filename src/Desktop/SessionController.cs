@@ -7,7 +7,7 @@ namespace Apap.Desktop;
 
 // Transitions run on the main dispatcher. A shell belongs to one backend for its
 // entire lifetime, including outstanding WebView callbacks and the map overlay.
-internal sealed class SessionController(string root, string content)
+internal sealed partial class SessionController(string root, string content)
 {
     public string Root => root;
     private readonly string _logSession = LogRetention.NewSession(DateTimeOffset.UtcNow);
@@ -31,7 +31,7 @@ internal sealed class SessionController(string root, string content)
     private string? _cleanup;
     private string? _connection;
     private readonly SemaphoreSlim _viewGate = new(1, 1);
-    private enum Preview { ReadOnly, Reserved, Interactive }
+    private enum Preview { Initial, ReadOnly, Reserved, Interactive }
     private Preview _preview;
 
     internal Task<GameVolume?> VolumeAsync(Shell shell, GameVolume? change, CancellationToken cancel)
@@ -86,6 +86,7 @@ internal sealed class SessionController(string root, string content)
             else _ = SwitchAsync(false);
         };
         shell.Show();
+        if (_remote != null && Pads.Active) WatchPads(shell);
         shell.StartBackground();
     }
 
@@ -138,13 +139,15 @@ internal sealed class SessionController(string root, string content)
     public async Task LaunchAsync(int? epoch)
     {
         if (_remote is not { } worker) throw new DataError("session.disconnected");
+        if (Pads.Active) await Task.Run(Pads.Refresh);
+        if (_remote != worker) throw new DataError("session.disconnected");
         string problem = await worker.Ask("launchGame", epoch.HasValue, originalEpoch: epoch);
         if (problem.Length != 0) throw new DataError(problem);
     }
 
     private static async Task LogPreview(SessionRpc worker, string detail, bool failure)
     {
-        try { await worker.Ask("sessionLog", new { detail, failure }); }
+        try { await worker.PreviewLog(detail, failure); }
         catch (Exception ex) { Trace.TraceWarning("Preview log unavailable: {0}", ex.GetType().Name); }
     }
 
@@ -172,7 +175,7 @@ internal sealed class SessionController(string root, string content)
             using var placement = _placing = new CancellationTokenSource();
             try
             {
-                bool entering = interactive && _preview == Preview.ReadOnly;
+                bool entering = interactive && _preview is Preview.Initial or Preview.ReadOnly;
                 if (entering)
                 {
                     _preview = Preview.Reserved;
@@ -185,7 +188,7 @@ internal sealed class SessionController(string root, string content)
                     await worker.Ask("previewReady").WaitAsync(placement.Token);
                     _preview = Preview.Interactive;
                 }
-                else if (!interactive && _preview == Preview.Interactive)
+                else if (!interactive && _preview is Preview.Initial or Preview.Interactive)
                 {
                     await worker.Ask("preview", false);
                     _preview = Preview.ReadOnly;
@@ -520,11 +523,12 @@ internal sealed class SessionController(string root, string content)
                 {
                     try
                     {
-                        await old.WaitForIdle(0, change.Token);
+                        await old.WaitForIdle(0, change.Token, switching: true);
                         var paths = _local!.SessionPaths;
                         if (!GameDevice.IsClientPath(paths.Game) || !GameDevice.IsClientPath(paths.Launcher) ||
                             paths.Game.Equals(paths.Launcher, StringComparison.OrdinalIgnoreCase)) throw new DataError("settings.exe");
                         string prompt = $"{T("session.closeClients")}\n\n{T("settings.path")}\n{paths.Game}\n\n{T("settings.launcherPath")}\n{paths.Launcher}";
+                        if (_local.IsolatePads) prompt += "\n\n" + T("session.padHelp");
                         if (!WorkbenchDialog.Confirm(old, "session.connect", prompt, "session.confirmConnect")) return;
                         await old.WaitForIdle(0, change.Token);
                         if (paths != _local.SessionPaths) throw new DataError("session.guard.busy");
@@ -533,6 +537,7 @@ internal sealed class SessionController(string root, string content)
                         progress.Show();
                         if (await Task.Run(() => SessionExit.SlotProblem(change.Token), change.Token) is { } slot)
                             throw new DataError(slot.Reason!) { Data = { ["client"] = slot.Detail } };
+                        if (_local.IsolatePads) await Task.Run(Pads.Begin, change.Token);
                         await Task.Run(() => GameDevice.CloseSessionClients(paths.Game, paths.Launcher), change.Token);
                         await old.WaitForIdle(0, change.Token);
                         if (paths != _local.SessionPaths) throw new DataError("session.guard.busy");
@@ -615,6 +620,7 @@ internal sealed class SessionController(string root, string content)
                     change.Token.ThrowIfCancellationRequested();
                     _connection = attempt.Detail;
                     _connectedAt = Environment.TickCount64;
+                    _preview = Preview.Initial;
                     OpenShell();
                     return;
                 }
@@ -648,7 +654,8 @@ internal sealed class SessionController(string root, string content)
                 pending += $" | {T("session.cleanupFailed")} {_cleanup}";
                 _cleanup = null;
             }
-            if (_lost && !_quitting && !connect) WorkbenchDialog.Notify(progress, "session.disconnected", T("session.lost"), pending);
+            if (_lost && !_quitting && !connect) WorkbenchDialog.Notify(progress, "session.disconnected",
+                T(_loss is "session.padNewDevice" or "session.padFailed" ? _loss : "session.lost"), pending);
             _lost = false;
             _loss = null;
             if (!_quitting) Start();
@@ -667,6 +674,16 @@ internal sealed class SessionController(string root, string content)
         }
         finally
         {
+            if (_childId == 0 && _host == null && Pads.Active)
+            {
+                try { await Task.Run(() => Pads.Restore(manual: false)); }
+                catch (Exception ex)
+                {
+                    failure = true;
+                    pending += $" | session.padRecovery {ex.GetType().Name}";
+                    WorkbenchDialog.Notify(progress.IsVisible ? progress : _shell ?? old, "session.padTitle", T("session.padRecovery"), null);
+                }
+            }
             if (pending != null)
             {
                 if (_quitting && progress.IsVisible) status.Text = T("exit.logs");
@@ -681,6 +698,7 @@ internal sealed class SessionController(string root, string content)
                 if (_quitting || _lost) _ = SwitchAsync(false);
                 else
                 {
+                    _local?.CancelSessionSwitch();
                     try { old.BlockSessionInput(false); }
                     catch (Win32Exception error)
                     {

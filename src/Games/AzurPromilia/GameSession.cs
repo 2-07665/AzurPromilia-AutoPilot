@@ -25,6 +25,7 @@ public sealed partial class GameSession : IDisposable
     private int _escapeStep;
     private long _lastWindow;
     private long _captureId;
+    private long _delayFrame = -1;
     private bool _lostFocus;
     private string? _previousPage;
     private string? _block;
@@ -34,6 +35,17 @@ public sealed partial class GameSession : IDisposable
 
     public Settings Settings { get; }
     internal TurnCalibration Calibration { get; }
+    public CloudDelay? CloudDelay { get; init; }
+    private RecentLog? _travelLog;
+
+    // Keep the existing bounded lease until another capture arrives. A replay is not a lost frame.
+    internal bool ReusedTravelFrame(Frame? frame, RunContext run)
+    {
+        if (CloudDelay is not { } delay || frame is not { Source: CaptureMode.Cloud }) return false;
+        _travelLog = run.Log;
+        if (delay.Decisions.Due(run.NowMs)) run.Log.Add("nav.cloudDecisions", delay.Decisions.Summary(delay));
+        return !delay.Decisions.Read(frame.CaptureId, frame.Sequence) && IsCurrent(frame);
+    }
     internal FlightSpeed Speed { get; }
     public double? EffectiveFlightSpeed(long at) => Speed.Estimate == null ? null : Speed.Effective(at);
     public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
@@ -95,7 +107,57 @@ public sealed partial class GameSession : IDisposable
     public NavMeshPack? NavMesh { get; }
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
-    public void EnablePatrolSurvey(KiboMap? catalog) => Scanner?.EnablePatrolSurvey(catalog);
+    private bool _patrolling;
+    private long? _landingConfirmed;
+    private byte[]? _landingHealth;
+
+    public void EnablePatrolSurvey(KiboMap? catalog)
+    {
+        _patrolling = true;
+        Scanner?.EnablePatrolSurvey(catalog);
+    }
+
+    internal void PatrolLanded(long now)
+    {
+        if (!_patrolling) return;
+        Scanner?.Reset();
+        _landingConfirmed = now;
+        _landingHealth = null;
+    }
+
+    internal bool WaitForArrivalSwitch(PatrolRotation rotation, Frame frame, Scene scene, RunContext run)
+    {
+        if (_landingConfirmed is long at)
+        {
+            rotation.BeginTeleport(at);
+            _landingConfirmed = null;
+            run.Status(Settings.SwitchParty ? "nav.teleportDelay" : "nav.teleportManual");
+        }
+        if (!rotation.Arriving) return false;
+        bool current = Settings.SwitchParty && scene.Page == "ap.world" && scene.Overlay == null &&
+            !scene.InCombat && scene.MiniMap != null && frame.Sequence == scene.FrameId &&
+            IsCurrent(frame) && run.Live.PoseMs == frame.CapturedMs && run.Live.PoseCapture == frame.CaptureId;
+        int active = current ? PartyHealth.Active(frame) : 0;
+        bool changed = current && PartyHealth.MaxHealthChanged(frame, ref _landingHealth);
+        // Always advance the deadline, including on an unreadable HUD or a stale capture.
+        var state = rotation.RefreshArrival(run.NowMs, frame.CapturedMs, frame.Sequence, active,
+            out var tap, current && Foreground, changed);
+        if (tap is { } change)
+        {
+            rotation.SendFlight(run, change, active);
+            run.Status("nav.teleportRefresh");
+        }
+        if (state == RefreshState.Wait) return true;
+        _landingHealth = null;
+        if (state == RefreshState.Ready)
+        {
+            run.MarkPulse();
+            run.Log.Add("nav.teleportFresh", $"slot={active}");
+        }
+        else if (Settings.SwitchParty) run.Log.Add("nav.teleportSkipped", $"slot={active}");
+        return false;
+    }
+
     internal Func<Frame, Scene, RunContext, bool>? FarmScan { get; set; }
     private Farm.FarmVision? _farmView;
     internal Farm.FarmVision FarmView => _farmView ??= new(Settings.GameLocale);
@@ -160,6 +222,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        CloudDelay?.Reset();
+        _delayFrame = -1;
         Spatial.Reset();
         _mapFrame = -1;
         _mapResult = CurrentMap = null;
@@ -212,6 +276,8 @@ public sealed partial class GameSession : IDisposable
     {
         double scale = Calibration.PixelsPerDegree;
         int pixels = Geometry.TurnPixels(yaw, scale);
+        CloudDelay?.Turn(run.NowMs, pixels / scale);
+        if (CloudDelay?.FeedbackMs is int ms) settleMs = Math.Max(settleMs, ms);
         Act(run, scene, new(InputKind.Turn, Value: pixels), settleMs);
         course?.Turn(pixels, scale);
     }
@@ -236,7 +302,7 @@ public sealed partial class GameSession : IDisposable
         return true;
     }
 
-    private void Interrupt(RunContext run, string reason)
+    private void Interrupt(RunContext run, string reason, bool frozen = false)
     {
         _card.Reset();
         if (reason != "farm.fighting")
@@ -253,6 +319,8 @@ public sealed partial class GameSession : IDisposable
             Discontinuity++;
             _disengaged = true;
         }
+        // A hard interruption can follow a brief unknown page while already disengaged.
+        if (!frozen) CloudDelay?.Reset();
         run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
             Confidence = 0, Prediction = null, Rejoin = null, Steering = null });
     }
@@ -296,39 +364,25 @@ public sealed partial class GameSession : IDisposable
 
     public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);
 
-    public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
-        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
-        bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
-        bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
-        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
-        bool checkParty = false, bool readingPin = false, bool waitingPin = false)
+    private bool ReadyFrame(Frame? frame, RunContext run, CancellationToken cancel, bool keyboard)
     {
-        CombatViewMissing = false;
-        BlockedReason = null;
-        if (position?.Teleport?.Expired(run.NowMs) == true)
-        {
-            BlockedReason = "nav.locationFailed";
-            return null;
-        }
-        if (!pendingCard) _card.Reset();
-        MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
         {
             Lost(run, cancel);
-            return null;
+            return false;
         }
         var device = _device();
         // Navigation requires the keyboard even if clicks and turns use background messages.
         if (!device.Foreground && Settings.Device.Input is { Keyboard: InputChannel.SendInput } &&
-            (position != null || Settings.Device.Input is { Click: InputChannel.SendInput, Turn: InputChannel.SendInput }))
+            (keyboard || Settings.Device.Input is { Click: InputChannel.SendInput, Turn: InputChannel.SendInput }))
         {
             _lostFocus = true;
             Interrupt(run, "device.focus");
-            return null;
+            return false;
         }
         if (_lostFocus || _lastWindow != frame.WindowId || _captureId != frame.CaptureId || _missingSince != 0)
         {
-            bool resumed = _missingSince != 0 || _lastWindow != 0;
+            bool resumed = _missingSince != 0 || _lastWindow != 0 || _captureId != 0;
             Reset();
             _lastWindow = frame.WindowId;
             _captureId = frame.CaptureId;
@@ -336,15 +390,54 @@ public sealed partial class GameSession : IDisposable
             if (resumed) _pageRecovery.Begin(run.NowMs, frame.Sequence);
         }
         long now = run.NowMs;
-        if (now < _waitUntil) return null;
+        if (now < _waitUntil) return false;
         if (_pageRecovery.Waiting(now, frame.Sequence))
         {
             Interrupt(run, "session.waitCapture");
             _waitUntil = now + 120;
-            return null;
+            return false;
         }
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
-        if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
+        return frame.Sequence != _afterFrame || now - _waitUntil >= 800;
+    }
+
+    private long _inputWait;
+    private int _inputRevision;
+
+    public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
+        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
+        bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
+        bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
+        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
+        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false)
+    {
+        CombatViewMissing = false;
+        BlockedReason = null;
+        if (run.InputWaitMs != _inputWait)
+        {
+            position?.Teleport?.ExcludeInputWait(run.InputWaitMs - _inputWait);
+            _inputWait = run.InputWaitMs;
+        }
+        if (run.InputRevision != _inputRevision)
+        {
+            _inputRevision = run.InputRevision;
+            // Forget failed page transitions, not the target, purchase phase or teleport.
+            _menu.Reset();
+            _pageRecovery.Reset();
+            Navigation.Reset();
+            _missingSince = _obscuredAt = 0;
+            CloudDelay?.Reset();
+            Discontinuity++;
+        }
+        if (position?.Teleport?.Expired(run.NowMs) == true)
+        {
+            BlockedReason = "nav.locationFailed";
+            return null;
+        }
+        if (!pendingCard) _card.Reset();
+        MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
+        if (!ReadyFrame(frame, run, cancel, position != null) || frame == null) return null;
+        long now = run.NowMs;
         bool crestChecked = false;
         if (position?.Teleport is { Locating: false, NextCrestAt: long due } loadingTrip)
         {
@@ -362,7 +455,7 @@ public sealed partial class GameSession : IDisposable
         }
         seekMap |= readingPin || position?.InMap == true;
         acceptTeleport |= readingPin || position?.AwaitingDetail == true;
-        string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
+        string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
             _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard).ConfigureAwait(false);
@@ -378,6 +471,27 @@ public sealed partial class GameSession : IDisposable
         if (!IsCurrent(frame)) return null;
         if ((waitingPin || readingPin && now - _waitUntil < 1050) && scene is { Page: "ap.unknown", Overlay: null }) return null;
         _previousPage = scene.Page;
+        bool briefUnknown = CloudDelay != null && frame.Source == CaptureMode.Cloud && position?.Teleport == null && !fighting &&
+            scene is { Page: "ap.unknown", Overlay: null, InCombat: false, Transition: false } && !scene.Hits.ContainsKey("danger");
+        if (CloudDelay is { } delay)
+        {
+            var previous = delay.FeedbackMs;
+            if (frame.Source == CaptureMode.Cloud && !inTransit && !scene.Hits.ContainsKey("danger") &&
+                scene is { Page: "ap.world", Overlay: null, InCombat: false, Transition: false })
+            {
+                // Keep session safety checks live on replays without aging a turn on its own picture.
+                if (scene.MiniMap == null) delay.Freeze(run.NowMs);
+                else if (frame.Sequence > _delayFrame)
+                {
+                    _delayFrame = frame.Sequence;
+                    delay.Observe(frame.CapturedMs, run.NowMs, scene.CameraDeg);
+                }
+            }
+            else if (briefUnknown) delay.Freeze(run.NowMs);
+            else delay.Reset();
+            if (previous == null && delay.FeedbackMs is int feedback)
+                run.Log.Add("nav.cloudDelay", $"feedbackMs={feedback} confidence={delay.Confidence}");
+        }
         if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             PageCapture = frame.CaptureId, PageMs = frame.CapturedMs, PageSource = frame.Source,
@@ -398,7 +512,8 @@ public sealed partial class GameSession : IDisposable
                 if (crest) trip.ObserveCrest(run.NowMs, true);
                 else
                 {
-                    if (inTransit && !trip.WaitForLoading(run.NowMs, loading)) BlockedReason = "nav.locationFailed";
+                    if (inTransit && trip.ShouldReportUnknown(run.NowMs, loading))
+                        run.Stage("nav.teleportUnknown", $"page={scene.Page}");
                     _waitUntil = run.NowMs + 180;
                 }
                 return null;
@@ -490,6 +605,14 @@ public sealed partial class GameSession : IDisposable
             Interrupt(run, "farmShiny.waitHud");
             return null;
         }
+        // Carousel animations can hide every label. Wait for the next frame without
+        // sending Escape or discarding the verified region and expected difficulty.
+        if (worldLevel && scene.Overlay == null && (scene.Transition || scene.Page == "ap.unknown") &&
+            !scene.Hits.ContainsKey("danger"))
+        {
+            _waitUntil = now + 180;
+            return null;
+        }
         if (scene.Transition && scene.Overlay == null && !hatchResult)
         {
             Interrupt(run, "session.loading");
@@ -530,7 +653,7 @@ public sealed partial class GameSession : IDisposable
                 _waitUntil = now + 280;
                 return null;
             }
-            Obstruction(scene, run, frame);
+            Obstruction(scene, run, frame, briefUnknown);
             return null;
         }
         _block = null;
@@ -540,12 +663,13 @@ public sealed partial class GameSession : IDisposable
         return scene;
     }
 
-    private void Obstruction(Scene scene, RunContext run, Frame frame)
+    private void Obstruction(Scene scene, RunContext run, Frame frame, bool briefUnknown)
     {
         string top = scene.Overlay ?? scene.Page;
         bool unknown = scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger");
         bool black = unknown && PageRecovery.Black(frame);
-        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured");
+        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured",
+            frozen: briefUnknown && !black);
         if (_block != top)
         {
             if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
@@ -610,6 +734,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Dispose()
     {
+        if (_travelLog != null && CloudDelay is { } delay)
+            _travelLog.Add("nav.cloudDecisions", delay.Decisions.Summary(delay));
         _watch?.Dispose();
         _farmView?.Dispose();
         try { Spatial.Attach(null); }

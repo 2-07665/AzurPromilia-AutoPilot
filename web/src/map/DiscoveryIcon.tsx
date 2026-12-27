@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { CircleHelp, Egg, MapPin, Sparkles, Zap } from 'lucide-react'
+import { Egg, MapPin, Sparkles, Zap } from 'lucide-react'
+import './discoveryIcon.css'
 export { categories, estimatedDiscovery, markerType, fromFarmShiny, type Category } from './discoveryFilters'
 import type { Category } from './discoveryFilters'
 
@@ -14,7 +15,9 @@ export function portrait(kind: Category) {
 export function DiscoveryIcon({ kind }: { kind: Category }) {
   const [failed, fail] = useState<Category>()
   if (kind === 'manual') return <MapPin size={16} />
-  if (kind === 'suspect') return <CircleHelp size={16} className="warn-ink" />
-  if (kind === failed) return kind === 'egg' ? <Egg size={16} /> : <Sparkles size={16} />
-  return <img className="discovery-icon" src={portrait(kind)} alt="" onError={() => fail(kind)} />
+  const Fallback = kind === 'egg' ? Egg : Sparkles
+  return <i className={'discovery-icon discovery-badge ' + kind} aria-hidden="true">
+    {kind !== 'suspect' && (kind === failed ? <Fallback/> :
+      <img src={portrait(kind)} alt="" onError={() => fail(kind)} />)}
+  </i>
 }

@@ -1,5 +1,12 @@
 {
   "words": {
+    "startJourney": {
+      "area": "startJourney",
+      "positive": [
+        "冒険を始める"
+      ],
+      "exact": true
+    },
     "homeEntry": {
       "area": "homeEntry",
       "positive": [
@@ -42,6 +49,14 @@
       ],
       "exact": true
     },
+    "benchTitle": {"area":"facility","positive":["作業台"],"exact":true},
+    "studioTitle": {"area":"facility","positive":["工房"],"exact":true},
+    "potTitle": {"area":"facility","positive":["調理鍋"],"exact":true},
+    "kitchenTitle": {"area":"facility","positive":["料理店"],"exact":true},
+    "spinnerTitle": {"area":"facility","positive":["糸車"],"exact":true},
+    "weaverTitle": {"area":"facility","positive":["織物店"],"exact":true},
+    "goodsTab": {"area":"productionTabs","positive":["商品"],"exact":true},
+    "allTab": {"area":"productionTabs","positive":["すべて"],"exact":true},
     "foundryTitle": {
       "area": "facility",
       "positive": [

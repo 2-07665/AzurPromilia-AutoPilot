@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { BookMarked, ChevronLeft, ChevronRight, Route } from 'lucide-react'
-import { desktop, request, useRetentionRevision } from './bridge'
+import { desktop, request, useActive, useRetentionRevision } from './bridge'
 import type { Batch, PageResult, SavedPlan } from './model'
 import { t, message } from './text'
 import { readRoute, savedPreview } from './map/usePlan'
 import { readTrack } from './batchTracks'
 import { BatchCard } from './BatchCard'
-import { Blank, IconButton, Loading, Segments } from './ui'
+import { Blank, IconButton, Loading, notify, Segments, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './history.css'
 
@@ -25,6 +25,8 @@ export default function History({ review, setReview }: { review: Selection; setR
   const [plugin, setPlugin] = useState('other')
   const [version, reload] = useState(0)
   const retentionRevision = useRetentionRevision()
+  const active = useActive()
+  const reviewing = useAction()
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
   const [previewVersion, retryPreview] = useState(0)
@@ -63,6 +65,13 @@ export default function History({ review, setReview }: { review: Selection; setR
   }, [page, group, plugin, version, retentionRevision, setHighlight, setReview])
 
   const batch = data?.items.find(item => item.id === selected)
+  function reviewDiscoveries(batch: Batch) {
+    void reviewing.run(async () => {
+      const result = await request('reviewPatrolDiscoveries', { id: batch.id })
+      notify(result.samples ? t('history.reviewComplete', { samples: result.samples,
+        merged: result.continuations, separated: result.separated }) : t('history.reviewUnavailable'))
+    })
+  }
   const mapId = map || batch?.jobs.find(j => j.index === slot)?.mapId || batch?.jobs.find(j => j.mapId)?.mapId || ''
   useEffect(() => {
     if (!batch) return
@@ -137,6 +146,11 @@ export default function History({ review, setReview }: { review: Selection; setR
     {(!!track?.length || !!highlight?.plans.length) && <div className="record-samples">
       <Route size={15}/><span className="fill">{track?.length ? t('history.samples', { n: track.reduce((n, part) => n + part.points.length, 0) }) : t('history.noTrack')}</span>
       {!!highlight?.plans.length && <span className="record-blue">{t(batch?.legacy ? 'history.reference' : 'layer.path')}</span>}
+    </div>}
+    {desktop && group === 'patrol' && batch && !batch.legacy && batch.closed > 0 && <div className="record-samples">
+      <button className="button" disabled={active || reviewing.busy} onClick={() => reviewDiscoveries(batch)}>
+        {t('history.reviewDiscoveries')}
+      </button>
     </div>}
     {data && data.total > 0 && <footer className="panel-footer h-stack">
       <small className="fill">{t('history.total', { n: data.total })}</small>

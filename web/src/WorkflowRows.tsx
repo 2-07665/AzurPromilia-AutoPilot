@@ -1,21 +1,24 @@
+import { HomeSettings } from './HomeSettings'
 import { FarmOptions } from './FarmOptions'
 import { useEffect, useState } from 'react'
 import { request } from './bridge'
 import type { DailyChestsPlan } from './model'
 import { FarmShinyRecords, useFoundEvents } from './FarmShinyRecords'
-import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
+import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, MapPinned, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
-import { copy, insert, packLabel, patrolSelection, utilityKinds, type Row } from './workflowPlan'
+import { copy, insert, levelNames, packLabel, patrolSelection, revisitModules, utilityKinds, worldLevels, worldMaps, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, home: Factory, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, worldLevel: MapPinned, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
 }
-export function Settings({ r, patch, direct, compact }: { direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void }) {
+export function Settings({ r, patch, direct, compact, startOne }: {
+  direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void; startOne?: (item: Row) => void
+}) {
   const { patrol, farmShiny, go, home, configure } = useWorkspace()
   const lines = r.kind === 'patrol' ? patrolSelection(r, patrol.routes, patrol.checked) : []
   const lineName = (id: string) => farmShiny.routes.find(s => s.id === id)?.name
@@ -65,34 +68,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       {number('seconds', 1, 600, 'farm.limit')}{number('rounds', 1, 999, 'task.rounds')}
       <small>{t('farm.help')}</small>
     </>}
-    {r.kind === 'smelt' && r.orders && <div className="smelt-plans">
-      {['smelt.first', 'smelt.second', 'smelt.shop'].map((key, unit) => {
-        const group = r.orders!.slice(unit * 4, unit * 4 + 4)
-        return <details key={key}>
-          <summary>{t(key)} · {group.filter(o => o.recipe >= 0).length}/4</summary>
-          {group.map(({ recipe, quantity }, i) => {
-            const name = `${t(key)} ${i + 1}`
-            function update(product: number, amount: number) {
-              patch({ orders: r.orders!.map((o, j) => j === unit * 4 + i ? { recipe: product, quantity: amount } : o) })
-            }
-            return <div key={i} className="smelt-order">
-              <span>{i + 1}</span>
-              <select aria-label={name} value={recipe} onChange={e => update(Number(e.target.value), quantity)}>
-                <option value={-1}>{t('smelt.skip')}</option>
-                {Array.from({ length: unit === 2 ? 7 : 4 }, (_, n) => <option key={n} value={n}>{t('smelt.product.' + n)}</option>)}
-              </select>
-              <input type="number" min={0} max={500} disabled={recipe < 0} defaultValue={quantity} aria-label={name + ' ' + t('smelt.quantity')}
-                  onBlur={e => {
-                    const n = Math.min(500, Math.max(0, Math.trunc(Number(e.target.value))))
-                    e.target.value = String(n)
-                    if (quantity !== n) update(recipe, n)
-                  }} />
-            </div>
-          })}
-        </details>
-      })}
-      <small>{t('smelt.help')}</small>
-    </div>}
+    {r.kind === 'home' && r.home && <HomeSettings r={r} patch={patch} startOne={startOne} />}
     {r.kind === 'farm_shiny' && (r.lines ? <>
       <small className="wf-hint">{r.lines.map(id => lineName(id) || t('queue.missing')).join(' → ')}</small>
       {number('rounds', 1, 999, 'task.rounds')}{number('intervalSec', 0, 86400, 'wf.loopGap')}
@@ -113,21 +89,6 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       <button onClick={() => go('farm_shiny')}>{t('wf.configureFarmShiny')}</button>
       <FarmShinyRecords records={records} limit={4} lineName={lineName} />
     </>}
-    {r.kind === 'hatch' && <>{check('rescan', 'home.rescanOnce')}{check('autoVisit', 'home.autoVisit')}
-      {r.autoVisit && <small>{t('home.autoVisitHint')}</small>}</>}
-    {r.kind === 'mill' && <>
-      <div className="wf-recipes">{[0, 1, 2, 3, 4, 5, 6].map(n => {
-        const has = r.recipes.includes(n)
-        return <label key={n}><input type="checkbox" checked={has} disabled={has && r.recipes.length === 1}
-          onChange={() => patch({ recipes: has ? r.recipes.filter(v => v !== n) : [...r.recipes, n] })} />
-          {has && (r.recipes.indexOf(n) + 1) + '. '}{t('recipe.' + n)}</label>
-      })}</div>
-      {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
-      <label><input type="checkbox" checked={!!r.millUntilEmpty} disabled={!!r.bindings?.rounds || !!r.binding && r.target === 'rounds'}
-        onChange={e => patch({ millUntilEmpty: e.target.checked, rounds: 1 })} />{t('home.millUntilEmpty')}</label>
-      {r.millUntilEmpty && <small className="wf-hint">{t('home.millUntilEmptyHint')}</small>}
-      {(r.bindings?.rounds || (r.binding && r.target === 'rounds')) && <small>{t('home.millBound')}</small>}
-    </>}
     {r.kind === 'egg' && <>
       <label>{t('atlas.title')}<select value={r.map || 'sprout-valley'}
         onChange={e => patch({ map: e.target.value, targets: undefined })}>
@@ -138,7 +99,18 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
         {t('egg.dynamic', { n: r.targets.length })}</button> : <small>{t('egg.auto')}</small>}
     </>}
     {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
-    {r.kind !== 'egg' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {r.kind === 'worldLevel' && <>
+      <label>{t('wf.map')}<select value={r.map} onChange={e => {
+        const map = e.target.value
+        patch({ map, quantity: worldLevels(map).includes(r.quantity) ? r.quantity : 1 })
+      }}>
+        {worldMaps.map(id => <option key={id} value={id}>{mapName(id)}</option>)}
+      </select></label>
+      <label>{t('worldLevel.target')}<select value={r.quantity} onChange={e => patch({ quantity: Number(e.target.value) })}>
+        {worldLevels(r.map).map(n => <option key={n} value={n}>{levelNames[n - 1]}</option>)}
+      </select></label>
+    </>}
+    {r.kind !== 'egg' && r.kind !== 'worldLevel' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {direct ? null : compact ? <details>
       <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
@@ -177,6 +149,7 @@ export function WorkflowRows(props: Props) {
         !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
       : r.kind === 'egg' ? mapName(r.map || 'sprout-valley') + ' · ' + (r.targets ? t('egg.fixed', { n: r.targets.length }) : t('egg.auto'))
+      : r.kind === 'worldLevel' ? mapName(r.map) + ' · ' + levelNames[r.quantity - 1]
       : r.kind === 'dailyChests' && (r.route || r.map) ? [mapName(chestMap),
         chests.find(p => p.mapId === chestMap)?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'farm_shiny' && r.lines ? t('wf.routes', { n: r.lines.length })
@@ -184,10 +157,8 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'farm_shiny' ? [r.map ? mapName(r.map) : t('wf.anyFarmShinyMap'),
         t('wf.farmShinyLines', { n: farmShiny.checked.filter(s => !r.map || r.map === s.mapId).length }),
         t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')
-      : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
-        + (r.millUntilEmpty ? ' · ' + t('home.millUntilEmpty') : '')
-      : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
-      : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''
+      : r.kind === 'home' ? [r.rescan && t('hub.scan'), r.home?.harvest && t('hub.harvest'),
+        ...r.home?.modules.map(m => t('hub.' + m) + (revisitModules(r.home!).includes(m) ? ` (${t('hub.repeat')})` : '')) ?? []].filter(Boolean).join(' · ') : ''
     return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip'), packLabel(r.sourcePack)].filter(Boolean).join(' · ')
   }

@@ -4,6 +4,17 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    private long _specialAlertAt;
+    internal long SpecialAlertAt => Volatile.Read(ref _specialAlertAt);
+
+    // Only live decisions. Re-reading the journal, promoting a preview or saving the
+    // same encounter after a screenshot must not ring a second time.
+    private void ObserveSpecialAlert(LogLine entry)
+    {
+        if (entry.Key is "discovery.verified" or "farm.special" or "farmShiny.hit.minimap" or "farmShiny.hit.screen")
+            Volatile.Write(ref _specialAlertAt, Environment.TickCount64);
+    }
+
     private readonly KiboResources _kiboResources = new();
     private readonly Dictionary<string, (KiboMap Map, DateOnly Day, string Profile, long Retention,
         long Cursor, SiteCoverage Coverage)> _visits = [];

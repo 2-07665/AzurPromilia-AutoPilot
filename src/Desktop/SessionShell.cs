@@ -43,6 +43,7 @@ internal sealed partial class Shell
             _workspace?.RecordSession($"exit.disable {Apap.Core.RecentLog.ExceptionDetail(error)}", true);
         }
         _workspace?.BeginShutdown();
+        _specialAlert.Dispose();
         try { _closing.Cancel(); }
         catch (AggregateException error) { System.Diagnostics.Trace.TraceError("Cancel shell: {0}", error); }
         StopWeb();
@@ -103,12 +104,12 @@ internal sealed partial class Shell
 
     private bool _repairing;
 
-    internal async Task WaitForIdle(int ownCommands, CancellationToken token)
+    internal async Task WaitForIdle(int ownCommands, CancellationToken token, bool switching = false)
     {
         for (int i = 0; i < 40; i++)
         {
             token.ThrowIfCancellationRequested();
-            if (PendingCommands == ownCommands && _workspace?.CanSwitch == true) return;
+            if (PendingCommands == ownCommands && _workspace?.TrySessionIdle(switching) == true) return;
             await Task.Delay(75, token);
         }
         throw new DataError("session.guard.busy");
@@ -150,6 +151,14 @@ internal sealed partial class Shell
     {
         switch (command)
         {
+            case "sessionPadStatus": return await Task.Run(_controller.Pads.Status);
+            case "sessionPadRestore":
+                await _controller.RestorePads();
+                return true;
+            case "sessionPadInstall":
+                if (_workspace == null) throw new DataError("session.guard.busy");
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://github.com/nefarius/HidHide/releases/latest") { UseShellExecute = true })) return true;
             case "sessionPrograms":
                 if (_workspace == null) throw new DataError("session.guard.busy");
                 var programs = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");

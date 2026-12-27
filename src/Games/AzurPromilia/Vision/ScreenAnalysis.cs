@@ -28,6 +28,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool probeRevive, bool pendingCard = false)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
+        bool worldLevel = target == "ap.worldLevel";
+        if (worldLevel) target = "ap.map";
         scanSmelt = target is "ap.smelt" or "ap.buildings";
         isHomeTarget = scanSmelt || target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
         bool bossDetail = detail == TeleportRead.Boss;
@@ -41,6 +43,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (FlightKeys() is { } keycaps) hits["flying"] = keycaps;
         }
 
+        if (Shape("startJourney") is { } startJourney) hits["startJourney"] = startJourney;
         if (Shape("gift") is { } gift) hits["daily"] = gift;
         if (Shape("close") is { } close) hits["close"] = close;
         if (mini is null && Shape("envelope") is { } mail)
@@ -63,7 +66,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         {
             // At startup a snowy map can lose both labels in the full-frame OCR pass.
             // Require the same positive map evidence as a subsequent frame.
-            bool mapProbe = previous is "ap.map" or "ap.region" || previous is null && target is null;
+            bool mapProbe = worldLevel || previous is "ap.map" or "ap.region" || previous is null && target is null;
             if (mini is null && !hits.ContainsKey("menuBadge") && !popup && !isHomeTarget &&
                 mapProbe && !HasPanel(allowCard: true))
             {
@@ -245,6 +248,21 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             return Scene(page, layers);
         }
 
+        if (worldLevel && mini == null && overlay is null && !hits.ContainsKey("danger"))
+        {
+            if (OverlayRegion.Overview(hits.Keys))
+            {
+                foreach (var region in MapCatalog.Game.Maps)
+                    if (region.LevelShape != null && Shape(region.LevelShape + "Card") is { } card) hits[region.Card] = card;
+            }
+            else if (page is "ap.map" or "ap.region" && Shape("levelEntry") is { } entryButton)
+            {
+                hits["levelEntry"] = entryButton;
+                foreach (var region in MapCatalog.Game.Maps)
+                    if (region.LevelShape != null && Shape(region.LevelShape) is { } title) hits["mapName." + region.Id] = title;
+            }
+            else if (ReadWorldLevel()) return Scene("ap.worldLevel");
+        }
         if (overlay is not null)
         {
             hits.Remove("combat");
@@ -259,6 +277,24 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         if (overlay != "ap.reconnect") hits.Remove("reconnect");
         if (overlay is not ("ap.settlement" or "ap.blocker")) hits.Remove("dismiss");
         return Scene(page, layers);
+    }
+
+    private bool ReadWorldLevel()
+    {
+        bool found = false;
+        for (int level = 1; level <= MapCatalog.Game.Levels.Length; level++)
+        {
+            string key = "level" + level;
+            if (Shape(key) is not { } title) continue;
+            hits[key] = title;
+            found = true;
+        }
+        if (!found) return false;
+        if (Shape("levelCurrent") is { } current) hits["levelCurrent"] = current;
+        if (Shape("levelEnable") is { } enable) hits["levelEnable"] = enable;
+        hits["levelLower"] = Area("levelLower");
+        hits["levelHigher"] = Area("levelHigher");
+        return true;
     }
 
     private Scene Scene(string page, params string[] layers) =>
@@ -391,7 +427,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         {
             string original = TextMatch.Compact(line.Text);
             string text = MatchText(original);
-            if (scope is "all" or "amount" or "queue" or "recipes" or "smeltRecipes" or "product") HomeLine(text, line.Bounds, scope);
+            if (scope is "cookAmount" or "batchTime" or "all" or "amount" or "queue" or "recipes" or "smeltRecipes" or "product") HomeLine(text, line.Bounds, scope);
             if (text.Length == 0) continue;
             if (Area("panelHeader").Contains(line.Bounds.Center) && Area("details").Contains(line.Bounds.Center))
                 panelLabels.Add(original);
@@ -412,6 +448,11 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                      name == "worldTitle" && scope == "header" && !hits.ContainsKey("adventureMap") && !hits.ContainsKey("mapSwitch")))
                     rank = 1;
                 if (rank == 0) continue;
+                // The craft item description references its resale value, outside the confirmation dialog.
+                if (name == "danger" && scanSmelt && Module == "craft" &&
+                    line.Bounds.X > content.Center.X + Px(300) && line.Bounds.Center.Y > content.Y + Px(590) &&
+                    line.Bounds.Center.Y < content.Y + Px(700) && rules.Products.TryGetValue("craftDescription", out var descriptions) &&
+                    descriptions.Contains(text)) continue;
                 if (name is "idleSlot" or "readySlot") Slot(name, line.Bounds);
                 double score = line.Score + rank;
                 if (quality.TryGetValue(name, out double current))

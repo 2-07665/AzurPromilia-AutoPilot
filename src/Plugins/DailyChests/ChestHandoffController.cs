@@ -34,7 +34,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     private WorldPoint _position;
     private ChestPoint3D Chest => _spec.ChestPosition;
     private double TargetZ => Chest.Z + Math.Max(0.0, _spec.ViewpointAltitudeAboveChestMeters);
-    private HandoffStepResult Pending => new(false, _stage);
+    private HandoffStepResult Pending => new(false, _stage, StatusKey: _stage == HandoffStage.CaptureViews
+        ? "dailyChests.viewsBegin" : "dailyChests.handoff");
 
     public ChestHandoffController(GameSession game, AtlasInfo atlas, IReadOnlyList<PlannedChestSegment> segments,
         IChestPerceptionEngine vision, IChestCheckpointPolicy policy, ChestHandoffOptions? options = null,
@@ -70,6 +71,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _dashing = _dashDone = _dashAwaitingSettleLog = _landed = _dismountSent = _dismountEscaped = _interacting = _everPressedInteract = _airInteractFallbackUsed = _settling = _walkMovedSinceEval = _walkOriented = _walkVisualDone = _walkVisualPreAimed = _walkVisualLocked = _walkBackoffRescanUsed = _sweepCheckedCurrentView = _touchdownCalibrated = false;
         _mapDashUsed = _preDashDropped = _bodyAligned = false;
         ResetSweepEvidence();
+        _chestDetected = _missedSweep = false;
         ResetAim();
         ResetCameraCourse();
         ResetTouchdownState();
@@ -119,7 +121,9 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             _outcome = Review("missing_takeoff_altitude", now);
             return Finish(run, false);
         }
-        if (_stage != HandoffStage.RecoverFlight && now - _start >= _spec.MaxStaySeconds * 1000)
+        if (_stage == HandoffStage.CaptureViews && now >= _viewsUntil)
+            return EndViews(run);
+        if (_stage is not (HandoffStage.RecoverFlight or HandoffStage.CaptureViews) && now - _start >= _spec.MaxStaySeconds * 1000)
             return Exit(run, Review("checkpoint_timeout", now));
         if (_stage == HandoffStage.RecoverFlight && now - _recoverAt >= _options.RecoveryBudgetMs)
             return Finish(run, false);
@@ -148,6 +152,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         (_lastSequence, _lastStamp) = (frame.Sequence, frame.CapturedMs);
         if (run.Live.Pose.HasValue) _position = currentPosition;
         scene = scene with { CameraDeg = ObserveFusedCamera(frame, scene, run, cancel) };
+        if (_stage == HandoffStage.CaptureViews) return Photograph(frame, scene, run, cancel);
 
         if (_touchdownPhase != TouchdownPhase.None)
             return await AdvanceTouchdownAsync(frame, scene, run, cancel).ConfigureAwait(false);
@@ -180,6 +185,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             }
             if (fastSnap.InteractPromptVisible)
             {
+                _chestDetected = true;
                 ClearWait();
                 _sweepCheckedCurrentView = true;
                 _stage = HandoffStage.ApproachAndInteract;
@@ -315,6 +321,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 if (TryStartEmptyTouchdown(run, scene) is { } calibrated) return calibrated;
                 string bestInfo = _sweepBestBox is { } b ? $"{b.Confidence:F2}@({b.CenterX:F2},{b.CenterY:F2})" : "none";
                 run.Log.Add("dailyChests.sweep", $"{_spec.ChestId} maxChest={bestInfo} force={_spec.ForceApproach}");
+                _missedSweep = true;
                 if (!_spec.ForceApproach)
                     return Exit(run, new(ChestOutcomeStatus.Empty, RecoveryHint.InPlaceMounted, "sweep_empty",
                         ElapsedSeconds: (run.NowMs - _start) / 1000.0));
@@ -329,6 +336,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             _stage = HandoffStage.ApproachAndInteract;
         }
 
+        if (snap.InteractPromptVisible) _chestDetected = true;
         bool walking = !scene.Flying && snap.MountHudVisible == false;
         bool located = false;
         if (!_interacting || scene.Flying || walking && !_landed)
@@ -567,7 +575,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     ? wb : null;
                 if (walkBox != null && !_walkVisualLocked)
                 {
-                    _walkVisualLocked = true;
+                    _chestDetected = _walkVisualLocked = true;
                     _walkStart = run.NowMs;
                 }
                 var vPlan = ChestFlightMath.PlanWalkVisual(
@@ -736,16 +744,16 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 return Dismount(run);
             case ChestIntent.TurnYaw:
                 return Turn(run, decision.YawDeltaDeg, decision.Phase == ChestPhase.Combat ? _options.CombatTurnSettleMs : _options.TurnSettleMs);
-            case ChestIntent.NudgeWasd when snap.MountHudVisible == false && !scene.Flying:
+            case ChestIntent.NudgeWasd when ChestFlightMath.CanRunGroundCombatAction(snap.MountHudVisible, scene.Flying, decision.Phase == ChestPhase.Combat):
                 int faceMs = Math.Clamp((int)Math.Round(1000 * decision.HoldSeconds), 40, 150);
                 run.Log.Add("dailyChests.combat", $"{_spec.ChestId} action=face_{decision.NudgeKey} ms={faceMs} note={decision.Note}");
                 return Key(run, decision.NudgeKey switch { "A" => "left", "S" => "backward", "D" => "right", _ => "forward" }, faceMs, 70);
-            case ChestIntent.CastSkillE when snap.MountHudVisible == false && !scene.Flying:
+            case ChestIntent.CastSkillE when ChestFlightMath.CanRunGroundCombatAction(snap.MountHudVisible, scene.Flying, isCombatPhase: true):
                 run.Send(new(InputKind.Tap, _options.SkillEKey, _options.TapMs));
                 _ready = run.NowMs + _options.TapMs + _options.SkillESettleMs;
                 run.Log.Add("dailyChests.combat", $"{_spec.ChestId} action=cast_E note={decision.Note}");
                 return Pending;
-            case ChestIntent.AttackLmb when snap.MountHudVisible == false && !scene.Flying:
+            case ChestIntent.AttackLmb when ChestFlightMath.CanRunGroundCombatAction(snap.MountHudVisible, scene.Flying, isCombatPhase: true):
                 int burst = (int)Math.Round(1000 * decision.AttackBurstSeconds);
                 run.Send(new(InputKind.Click, DurationMs: burst, From: frame.Content.Center));
                 _ready = run.NowMs + burst + _options.ClickHoverMs + _options.AttackCooldownMs;

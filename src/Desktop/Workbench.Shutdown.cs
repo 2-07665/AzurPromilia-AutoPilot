@@ -17,6 +17,7 @@ internal sealed partial class Workbench
             if (_closed) return;
             _closed = true;
             Step("input.revoke", _device.BeginStopInput);
+            if (_cloud is not null) Step("hotkeys.revoke", _local.BeginStopInput);
             // A command already holding _control must not stall the dispatcher or the urgent pipe.
             _cancellations = Task.Run(StopAsync);
         }
@@ -27,7 +28,8 @@ internal sealed partial class Workbench
         lock (_control)
         {
             _intent++;
-            Step("hatch.cancel", _hatchAlarm.Cancel);
+            _codexStop?.Cancel();
+            _ = _cloudStarting?.CancelAsync();
             Step("engine.stop", _engine.Stop);
             return Task.WhenAll(
                 Drain("screenshots.cancel", _shotStop.CancelAsync),
@@ -54,9 +56,12 @@ internal sealed partial class Workbench
     {
         // Physical stop callbacks may still enqueue exports. Join outside _control.
         Step("input.join", _device.StopInput);
+        if (_cloud is not null) Step("hotkeys.join", _local.StopInput);
         Step("update.cancel", _update.Cancel);
         await _cancellations.ConfigureAwait(false);
         await Drain("commands", WaitForCommands).ConfigureAwait(false);
+        await Drain("codex", () => _codexTask).ConfigureAwait(false);
+        _codexStop?.Dispose();
         await Drain("history", () => _recordCleanup).ConfigureAwait(false);
         await Drain("overlay", () => _overlayTask).ConfigureAwait(false);
         await Drain("combat", () => _combatTask).ConfigureAwait(false);
@@ -65,10 +70,13 @@ internal sealed partial class Workbench
         // A failure in StopLocked can precede the engine's own worker wait.
         if (!_engine.WhenStopped().IsCompleted) await Drain("engine.worker", () => _engine.WhenStopped()).ConfigureAwait(false);
         Step("exports.complete", StopQuickCaptureWriter);
+        _chestViews.Writer.TryComplete();
+        await Drain("chestViews", () => _chestViewWriter).ConfigureAwait(false);
         await Drain("exports", () => _quickCaptureWriter).ConfigureAwait(false);
         await Drain("anomalyMarks", () => _anomalyMarkWriter).ConfigureAwait(false);
         await Drain("blockedFrame", _diagnostics.FinishBlockedFrame).ConfigureAwait(false);
         Step("tiles", _tiles.Dispose);
+        await Drain("cloud", CloudShutdownAsync).ConfigureAwait(false);
         Step("device", _device.Dispose);
         await Drain("capture", _device.WaitForCaptureAsync).ConfigureAwait(false);
         Step("processTuning", _processTuning.Dispose);

@@ -8,7 +8,7 @@
   "pages": [
     {"id":"ap.home","all":["manage"],"any":["sale","kiboManage"],"exclude":["loading"]},
     {"id":"ap.buildings","all":["buildingList"],"any":["farmTab","buildingCheck"],"exclude":["loading"]},
-    {"id":"ap.smelt","all":["produce"],"any":["furnaceTitle","foundryTitle"],"exclude":["loading"]},
+    {"id":"ap.smelt","all":["produce"],"any":["furnaceTitle","foundryTitle","benchTitle","studioTitle","potTitle","kitchenTitle","spinnerTitle","weaverTitle"],"exclude":["loading"]},
     {"id":"ap.mill","all":["millTitle","produce"],"exclude":["loading"]},
     {"id":"ap.hatch","all":["hatchTitle","hatchInfo"],"exclude":["loading"]},
     {
@@ -39,6 +39,11 @@
       "id": "ap.map",
       "any": ["atlasTitle","mapTools","teleport","mapSwitch"],
       "exclude": ["menuBadge","localTitle","loading"]
+    },
+    {
+      "id": "ap.title",
+      "any": ["startJourney"],
+      "exclude": ["minimap","loading"]
     },
     {
       "id": "ap.world",
@@ -110,6 +115,7 @@
     "giftShape": {"anchor":"right","x":1580,"y":10,"w":140,"h":80},
     "closeShape": {"anchor":"right","x":1812,"y":1,"w":105,"h":103},
     "panelClose": {"anchor":"center","x":1290,"y":126,"w":374,"h":226},
+    "startJourney": {"anchor":"center","x":720,"y":830,"w":480,"h":100},
     "menu": {"anchor":"left","x":28,"y":22,"w":47,"h":50},
     "keys": {"anchor":"right","x":1760,"y":571,"w":120,"h":116},
     "enemy": {"anchor":"center","x":580,"y":8,"w":760,"h":127},

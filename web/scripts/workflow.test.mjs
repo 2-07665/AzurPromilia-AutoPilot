@@ -1,32 +1,39 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, flatten, fromJob, insert, playlistForExport, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
+import { appendJobs, compile, copy, flatten, fromJob, insert, playlistForExport, readWorkflow, row, seedAction, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
+import { parseQueue } from '../src/queueMemory.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
 
-test('continuous mill survives workflow exchange as a finite step before hatch', () => {
-  const mill = { ...row('mill'), recipes: [4, 0], millUntilEmpty: true, rounds: 1 }
-  const saved = readWorkflow(JSON.stringify(workflowFile(plan(mill, row('hatch')), '')), []).plan
-  const { jobs } = compile(saved, [], '')
-  assert.equal(jobs[0].millUntilEmpty, true)
-  assert.equal(jobs[0].rounds, 1)
-  assert.ok(!jobs[0].loop)
-  assert.deepEqual(fromJob(jobs[0]).recipes, [4, 0])
-  assert.equal(fromJob(jobs[0]).millUntilEmpty, true)
-  assert.equal(jobs[1].plugin, 'hatch')
-  assert.ok(!check({ ...mill, rounds: 2 }) && !check({ ...mill, millUntilEmpty: 'true' }))
-  assert.ok(!compile(plan(row('mill')), [], '').jobs[0].millUntilEmpty)
+function hub(...modules) {
+  const item = row('home')
+  item.home.modules = modules
+  return item
+}
+
+test('retired tasks are removed inside branches and dependent steps disabled', () => {
+  const hatch = row('hatch')
+  const first = { ...row('mail'), when: { source: hatch.id, field: 'remainingTime', op: 'gt', value: '0' } }
+  const wait = { ...row('wait'), when: { source: first.id, field: 'completed', op: 'eq', value: 'true' } }
+  const branch = { ...row('condition'), body: [row('mill'), row('mail')], alternate: [row('smelt'), row('daily')] }
+  const file = workflowFile(plan(row('harvest'), hatch, first, wait, branch), '')
+  const saved = readWorkflow(JSON.stringify(file), []).plan
+  assert.deepEqual(flatten(saved.rows).map(r => r.kind), ['mail','wait','condition','mail','daily'])
+  assert.equal(saved.rows[0].enabled, false)
+  assert.equal(saved.rows[1].enabled, false)
+  assert.equal(saved.rows[2].body[0].enabled, true)
 })
 
-test('shared farm settings and continuous mill survive the same workflow exchange', () => {
+test('shared farm and independent hub settings survive workflow exchange', () => {
   const farm = { ...row('farm'), route: 'ground', sharedFarm: true }
-  const mill = { ...row('mill'), millUntilEmpty: true, rounds: 1 }
-  const saved = readWorkflow(JSON.stringify(workflowFile(plan(farm, mill), '')), []).plan
+  const home = hub('mill','hatch')
+  home.home.repeatModules = ['hatch']
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(farm, home), '')), []).plan
   assert.equal(saved.rows[0].sharedFarm, true)
-  assert.equal(saved.rows[1].millUntilEmpty, true)
-  assert.equal(check({ ...mill, sharedFarm: true }), false)
+  assert.deepEqual(saved.rows[1].home, home.home)
+  assert.equal(check({ ...home, sharedFarm: true }), false)
 })
 
 test('farm rotation preserves long attacks, slot changes and bounded waits', () => {
@@ -37,6 +44,42 @@ test('farm rotation preserves long attacks, slot changes and bounded waits', () 
   assert.ok(check({ ...task, axis: Array(48).fill('Q') }))
   for (const axis of [[], Array(49).fill('E'), ['wait:0.04'], ['wait:10.1'], ['wait:NaN'], ['wait:1e0'], ['Ctrl'], [null]])
     assert.equal(check({ ...task, axis }), false)
+})
+
+test('world level tool restores the target for each map after switching and reloading', () => {
+  const valley = { ...row('worldLevel'), map: 'sprout-valley', quantity: 5 }
+  const city = switchWorldMap(valley, 'felis')
+  assert.equal(city.quantity, 1)
+  const { levels, ...draft } = JSON.parse(JSON.stringify({ ...city, quantity: 2 }))
+  const back = switchWorldMap(draft, 'sprout-valley', levels)
+  assert.equal(back.quantity, 5)
+  assert.equal(switchWorldMap({ ...back, quantity: 3 }, 'felis', back.levels).quantity, 2)
+})
+
+test('world level nodes keep separate targets in workflows, queues and route-free playlists', () => {
+  const jobs = [['felis', 5], ['sprout-valley', 1], ['felis', 3]].map(([category, quantity]) =>
+    ({ plugin: 'worldLevel', routeId: '', category, quantity, rounds: 1, resume: false }))
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)), { jobs, issue: '' })
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(...jobs.map(fromJob)), '')), []).plan
+  assert.deepEqual(compile(saved, [], '').jobs, jobs)
+  assert.deepEqual(playlistForExport(saved, [], [], [], {}), { jobs, routes: [] })
+  const item = row('worldLevel')
+  assert.ok(check(item))
+  for (const bad of [{ map: '' }, { map: 'other' }, { route: 'line' }, { resume: true }, { rounds: 2 },
+    ...[0, worldLevels(item.map).length + 1, 1.5, '2', undefined].map(quantity => ({ quantity }))]) {
+    assert.equal(check({ ...item, ...bad }), false)
+  }
+})
+
+test('every configured region retains its highest supported level in workflows and queues', () => {
+  for (const map of worldMaps) {
+    const quantity = worldLevels(map).at(-1)
+    const node = { ...row('worldLevel'), map, quantity }
+    assert.ok(check(node))
+    const { jobs } = compile(plan(node), [], '')
+    assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+    assert.equal(check({ ...node, quantity: quantity + 1 }), false)
+  }
 })
 
 test('daily chests preserve segment order, map and resume while old rows run the active map', () => {
@@ -54,46 +97,100 @@ test('home daily template imports and compiles without local routes', () => {
   const file = readFileSync(new URL('../../docs/workflows/home-daily.workflow.json', import.meta.url), 'utf8')
   const { plan, clock } = readWorkflow(file, [])
   const { jobs } = compile(plan, [], clock)
-  assert.deepEqual(jobs.map(j => j.plugin), ['harvest', 'smelt', 'mill', 'hatch'])
-  assert.deepEqual(jobs[1].orders.map(o => o.recipe), [0, 0, 3, -1, 0, 0, 3, -1, 6, 5, 4, -1])
-  assert.equal(jobs[2].recipe, 6)
-  assert.equal(jobs[3].autoVisit, true)
+  assert.deepEqual(jobs.map(j => j.plugin), ['home'])
+  assert.deepEqual(jobs[0].home.smelt.map(o => o.recipe), [0, 0, 3, -1, 0, 0, 3, -1, 6, 5, 4, -1])
+  assert.equal(jobs[0].recipes[0], 6)
+  assert.deepEqual(jobs[0].home.repeatModules, ['smelt','mill','hatch'])
+  assert.ok(jobs[0].home.harvest)
 })
 
-test('automatic hatch revisit is opt-in, survives export and does not block subsequent steps', () => {
-  const hatch = row('hatch')
-  assert.ok(!compile(plan(hatch), [], '').jobs[0].autoVisit)
-  hatch.autoVisit = true
-  const saved = readWorkflow(JSON.stringify(workflowFile(plan(hatch, row('mill')), '')), []).plan
-  const { jobs } = compile(saved, [], '')
-  assert.equal(jobs[0].autoVisit, true)
+test('whole-building revisit is opt-in and leaves subsequent steps runnable', () => {
+  const home = hub('hatch')
+  assert.equal(home.home.repeat, false)
+  delete home.home.repeatModules // Existing drafts only stored the global switch.
+  home.home.repeat = true
+  const { jobs } = compile(plan(home, row('mail')), [], '')
+  assert.deepEqual(jobs[0].home.repeatModules, ['hatch'])
   assert.ok(!jobs[0].loop)
-  assert.equal(jobs[1].plugin, 'mill')
-  assert.ok(!check({ ...hatch, autoVisit: 'true' }))
+  assert.equal(jobs[1].plugin, 'rewards')
+  assert.ok(!check(hub('unknown')) && !check(hub('mill','mill')))
+  assert.throws(() => compile(plan(hub()), [], ''), /hub.select/)
 })
 
-test('smelting keeps independent priorities, repeated products and per-order MAX', () => {
-  const r = row('smelt')
-  assert.equal(r.orders.length, 12)
-  assert.ok(r.orders.every(o => o.quantity === 0 && o.recipe === -1))
-  r.orders[0].recipe = 2
-  r.orders[1] = {recipe: 2, quantity: 500}
-  r.orders[8].recipe = 6
+test('module revisits survive export, compile independently and reject invalid choices', () => {
+  const home = hub('craft','cook','mill','hatch')
+  home.home.repeatModules = ['mill','hatch']
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(home), '')), []).plan
+  const { jobs } = compile(saved, [], '')
+  saved.rows[0].home.repeatModules.pop()
+  assert.deepEqual(jobs[0].home.repeatModules, ['mill','hatch'])
+  assert.equal(jobs[0].home.repeat, false)
+  home.home.repeatModules = ['mill','mill']
+  assert.equal(check(home), false)
+  home.home.repeatModules = ['unknown']
+  assert.equal(check(home), false)
+})
+
+test('seed settings are optional, independent and validated on exchange', () => {
+  const card = hub('seed')
+  assert.deepEqual(card.home.seed, { buy: true, add: true, high: false, intervalMinutes: 120 })
+  assert.deepEqual(card.home.repeatModules, [])
+  const step = copy(card)
+  step.home.seed.intervalMinutes = 1440
+  step.home.repeatModules.push('seed')
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(step), '')), []).plan
+  const [job] = compile(saved, [], '').jobs
+  assert.deepEqual(job.home, step.home)
+  assert.equal(card.home.seed.intervalMinutes, 120)
+  assert.deepEqual(card.home.repeatModules, [])
+  card.home.seed.intervalMinutes = 1
+  assert.ok(check(card))
+  for (const intervalMinutes of [0, 1441, 1.5, '30']) {
+    card.home.seed.intervalMinutes = intervalMinutes
+    assert.equal(check(card), false)
+  }
+  card.home.seed.intervalMinutes = 120
+  for (const key of ['buy','add','high']) assert.equal(check({ ...card, home: { ...card.home, seed: { ...card.home.seed, [key]: 1 } } }), false)
+  delete card.home.seed
+  assert.ok(check(card))
+})
+
+test('immediate seed actions isolate a single operation from the card schedule', () => {
+  const { home } = hub('mill', 'seed')
+  home.harvest = home.seed.high = true
+  home.repeatModules = ['seed', 'mill']
+  for (const action of ['buy', 'add']) {
+    const [job] = compile(plan(seedAction(home, action)), [], '').jobs
+    assert.deepEqual(job.home.modules, ['seed'])
+    assert.deepEqual(job.home.repeatModules, [])
+    assert.ok(!job.home.harvest && !job.rescan)
+    assert.deepEqual(job.home.seed, { buy: action === 'buy', add: action === 'add', high: true, intervalMinutes: 120 })
+  }
+  assert.ok(home.seed.buy && home.seed.add)
+})
+
+test('independent queues, repeated recipes, quality and MAX survive copies', () => {
+  const r = hub('craft','cook','smelt','textile')
+  for (const [key, basic, shop] of [['craft',12,24],['cook',40,48],['smelt',4,7],['textile',1,2]]) {
+    const orders = r.home[key]
+    assert.ok(orders.length === 12 && orders.every(o => o.quantity === 0 && o.recipe === -1))
+    orders[0].recipe = basic - 1
+    orders[1] = {recipe: basic - 1, quantity: 500, high: key === 'cook'}
+    orders[8].recipe = shop - 1
+    const other = copy(r)
+    other.home[key][1].quantity = 501
+    assert.ok(check(r) && !check(other))
+    other.home[key][1] = {recipe: basic, quantity: 0}
+    assert.ok(!check(other))
+  }
   const saved = readWorkflow(JSON.stringify(workflowFile(plan(r), '')), []).plan
-  assert.deepEqual(compile(saved, [], '').jobs[0].orders, r.orders)
-  const other = copy(r)
-  other.orders[1].quantity = 501
-  assert.ok(check(r) && !check(other))
-  r.orders[7].recipe = 4
-  assert.ok(!check(r))
+  assert.deepEqual(fromJob(compile(saved, [], '').jobs[0]).home, r.home)
 })
 
-test('home harvest stays a single step before production after export and import', () => {
-  const saved = workflowFile(plan(row('harvest'), row('mill'), row('hatch')), '')
-  const { jobs, workflow } = compile(readWorkflow(JSON.stringify(saved), []).plan, [], '')
-  assert.deepEqual(jobs.map(j => j.plugin), ['harvest', 'mill', 'hatch'])
-  assert.equal(jobs[0].rounds, 1)
-  assert.equal(workflow.groups[0].steps[0].count, 1)
+test('harvest-only works without selecting a production module', () => {
+  const r = hub()
+  r.home.harvest = true
+  assert.equal(compile(plan(r), [], '').jobs[0].home.harvest, true)
 })
 
 test('power stays last, cannot be nested or duplicated, and copies are disarmed', () => {
@@ -151,7 +248,7 @@ test('selected patrols isolate failures per row and a linked selection shares on
 })
 
 test('home tasks preserve recipe order and hatch scan', () => {
-  const { jobs } = compile(plan({ ...row('mill'), recipes: [5, 1], high: true }, { ...row('hatch'), rescan: true }), [], '')
+  const { jobs } = compile(plan({ ...hub('mill'), recipes: [5, 1], high: true }, { ...hub('hatch'), rescan: true }), [], '')
   assert.deepEqual(jobs[0].recipes, [5, 1])
   assert.equal(jobs[0].preferHighQuality, true)
   assert.equal(jobs[1].rescan, true)
@@ -163,9 +260,7 @@ test('import preserves job options and inserts before shutdown only in the selec
   const jobs = [
     { plugin: 'patrol', routeId: 'a', resume: true, rounds: 4, category: 'daily' },
     { plugin: 'rewards', routeId: '', resume: false, rounds: 3, category: 'mail' },
-    { plugin: 'mill', routeId: '', resume: false, rounds: 1, category: 'daily', recipes: [2, 0],
-      recipe: 2, quantity: 3, preferHighQuality: true },
-    { plugin: 'hatch', routeId: '', resume: false, rounds: 1, category: 'daily', rescan: true },
+    ...compile(plan({ ...hub('mill'), recipes: [2, 0], quantity: 3, high: true }, { ...hub('hatch'), rescan: true }), [], '').jobs,
   ]
   const data = appendJobs({ plans: [first, selected], selected: selected.id }, jobs)
   assert.ok(valid(data))
@@ -228,7 +323,7 @@ test('invalid or lost playlist batches cannot fall back to checked farm lines', 
 
 test('workflow exchange omits origin; playlist keeps it until the host checks embedded routes', () => {
   const sourcePack = { id: 'sample', version: '1.2.3' }
-  const task = { ...row('hatch'), sourcePack }
+  const task = { ...hub('hatch'), sourcePack }
   const nested = plan({ ...row('loop'), body: [{ ...row('condition'), body: [task], alternate: [copy(task)] }] })
   const file = workflowFile(nested, '')
   assert.equal(file.version, 3)
@@ -270,7 +365,7 @@ test('reject malformed, incompatible and nested workflow files', () => {
   assert.throws(() => readWorkflow('{', []), /wf.badFile/)
 })
 test('typed workflow copies references and keeps conditions when compiling', () => {
-  const hatch = row('hatch')
+  const hatch = hub('hatch')
   const binding = { source: hatch.id, field: 'remainingTime', op: 'bind', value: '' }
   const wait = { ...row('wait'), target: 'seconds', binding, when: { ...binding, op: 'exists' } }
   const file = workflowFile(plan(hatch, wait), '')
@@ -287,7 +382,7 @@ test('v3 nested branches keep both paths, loop and multiple targets across impor
   const a = row('daily')
   const bind = field => ({ source: a.id, field, op: 'bind', value: '' })
   const rules = [{ ...bind('count'), op: 'gt', value: '0' }, { ...bind('error'), op: 'exists', or: true }]
-  const mill = { ...row('mill'), bindings: { quantity: bind('count'), high: bind('completed') } }
+  const mill = { ...hub('mill'), bindings: { quantity: bind('count'), high: bind('completed') } }
   const inner = { ...row('condition'), rules, body: [mill], alternate: [row('mail')] }
   const outer = { ...row('condition'), rules, body: [row('wait')], alternate: [inner] }
   const file = workflowFile(plan(a, { ...row('loop'), body: [outer] }), '')

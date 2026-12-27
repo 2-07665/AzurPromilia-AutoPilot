@@ -108,8 +108,19 @@ public sealed partial class ChestHandoffController
         new(ChestOutcomeStatus.Review, _landed ? RecoveryHint.OffMountDrifted : RecoveryHint.NearPointMounted,
             reason, ElapsedSeconds: (now - _start) / 1000.0);
 
+    internal ChestOutcome? InterruptedOutcome()
+    {
+        if (!_chestDetected || _stage is HandoffStage.Idle or HandoffStage.Complete) return null;
+        return _outcome ?? Review("interrupted_after_detection", Environment.TickCount64) with { Detected = true };
+    }
+
     private HandoffStepResult Exit(RunContext run, ChestOutcome outcome)
     {
+        if (_chestDetected) outcome = outcome with { Detected = true };
+        if (!_chestDetected && _stage != HandoffStage.CaptureViews && CaptureView != null &&
+            (outcome.Status == ChestOutcomeStatus.Empty || outcome.Status == ChestOutcomeStatus.Review && !_everPressedInteract &&
+                (_missedSweep || _stage == HandoffStage.SweepVisual && outcome.Reason == "checkpoint_timeout")))
+            return BeginViews(run, outcome);
         _outcome = outcome;
         if (_spec.ExitPolicy == ChestExitPolicy.SegmentEndTeleport) return Finish(run, false);
         run.Release();
@@ -126,7 +137,11 @@ public sealed partial class ChestHandoffController
     private HandoffStepResult Recover(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
     {
         long now = run.NowMs;
-        if (scene.Flying)
+        bool dismountedOrLanded = _dismountTries > 0 || _landed;
+        bool? mountHud = scene.Flying && dismountedOrLanded && _vision is ChestPerceptionEngine engine
+            ? engine.Inspect(frame, scene, now, detectObjects: false).MountHudVisible
+            : null;
+        if (ChestFlightMath.IsEffectivelyFlyingForRecovery(scene.Flying, mountHud, dismountedOrLanded))
         {
             if (_flyingSince == 0) _flyingSince = frame.CapturedMs;
             if (frame.CapturedMs - _flyingSince < _options.FlightConfirmMs) return Pending;
@@ -141,6 +156,8 @@ public sealed partial class ChestHandoffController
             Locate(frame, scene, run, cancel);
             return Finish(run, true);
         }
+        if (scene.Flying && mountHud == false && _jump == 0)
+            run.Log.Add("dailyChests.recover", $"{_spec.ChestId} ignore_stale_flying_hud mnt=False");
         _flyingSince = 0;
         if (_jump == 3)
         {

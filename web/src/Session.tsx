@@ -119,11 +119,19 @@ export function SessionSwitch() {
   </>
 }
 
-export function SessionRestore({ clean, change }: { clean: boolean; change: (value: boolean) => void }) {
+export function SessionRestore({ clean, change, pads, changePads }: {
+  clean: boolean; change: (value: boolean) => void; pads: boolean; changePads: (value: boolean) => void
+}) {
   const { home, resources, starting } = useWorkspace()
   const active = useActive()
   const { check, setCheck } = useSessionCheck(!!home && !home.sessionChild)
   const [confirm, setConfirm] = useState(false)
+  const [padStatus, setPadStatus] = useState('ready.check')
+  async function checkPads() {
+    try { setPadStatus(await request('sessionPadStatus')) }
+    catch { setPadStatus('session.padFailed') }
+  }
+  useEffect(() => { void checkPads() }, [])
   const [busy, setBusy] = useState(false)
   const close = () => setConfirm(false)
   async function restore() {
@@ -142,6 +150,17 @@ export function SessionRestore({ clean, change }: { clean: boolean; change: (val
   return <section className="panel panel-section stack">
     <strong>{t('session.check')}</strong>
     <Switch label={t('session.clean')} help={t('session.cleanHelp')} checked={clean} onChange={change} />
+    <Switch label={t('session.padTitle')} help={t('session.padHelp')} checked={pads} onChange={changePads}
+      disabled={!!home?.sessionChild || busy || starting} />
+    <div className="h-stack">
+      <small>{t(padStatus)}</small>
+      <button className="button" disabled={busy} onClick={() => void checkPads()}>{t('ready.recheck')}</button>
+      {!home?.sessionChild && padStatus === 'session.padDriver' && <button className="button"
+        onClick={() => void request('sessionPadInstall').catch(report)}>{t('session.padInstall')}</button>}
+      {!home?.sessionChild && padStatus === 'session.padRecovery' && <button className="button" disabled={busy || starting}
+        onClick={() => { setBusy(true); void request('sessionPadRestore').then(checkPads).catch(report).finally(() => setBusy(false)) }}>
+        {t('session.padRestore')}</button>}
+    </div>
     <div className="h-stack">
       <button className="button" disabled={!check?.canRestore || active || starting || busy}
         onClick={() => setConfirm(true)}>{t('session.restore')}</button>
@@ -220,7 +239,7 @@ export function SessionWindow() {
   const bounds = useRef<ReturnType<typeof viewBounds> | undefined>(undefined)
   const [interactive, setInteractive] = useState(false)
   const [busy, setBusy] = useState(false)
-  const login = useRef(sessionLogin && snapshot?.state === 'idle' && !snapshot.hatchVisit && !starting)
+  const login = useRef(sessionLogin && snapshot?.state === 'idle' && !starting)
   const hidden = useRef(false)
 
   useLayoutEffect(() => {
@@ -310,15 +329,16 @@ export function SessionWindow() {
     <div className="session-actions">
       <span className="tag good">{t(interactive ? 'session.control' : 'session.readOnly')}</span>
       <SessionVolume />
-      <button className="button primary" disabled={busy || starting || interactive || !!snapshot?.hatchVisit} onClick={() => void act('take')}>{t('session.preview')}</button>
+      <button className="button primary" disabled={busy || starting || interactive} onClick={() => void act('take')}>{t('session.preview')}</button>
       <button className="button" disabled={busy || !interactive} onClick={() => void act('release')}>{t('session.hide')}</button>
       <button className="button" disabled={busy || snapshot?.state !== 'paused'} onClick={() => void act('resume')}>{t('session.resume')}</button>
-      <button className="button" disabled={busy || starting || !snapshot || snapshot.state === 'running' || snapshot.state === 'paused' || !!snapshot.hatchVisit} onClick={() => void act('launch')}>{t('session.launch')}</button>
+      <button className="button" disabled={busy || starting || !snapshot || snapshot.state === 'running' || snapshot.state === 'paused'} onClick={() => void act('launch')}>{t('session.launch')}</button>
     </div>
     <div className="session-stage"><div ref={slot} className="session-slot"
       style={{ width: `min(${scale}cqw, ${scale}cqh * 16 / 9)` }} /></div>
     <div className="session-scale"><label htmlFor="preview-scale">{t('session.scale')}</label>
       <input id="preview-scale" type="range" min={50} max={100} step={1} value={scale} disabled={busy}
+        style={{ '--fill': `${(scale - 50) * 2}%` } as React.CSSProperties}
         onChange={event => setScale(event.currentTarget.valueAsNumber)} />
       <output>{scale}%</output>
       <button type="button" className="button" disabled={busy || scale === 100}

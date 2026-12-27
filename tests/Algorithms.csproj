@@ -6,9 +6,11 @@
     <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightAltitude.cs" Link="FlightAltitude.cs"/>
     <Compile Include="../src/Windows/SessionCompatibility.cs" Link="SessionCompatibility.cs"/>
+    <Compile Include="../src/Windows/PadRules.cs" Link="PadRules.cs"/>
     <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
     <Compile Include="../src/Windows/ChildDialogRule.cs" Link="ChildDialogRule.cs"/>
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
+    <Compile Include="../src/Windows/Cloud/CloudInputBackoff.cs" Link="CloudInputBackoff.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PageRecovery.cs" Link="PageRecovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PinSurface.cs" Link="PinSurface.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
@@ -23,6 +25,7 @@
     <Compile Include="../src/Games/AzurPromilia/Base/Confirm.cs" Link="Base/Confirm.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
     <Compile Include="../src/Plugins/EggThief/EggTargets.cs" Link="Eggs/EggTargets.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/CodexCards.cs" Link="CodexCards.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/EggWords.cs" Link="Eggs/EggWords.cs"/>
     <Compile Include="../src/Plugins/EggThief/EggOrder.cs" Link="Eggs/EggOrder.cs"/>
     <Compile Include="../src/Plugins/EggThief/FineApproach.cs" Link="Eggs/FineApproach.cs"/>
@@ -40,6 +43,7 @@
     <Compile Include="../src/Plugins/Home/HomeBuildings.cs" Link="HomeBuildings.cs"/>
     <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
+    <Compile Include="../src/Plugins/Home/SeedSelection.cs" Link="SeedSelection.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
@@ -47,15 +51,25 @@
     <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
     <Compile Include="../src/Games/AzurPromilia/WikiMap.cs" Link="WikiMap.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolSurvey.cs" Link="PatrolSurvey.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/PatrolSpecialReview.cs" Link="PatrolSpecialReview.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolTrail.cs" Link="PatrolTrail.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BossDepartures.cs" Link="BossDepartures.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/HatchCard.cs" Link="HatchCard.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/InteractionRows.cs" Link="InteractionRows.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/OverlayRegion.cs" Link="OverlayRegion.cs"/>
+    <Compile Include="../src/Plugins/WorldLevel/LevelReading.cs" Link="LevelReading.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/MapCatalog.cs" Link="MapCatalog.cs"/>
+    <EmbeddedResource Include="../src/Games/AzurPromilia/mapCatalog.json" LogicalName="mapCatalog.json" />
     <Compile Include="../src/Games/AzurPromilia/Vision/OverlayStillness.cs" Link="OverlayStillness.cs"/>
     <Compile Include="../src/Games/AzurPromilia/OverlayEdge.cs" Link="OverlayEdge.cs"/>
+    <Compile Include="../src/Desktop/CalibrationCache.cs" Link="CalibrationCache.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TurnCalibration.cs" Link="TurnCalibration.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudDelay.cs" Link="CloudDelay.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudMotion.cs" Link="CloudMotion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudBraking.cs" Link="CloudBraking.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudDecisions.cs" Link="CloudDecisions.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CloudApproach.cs" Link="CloudApproach.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CameraBearing.cs" Link="CameraBearing.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/CameraQuality.cs" Link="CameraQuality.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MouseCourse.cs" Link="MouseCourse.cs"/>
