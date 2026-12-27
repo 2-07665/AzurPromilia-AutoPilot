@@ -539,61 +539,11 @@ internal sealed partial class Workbench
         return false;
     }
 
-    private static Mat ComputeGradientMagnitude(Mat bgr)
-    {
-        using var gray = new Mat();
-        Cv2.CvtColor(bgr, gray, ColorConversionCodes.BGR2GRAY);
-        using var gx = new Mat();
-        using var gy = new Mat();
-        Cv2.Sobel(gray, gx, MatType.CV_32F, 1, 0, ksize: 3);
-        Cv2.Sobel(gray, gy, MatType.CV_32F, 0, 1, ksize: 3);
-        using var mag = new Mat();
-        Cv2.Magnitude(gx, gy, mag);
-        var out8 = new Mat();
-        mag.ConvertTo(out8, MatType.CV_8U);
-        return out8;
-    }
-
-    private static (Pixel Pos, double Score)? FindCharacterInGrid(Frame frame, Mat? tpl, bool useContour, double threshold)
-    {
-        if (tpl == null || tpl.Empty()) return null;
-        using var bgr = FrameToBgr(frame);
-        int h = bgr.Rows, w = bgr.Cols;
-        int rx = Math.Clamp((int)(w * 0.03), 0, w - 1);
-        int ry = Math.Clamp((int)(h * 0.19), 0, h - 1);
-        int rw = Math.Clamp((int)(w * 0.40), 1, w - rx);
-        int rh = Math.Clamp((int)(h * 0.66), 1, h - ry);
-        using var roiBgr = new Mat(bgr, new Rect(rx, ry, rw, rh));
-
-        using var hay = useContour ? ComputeGradientMagnitude(roiBgr) : roiBgr.Clone();
-        using var tBase = useContour ? ComputeGradientMagnitude(tpl) : tpl.Clone();
-
-        double bestScore = 0;
-        Pixel? bestPos = null;
-        foreach (double s in new[] { 0.55, 0.65, 0.72, 0.78, 0.85, 0.92, 1.0, 1.1, 1.22 })
-        {
-            int tw = Math.Max(16, (int)(tBase.Cols * s));
-            int th = Math.Max(16, (int)(tBase.Rows * s));
-            if (tw >= hay.Cols || th >= hay.Rows) continue;
-            using var scaled = new Mat();
-            Cv2.Resize(tBase, scaled, new OpenCvSharp.Size(tw, th), 0, 0, InterpolationFlags.Area);
-            using var res = new Mat();
-            Cv2.MatchTemplate(hay, scaled, res, TemplateMatchModes.CCoeffNormed);
-            Cv2.MinMaxLoc(res, out _, out double mv, out _, out OpenCvSharp.Point ml);
-            if (mv > bestScore)
-            {
-                bestScore = mv;
-                bestPos = new Pixel(rx + ml.X + tw / 2, ry + ml.Y + th / 2);
-            }
-        }
-        return bestScore >= threshold && bestPos.HasValue ? (bestPos.Value, bestScore) : null;
-    }
-
     private static async Task<bool> IsLeftPickerOpenAsync(
         Frame frame, ReadText ocr, string locale, CancellationToken cancel)
     {
         int w = frame.Width, h = frame.Height;
-        var hdr = await ocr(frame, new PixelRect((int)(w * 0.02), (int)(h * 0.13), (int)(w * 0.40), (int)(h * 0.11)), locale, cancel).ConfigureAwait(false);
+        var hdr = await ocr(frame, new PixelRect((int)(w * 0.02), (int)(h * 0.10), (int)(w * 0.40), (int)(h * 0.13)), locale, cancel).ConfigureAwait(false);
         string txt = string.Concat(hdr.Select(t => CompactText(t.Text)));
         return txt.Contains(Program.Text("codex.term133"), StringComparison.Ordinal) || txt.Contains(Program.Text("codex.term134"), StringComparison.Ordinal);
     }

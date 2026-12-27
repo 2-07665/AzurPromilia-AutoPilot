@@ -285,12 +285,13 @@ internal sealed partial class Workbench
         return null;
     }
 
-    private static ReadText CodexReader(GameVision vision, string locale)
+    private static ReadText CodexReader(GameVision vision, string locale, bool cards = false)
     {
-        if (locale != "zh-TW") return vision.ReadHudText;
+        ReadText read = cards ? CodexPicker.CardReader(vision) : vision.ReadHudText;
+        if (locale != "zh-TW") return read;
         return async (frame, area, language, token) =>
         {
-            var hits = await vision.ReadHudText(frame, area, language, token).ConfigureAwait(false);
+            var hits = await read(frame, area, language, token).ConfigureAwait(false);
             return hits.Select(hit => hit with { Text = ChineseText.Simplify(hit.Text) }).ToArray();
         };
     }
@@ -404,6 +405,8 @@ internal sealed partial class Workbench
             using var vision = new GameVision(Path.Combine(BundledGameContent, "visual"), locale,
                 GameDevice.ReadTextAsync, _library.ModelsPath, ocrEngine: engine);
             var ocr = CodexReader(vision, locale);
+            var cardOcr = CodexReader(vision, locale, cards: true);
+            _log.Add("codex.scanLog", $"start={readySt.Width}x{readySt.Height} ocr={engine} cards=local-first");
 
             using var starTpl = LoadTemplateMat(Path.Combine(CodexContentDir, "templates", "star_codex_btn.png"));
             using var headerTpl = LoadTemplateMat(Path.Combine(CodexContentDir, "templates", "codex_header.png"));
@@ -418,6 +421,7 @@ internal sealed partial class Workbench
             int pageSize = CodexGridCols.Length * CodexGridRows.Length;
             int maxPages = (LoadCodexCatalog().Count + pageSize - 1) / pageSize;
             var scannedIdsThisRun = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unread = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Mat? prevPageCardsThumb = null;
             try
             {
@@ -466,24 +470,22 @@ internal sealed partial class Workbench
                 if (slots.Count > 0)
                 {
                     var (_, _, cx, cy, isGold) = slots[stalled % slots.Count];
-                    string? slotId = await ReadSlotIdFromGridAsync(gridFrame, cx, cy, ocr, locale, cancel).ConfigureAwait(false);
+                    string? slotId = await ReadSlotIdFromGridAsync(gridFrame, cx, cy, cardOcr, locale, cancel).ConfigureAwait(false);
                     await ReadCodexCardAsync(runId, dev, new Pixel(cx, cy), slotId, isGold, false, scannedIdsThisRun,
-                        ocr, locale, cancel).ConfigureAwait(false);
-                    int resume = await ScanCodexPickerAsync(runId, dev, cards, next, scannedIdsThisRun, ocr, locale, cancel)
+                        cardOcr, locale, cancel).ConfigureAwait(false);
+                    int resume = await ScanCodexPickerAsync(runId, dev, cards, next, scannedIdsThisRun, unread, cardOcr, locale, cancel)
                         .ConfigureAwait(false);
                     stalled = resume == next ? stalled + 1 : 0;
                     next = resume;
                     if (!await ReturnToGridConfirmedAsync(runId, dev, headerTpl, ocr, locale, backTpl, cancel).ConfigureAwait(false))
                     {
+                        _log.Add("codex.scanLog", $"returnToGrid=false index={next}/{cards.Count} updated={scannedIdsThisRun.Count}");
                         CodexLog(Program.Text("codex.message21"));
-                        return;
+                        if (next >= cards.Count) return;
+                        break;
                     }
                     if (next >= cards.Count) break;
-                    if (stalled >= 3)
-                    {
-                        CodexLog(string.Format(Program.Text("codex.stripIncomplete"), cards[next], scannedIdsThisRun.Count));
-                        return;
-                    }
+                    if (stalled >= 3) break;
                     CodexLog(string.Format(Program.Text("codex.pickerFallback"), cards[next]));
                     // Leaving a detail may move the original grid to a different page.
                     prevPageCardsThumb?.Dispose();
@@ -541,6 +543,19 @@ internal sealed partial class Workbench
                 prevPageCardsThumb?.Dispose();
             }
 
+            unread.ExceptWith(scannedIdsThisRun);
+            string pending = next < cards.Count ? cards[next] : "-";
+            _log.Add("codex.scanLog", $"next={pending} updated={scannedIdsThisRun.Count} unread={string.Join(",", unread)}");
+            if (next < cards.Count)
+            {
+                CodexLog(string.Format(Program.Text("codex.stripIncomplete"), cards[next], scannedIdsThisRun.Count));
+                return;
+            }
+            if (unread.Count > 0)
+            {
+                CodexLog(string.Format(Program.Text("codex.scanGaps"), scannedIdsThisRun.Count, string.Join(", ", unread)));
+                return;
+            }
             var finalState = CodexState();
             int reached = finalState.Entries.Count(e => e.Reached);
             int unreached = finalState.Entries.Count - reached;
@@ -553,6 +568,7 @@ internal sealed partial class Workbench
         }
         catch (Exception ex)
         {
+            _log.Add("codex.scanLog", $"error={ex.GetType().Name} at={ex.TargetSite?.Name}");
             CodexLog(string.Format(Program.Text("codex.message27"), ex.Message));
         }
         finally
