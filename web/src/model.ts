@@ -151,6 +151,7 @@ export type Settings = {
   miniPixelsPerMeter: number
   moveMetersPerSecond: number
   showPreview: boolean
+  maskUid: boolean
   autoElevate: boolean
   excludeFirstCore: boolean
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'

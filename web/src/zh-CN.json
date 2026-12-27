@@ -1603,6 +1603,8 @@
   "settings.capture": "优先采集通道",
   "settings.captureHelp": "通道断流时尝试其他可用方式。",
   "settings.showPreview": "显示画面预览",
+  "settings.maskUid": "遮挡 UID",
+  "settings.maskUidHelp": "遮挡前台游戏窗口左下方的 UID，同时处理预览和新保存的截图。日服单独保存设置。",
   "settings.previewHelp": "在地图和诊断页显示最近一次可信画面。",
   "settings.autoElevate": "以管理员权限运行工作台（子会话功能需要管理员权限）",
   "settings.elevateHelp": "保存后下次启动工作台时生效。即使游戏尚未启动，也会请求管理员权限。取消授权后仍可使用普通模式。",

@@ -10,6 +10,15 @@ public static class OverlayWindow
     public static PixelRect? Bounds(long id) => id != 0 && WindowTarget.TryMeasure((nint)id, out var c) &&
         c.Foreground && c.Width > 0 && c.Height > 0 ? new(c.X, c.Y, c.Width, c.Height) : null;
 
+    public static long ForegroundTarget(DeviceOptions target)
+    {
+        var foreground = WindowTarget.GetForegroundWindow();
+        if (foreground == 0 || target.WindowId != 0 && target.WindowId != foreground) return 0;
+        string process = WindowTarget.NormalizeProcessName(target.ProcessName);
+        if (process.Length == 0 && target.WindowId == 0) return 0;
+        return WindowTarget.MatchesProcess(foreground, process) ? foreground : 0;
+    }
+
     public static GameDisplaySize? IdleClientSize(DeviceOptions target)
     {
         using var dpi = new WindowTarget.PhysicalPixels();
@@ -29,11 +38,11 @@ public static class OverlayWindow
         return client.Width == 1920 && client.Height == 1080 && (style & caption) == caption;
     }
 
-    public static bool Prepare(nint window)
+    public static bool Prepare(nint window, bool excludeFromCapture = true)
     {
         const int extended = -20;
         SetWindowLongPtrW(window, extended, GetWindowLongPtrW(window, extended) | 0x08000000 | 0x80);
-        return SetWindowDisplayAffinity(window, 0x11);
+        return !excludeFromCapture || SetWindowDisplayAffinity(window, 0x11);
     }
 
     public static void Place(nint window, PixelRect area, bool through)
