@@ -299,6 +299,7 @@ public sealed partial class GameSession
             TurnForRescan();
             return true;
         }
+        Farming.Searched();
         _probeAfter = _lookAt + 1020;
         // Turn once per fully missed probe and let the view settle.
         if (FullSearch && stationarySearch != null && !Patrolling && !InStationBattle && _station.Station.TurnsWhileWaiting())
@@ -326,6 +327,8 @@ public sealed partial class GameSession
         {
             _lastWatch = frame.Sequence;
             var pins = _watch.Observe(frame, mini, specialOnly: true);
+            if (mini.Width > 1 && mini.Height > 1 && mini.Intersect(frame.Content) == mini && IsCurrent(frame))
+                Farming.Scanned();
             IconHit? pin = pins.Length == 0 ? null : pins.MaxBy(h => h.Score);
             if (FarmView.Watch(pin, frame.CapturedMs) is { Detected: true } hit)
             {
@@ -347,7 +350,7 @@ public sealed partial class GameSession
                 }
                 catch (Exception ex) when (ex is OpenCvSharp.OpenCVException or ArgumentException or IOException)
                 { run.Log.Add("discovery.failed", ex.GetType().Name); }
-                Scanner?.Encounter(frame, mini, special, position, run);
+                if (Scanner != null) Farming.Found(Scanner.Encounter(frame, mini, special, position, run));
                 return true;
             }
         }

@@ -26,13 +26,14 @@ const none: KiboSite[] = []
 const emptyVisits: ReadonlySet<string> = new Set()
 
 function useSiteVisits(mapId?: string) {
-  const { japanese } = useWorkspace()
+  const { japanese, page } = useWorkspace()
+  const choosingArchive = page === 'archive'
   const retention = useRetentionRevision()
   const plugin = useRunningPlugin()
   const running = useRunningMap() === mapId && ['patrol', 'farm', 'farm_shiny', 'explore'].includes(plugin)
-  const [saved, setSaved] = useState<{ mapId: string; japanese: boolean; ids: Set<string> }>()
+  const [saved, setSaved] = useState<{ mapId: string; japanese: boolean; visited: Set<string>; observed: Set<string> }>()
   useEffect(() => {
-    if (!desktop || !mapId) return
+    if (!desktop || !mapId || choosingArchive) return
     let live = true, reading = false, timer = 0
     async function refresh() {
       if (!live || reading || !mapId || document.hidden) return
@@ -40,10 +41,12 @@ function useSiteVisits(mapId?: string) {
       const day = scanStart()
       let delay = running ? 2000 : Infinity
       try {
-        const ids = await request('visitedSites', { mapId })
+        const [ids, scans] = await Promise.all([request('visitedSites', { mapId }), request('observedSites', { mapId })])
         if (!live) return
         setSaved(old => old?.mapId === mapId && old.japanese === japanese &&
-          old.ids.size === ids.length && ids.every(id => old.ids.has(id)) ? old : { mapId, japanese, ids: new Set(ids) })
+          old.visited.size === ids.length && ids.every(id => old.visited.has(id)) &&
+          old.observed.size === scans.length && scans.every(id => old.observed.has(id))
+          ? old : { mapId, japanese, visited: new Set(ids), observed: new Set(scans) })
       } catch { delay = 5000 }
       finally { reading = false }
       if (live && !document.hidden) timer = window.setTimeout(refresh, Math.max(50, Math.min(delay, day + 86400050 - Date.now())))
@@ -56,12 +59,12 @@ function useSiteVisits(mapId?: string) {
     timer = window.setTimeout(refresh, running ? 0 : 200)
     document.addEventListener('visibilitychange', resume)
     return () => { live = false; window.clearTimeout(timer); document.removeEventListener('visibilitychange', resume) }
-  }, [mapId, japanese, running, retention])
-  return saved?.mapId === mapId && saved?.japanese === japanese ? saved.ids : emptyVisits
+  }, [mapId, japanese, running, retention, choosingArchive])
+  return saved?.mapId === mapId && saved?.japanese === japanese ? saved : { visited: emptyVisits, observed: emptyVisits }
 }
 
 export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
-  const visited = useSiteVisits(mapId)
+  const { visited, observed } = useSiteVisits(mapId)
   const terrain = useRelief()
   const relief = field ?? terrain
   const [catalog, setCatalog] = useState<KiboCatalog>()
@@ -91,7 +94,7 @@ export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
     return [...byId.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity)
       || a.name.localeCompare(b.name, 'zh-CN'))
   }, [sites])
-  return { sites, visited, species, failure, ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
+  return { sites, visited, observed, species, failure, ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
 }
 
 export function useCatalog(data: ReturnType<typeof useKibo>, settings: Layers, page: string) {
@@ -182,13 +185,13 @@ export function TeleportSites({ map, events, selected }: { map: LeafletMap; even
   const relief = useRelief()
   const data = useMemo(() => ({
     visible: relief?.starts.filter(isTeleport).map(site => ({ ...site, tier: relief.tiers[site.id] })) ?? none,
-    chosen: new Set<string>(), visited: emptyVisits,
+    chosen: new Set<string>(), visited: emptyVisits, observed: emptyVisits,
   }), [relief])
   return <KiboSites map={map} data={data} events={events} selected={selected} pane={mapPanes.features}/>
 }
 
 export function KiboSites({ map, data, events, selected, passive = false, pane = 'markerPane' }: {
-  map: LeafletMap; data: Pick<CatalogState, 'visible' | 'chosen' | 'visited'>; events: PointEvents; selected?: string; passive?: boolean; pane?: string
+  map: LeafletMap; data: Pick<CatalogState, 'visible' | 'chosen' | 'visited' | 'observed'>; events: PointEvents; selected?: string; passive?: boolean; pane?: string
 }) {
   const group = useGroup(map)
   const action = useRef(events)
@@ -209,8 +212,11 @@ export function KiboSites({ map, data, events, selected, passive = false, pane =
     return () => { nodes.current.clear(); group.clearLayers() }
   }, [group, data.visible, data.chosen, passive, pane])
   useEffect(() => {
-    for (const [id, node] of nodes.current) node.classList.toggle('visited', data.visited.has(id))
-  }, [group, data.visible, data.chosen, passive, pane, data.visited])
+    for (const [id, node] of nodes.current) {
+      node.classList.toggle('visited', data.visited.has(id))
+      node.classList.toggle('observed', data.observed.has(id))
+    }
+  }, [group, data.visible, data.chosen, passive, pane, data.visited, data.observed])
   useEffect(() => {
     const node = selected ? nodes.current.get(selected) : undefined
     node?.classList.add('picked-site')

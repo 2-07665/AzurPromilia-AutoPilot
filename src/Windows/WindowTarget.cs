@@ -85,16 +85,17 @@ internal static class WindowTarget
         return process.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? process[..^4] : process;
     }
 
+    internal static bool MatchesProcess(nint window, string process) =>
+        GetWindowThreadProcessId(window, out uint pid) != 0 && pid != Environment.ProcessId &&
+        (process.Length == 0 || string.Equals(ProcessName(pid), process, StringComparison.OrdinalIgnoreCase));
+
     public static nint Find(DeviceOptions options)
     {
         string process = NormalizeProcessName(options.ProcessName);
         nint requested = (nint)options.WindowId;
         if (requested != 0)
         {
-            if (GetWindowThreadProcessId(requested, out uint pid) != 0 && pid != Environment.ProcessId &&
-                IsWindowVisible(requested) &&
-                (process.Length == 0 || string.Equals(ProcessName(pid), process, StringComparison.OrdinalIgnoreCase)))
-                return requested;
+            if (IsWindowVisible(requested) && MatchesProcess(requested, process)) return requested;
         }
         if (process.Length == 0) return 0;
         return (nint)(List()

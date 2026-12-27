@@ -217,7 +217,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
     void deleting.run(async () => {
       const plan = await request('previewStorage', { scope: 'allPatrol', days: 0 })
       const history = plan.history
-      if (!history || !(history.batches + history.runs + history.discoveries)) return notify(t('storage.empty'))
+      if (!history || !(history.batches + history.runs + history.discoveries + history.archiveRows)) return notify(t('storage.empty'))
       setConfirmClear(false)
       setClearPlan(plan)
     })
@@ -439,6 +439,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
       </>}>
       <p>{t('find.clearCounts', { runs: clearPlan.history.runs, discoveries: clearPlan.history.discoveries,
         samples: clearPlan.history.samples })}</p>
+      {clearPlan.history.archiveRows > 0 && <p className="warning">{t('archive.purge', { n: clearPlan.history.archiveRows })}</p>}
       <p className={confirmClear ? 'warning' : undefined}>{t(confirmClear ? 'find.clearWarning' : 'find.clearScope')}</p>
     </Dialog>}
     {position && <MarkDialog position={position} close={() => setPosition(undefined)} mapId={atlas.id} />}

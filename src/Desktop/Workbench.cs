@@ -1,4 +1,5 @@
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.Patrol;
@@ -169,6 +170,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
         }
         _savedIndex = _homeSchedule.Index = ReadHomeIndex(IndexFile);
+        UidMask.Enabled = _settings.MaskUid;
         RestoreVisits(_savedIndex);
         _calibration = LoadCalibration(_settings);
         _library = OpenLibrary(_settings.GameLocale);
@@ -265,22 +267,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             return (rows.FirstOrDefault(r => r.AttemptId == runId && (markedAt == null || r.Time <= markedAt)),
                 _unsavedEggs.Contains(file));
         }
-    }
-
-    private volatile GameDisplaySize? _idleSize;
-    private long _nextSizeCheck;
-
-    private void MeasureIdleClient()
-    {
-        if (_cloud != null || _local.Status.State != "device.idle")
-        {
-            _idleSize = null;
-            _nextSizeCheck = 0;
-            return;
-        }
-        if (Environment.TickCount64 < _nextSizeCheck) return;
-        _nextSizeCheck = Environment.TickCount64 + 3000;
-        _idleSize = OverlayWindow.IdleClientSize(_settings.Device);
     }
 
     private void UnbindIdle()
@@ -546,7 +532,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _engine.RefreshControls();
                 return;
             }
-            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode, KiboCatalog(assets.Atlas.Id));
             _exploration = activity;
             if (_cloud is null) _device.Configure(settings.Device);
             _deviceBound = true;
@@ -789,6 +775,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _calibration = LoadCalibration(next);
             }
             _settings = next;
+            UidMask.Enabled = next.MaskUid;
             if (_calibration.Turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
         }
         if (retentionChanged) ExpirePatrolHistory();

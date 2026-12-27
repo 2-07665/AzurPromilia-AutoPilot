@@ -26,7 +26,7 @@ function EggMap({ atlas, data, current, focus, hovered, toggle, showRecord, jump
 }) {
   const view = useTaskMap(atlas, 'egg')
   const { map, box, prefs: { layers } } = view
-  const { sites, visited } = useKibo(layers.eggSites ? atlas?.id : undefined)
+  const { sites, visited, observed } = useKibo(layers.eggSites ? atlas?.id : undefined)
   const reveal = layers.nests ? '' : focus
   const markers = useMemo(() => eggMarkers(data, layers.nests, layers.taken, reveal), [data, layers.nests, layers.taken, reveal])
   const fixed = useMemo(() => ({
@@ -84,7 +84,7 @@ function EggMap({ atlas, data, current, focus, hovered, toggle, showRecord, jump
   }, [map, data, focus, current, toggle, showRecord, markers])
   return <div className="canvas">
     <div ref={box} className="map-surface" aria-label={t('map.title')} />
-    {map && layers.eggSites && <KiboSites map={map} data={{ ...fixed, visited }} events={view.events} pane={mapPanes.features}
+    {map && layers.eggSites && <KiboSites map={map} data={{ ...fixed, visited, observed }} events={view.events} pane={mapPanes.features}
       selected={pinned?.kind === 'egg' && !view.menu ? String(pinned.id) : undefined}/>}
     <TaskMapControls view={view} changeMap={changeMap} mapLocked={running} points={points} visited={visited}
       request={jump?.mapId === atlas?.id ? jump?.points : undefined}/>

@@ -513,7 +513,8 @@ public sealed partial class Engine : IAsyncDisposable
                                         _label = attempt.RouteName;
                                         _count = attempt.GoalCount;
                                     }
-                                    await _journal.WriteAttemptAsync(attempt, slot, cancel: lifetime).ConfigureAwait(false);
+                                    await _journal.WriteAttemptAsync(attempt, slot, cancel: lifetime,
+                                        archiveVersion: job.Plan?.ArchiveVersion).ConfigureAwait(false);
                                 }
                                 try
                                 {
@@ -555,7 +556,8 @@ public sealed partial class Engine : IAsyncDisposable
                             var entry = ModuleLog.FromRun(attempt, job, slot, flow, began, DateTimeOffset.UtcNow,
                                 run.Submitted, run.Summary, [.. run.Warnings]);
                             var timing = slot.SampleKey(job, ok, run.WasPaused, attempt.GoalIndex, attempt.GoalCount);
-                            await _journal.WriteAttemptAsync(attempt, slot, entry, timing).ConfigureAwait(false);
+                            await _journal.WriteAttemptAsync(attempt, slot, entry, timing, archiveVersion: job.Plan?.ArchiveVersion,
+                                observations: run.ObservationSnapshot(true)).ConfigureAwait(false);
                             report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");
                             string context = $"{run.LogContext} goal={attempt.GoalIndex}/{attempt.GoalCount} actions={attempt.CompletedActions}";
                             _log.Add(result, attempt.Reason.Length == 0 ? context : $"{context} reason={attempt.Reason}",
