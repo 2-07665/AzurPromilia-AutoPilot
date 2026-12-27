@@ -99,6 +99,12 @@ internal static partial class Program
         Check(summary.Total is { Clears: 6, ClearsPerHour: 12, BossKills: 2, BossPerHour: 4, Searches: 8, Dry: 8 } &&
             summary.Timeline.Items.Count(e => e.Result == "unverified") == 1,
             "half hour of farm activity counts only receipted kills, separately from clear rounds");
+        farm.Activities.Add(kill with { Sequence = 39, Mode = "s", Result = "unverified",
+            Searched = false, Ended = start.AddMinutes(9) });
+        var pending = Stats(filter);
+        Check(pending.Total == summary.Total &&
+            pending.Timeline.Items.Any(e => e is { Mode: "s", Result: "unverified", CooldownMs: 0, Interval: null }),
+            "an unconfirmed boss remains visible without adding a search, clear, kill or cooldown");
         var site = summary.Stations.Single(g => g.Position != null);
         Check(Stats(filter with { FarmGroup = site.Key }).Total is { Clears: 6, ActiveMs: 360000, BossKills: 0 } &&
             site.Totals.ClearsPerHour == 60, "station time excludes transit and other sites");

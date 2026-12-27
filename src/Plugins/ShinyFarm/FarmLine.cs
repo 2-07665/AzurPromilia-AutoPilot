@@ -169,6 +169,11 @@ internal sealed class FarmLine : IActivity
                 run.Stage(run.Live with { Status = "farmShiny.findReturn", Target = start.Position }, _route.Name);
                 return StepResult.Continue;
             case FarmStep.Done:
+                if (_mixed is { UnverifiedBosses: > 0 })
+                {
+                    run.Fail("farm.bossUnconfirmed", $"boss={_mixed.UnverifiedBosses} skipped={_mixed.Skipped}");
+                    return StepResult.Partial;
+                }
                 if (_mixed is { Skipped: > 0 })
                 {
                     run.Fail("nav.gap", $"skipped={_mixed.Skipped}");

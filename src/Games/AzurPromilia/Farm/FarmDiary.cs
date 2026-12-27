@@ -86,6 +86,13 @@ public sealed class FarmDiary
         Finish("boss", _scan, time, subject, cooldownMs);
     }
 
+    public void UnverifiedBoss(Waypoint point, string subject, string mode)
+    {
+        // Close the visit before route advancement can settle it as an empty search.
+        Enter(point, mode, subject);
+        Finish("unverified", false, DateTimeOffset.Now, null, 0);
+    }
+
     public void Found(string evidence)
     {
         if (_run == null || _line == null || _lastHit == evidence) return;

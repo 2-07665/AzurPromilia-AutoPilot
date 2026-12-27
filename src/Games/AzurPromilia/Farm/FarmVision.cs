@@ -62,7 +62,8 @@ internal sealed class FarmVision : IDisposable
         return (enabled & RingAction.Strip) != 0 && _strip.Observe(_frame, frame.CapturedMs)
             ? RingColor.Strip : RingColor.None;
     }
-    public bool Combo => _frame != null && ComboLabel.Visible(_frame, _templates);
+    private bool? _combo;
+    public bool Combo => _frame != null && (_combo ??= ComboLabel.Visible(_frame, _templates));
     public void ForgetSliver() => _sliver.Reset();
     private Target[] Bars(Mat image) => _bars ??= EnemyBars.Detect(image, _sliver.Pending(_capturedMs) ? _tracks : null);
     private long _capturedMs;
@@ -165,6 +166,7 @@ internal sealed class FarmVision : IDisposable
         _prepared = (frame.CaptureId, frame.Sequence);
         _capturedMs = frame.CapturedMs;
         _readStar = _checkedTemplate = false;
+        _combo = null;
         _bars = null;
         _tracks.Clear();
         _frame = null;

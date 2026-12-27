@@ -25,6 +25,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private bool _started, _landing;
     private bool _returningToStart;
     private int _retriedIndex = -1;
+    public int UnverifiedBosses { get; private set; }
     public int Skipped { get; private set; }
     private bool _hadReady;
     private long? _refreshAt;
@@ -64,14 +65,19 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
 
     private bool RecordBoss(RunContext run)
     {
-        if (_boss == null || engine.BossFinish is not { } fix) return false;
+        if (_boss == null) return false;
+        if (!engine.BossUnconfirmed && engine.BossFinish == null) return false;
         var point = route.Points[Reached];
-        if (!cooldowns.AtBoss(point, _boss, fix.Hit) || !cooldowns.AtBoss(point, _boss, fix.End))
-        {
-            run.Stage("farm.bossPending");
-            return false;
-        }
         string subject = FarmStation.BossSubject(route.MapId, _boss.Id);
+        if (engine.BossFinish is not { } fix ||
+            !cooldowns.AtBoss(point, _boss, fix.Hit) || !cooldowns.AtBoss(point, _boss, fix.End))
+        {
+            UnverifiedBosses++;
+            _refreshAt = null;
+            game.Farming.UnverifiedBoss(point, subject, "s");
+            if (!engine.BossUnconfirmed) run.Stage("farm.bossUnconfirmed", $"#{Reached + 1} position");
+            return true;
+        }
         if (run.CompletedHere(run.Live.GoalIndex, subject) >= point.Station!.BossCampKills) return true;
         var time = DateTimeOffset.Now;
         int today = run.CompleteAction(run.Live.GoalIndex, subject, time);
@@ -155,7 +161,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (scene is not { Page: "ap.world", Overlay: null, Mounted: false, Transition: false } ||
                 scene.MiniMap == null || !game.IsCurrent(frame)) return FarmStep.Running;
             bool seen = game.SpawnVisible(frame);
-            if (!seen && !scene.InCombat)
+            if (!seen && !game.OtherCombat(frame, scene))
             {
                 if (now >= _bossDue) run.Status("farm.probe");
                 if (now < _bossDue + 10000)
@@ -172,7 +178,8 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 _bossDue = 0;
                 return FinishCommand(frame, run, cancel);
             }
-            run.Stage("farm.respawned", _boss.Label);
+            // An unrelated fight also needs attention, but proves no respawn.
+            if (seen) run.Stage("farm.respawned", _boss.Label);
             _bossDue = 0;
         }
         if (!_started)
@@ -319,6 +326,12 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (result == StepResult.Continue && !game.WatchingStation && _sweep?.Returning != true) _refreshAt = null;
             else if (clear is long at) _refreshAt = cooldowns.FirstInWindow(_refreshAt, at);
             if (result == StepResult.Continue) return FarmStep.Running;
+            if (result == StepResult.Partial && game.BossUnconfirmed)
+            {
+                UnverifiedBosses++;
+                _refreshAt = null;
+                result = StepResult.Done;
+            }
             _normal.Dispose();
             _normal = null;
             _sweep = null;

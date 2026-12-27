@@ -11,13 +11,14 @@ public sealed partial class FarmEngine
     private bool _walkingEntry;
     private PatrolRotation? _arrivalRotation;
     private long _scannedAt = -1;
-    private bool _bossPoint, _bossEngaged, _bossPanel;
+    private bool _bossPoint, _bossEngaged, _checkingBoss, _lockedBoss;
+    public bool BossUnconfirmed { get; private set; }
     private BossReading? _bossBar;
-    private ShinyBossEvidence _bossEvidence;
+    private readonly BossEncounter _bossEvidence = new();
     private WorldPoint _bossHit;
     private WorldPoint? _bossSite;
     private int _returnTurns, _returnSteps;
-    private long _returnAfter;
+    private long _returnAfter, _lostStarAt, _relockBossAt;
     public (WorldPoint Hit, WorldPoint End)? BossFinish { get; private set; }
 
     // The line has already reached this point with the patrol controller. No origin,
@@ -32,7 +33,9 @@ public sealed partial class FarmEngine
         _returnTurns = _returnSteps = 0;
         _returnAfter = 0;
         _bossEngaged = false;
-        _bossEvidence = default;
+        _lostStarAt = _relockBossAt = 0;
+        _bossEvidence.Reset();
+        _checkingBoss = _lockedBoss = BossUnconfirmed = false;
         BossFinish = null;
         _mode = Mode.Land;
         _landNext = fight ? Next.FightHere : Next.Line;
@@ -86,29 +89,89 @@ public sealed partial class FarmEngine
         return true;
     }
 
-    private bool ObserveBoss(Frame frame, BossReading? hp)
+    private void ObserveBoss(Frame frame, RunContext run)
     {
-        bool current = _game.IsCurrent(frame);
-        if (_bar is { FixedBar: false } || !current)
+        _lockedBoss = false;
+        long at = frame.CapturedMs;
+        if (_bar is { FixedBar: false } || !_game.IsCurrent(frame))
         {
-            _bossEvidence.BreakObservation(current ? hp : null);
-            return false;
+            // A transient extra contour can be an effect on the fixed strip.
+            // Do not accept a mob's lock or combo. A lasting conflict expires the contact.
+            _bossEvidence.Hide(at, false);
+            _checkingBoss = false;
+            return;
         }
-        if (hp is { } reading)
+        if (_bossBar is { } reading)
         {
-            // A thin final strip can lose the generic combat contour. Keep the
-            // native lock across the preceding bar so that continuation works.
-            bool locked = _game.ConfirmFarmLock(frame);
-            _bossEngaged |= (reading.Ratio > 0 || _bossPanel) && (_inCombat || locked);
-            bool opening = _fight != Stage.Loop || frame.CapturedMs - _fightStartedAt <= BossOpening.WindowMs;
-            _bossEvidence.Read(frame.CapturedMs, reading.Dots, reading.Ratio, _inCombat, locked, _combo,
-                _bossPanel, opening);
-            if (locked && _bossEvidence.Watching) _bossHit = _here;
-            return locked && (reading.Ratio > 0 || _bossPanel);
+            if (_checkingBoss)
+            {
+                run.Log.Add("farm.bossResumed", $"S hp={reading.Ratio:P1}");
+                run.Status("farmShiny.fight");
+            }
+            _checkingBoss = false;
+            _lockedBoss = _game.ConfirmFarmLock(frame);
+            _bossEngaged |= _inCombat || _lockedBoss;
+            bool opening = _fight != Stage.Loop || at - _fightStartedAt <= BossOpening.WindowMs;
+            if (_bossEvidence.Read(at, reading, _inCombat, _lockedBoss, _combo, opening))
+                run.Log.Add("farm.bossShift");
+            if (_lockedBoss)
+            {
+                _bossHit = _here;
+                _lostStarAt = 0;
+            }
+            else if (_lostStarAt == 0) _lostStarAt = at;
+            return;
         }
-        _bossEvidence.Missing(frame.CapturedMs, _inCombat,
-            _bossEvidence.Watching && _game.ConfirmFarmLock(frame), _combo);
-        return false;
+        _lostStarAt = 0;
+        if (!_bossEvidence.Watching) return;
+        if (at - _lastRAt <= 4500)
+        {
+            _bossEvidence.Hide(at, true);
+            return;
+        }
+        var marks = _game.BossMarks(frame);
+        if (_bossEvidence.Reviewing && at >= _bossEvidence.Deadline)
+            run.Log.Add("farm.bossPending", $"S {_bossEvidence.Describe()}");
+        _bossEvidence.Missing(at, _inCombat, marks?.Locked == true, marks?.Combo == true, marks.HasValue);
+    }
+
+    // A review belongs to the last fight. A fresh target search has its own
+    // limit and must never cancel a review just because that limit has passed.
+    private FarmStep? ReviewBoss(Frame frame, RunContext run, long now)
+    {
+        if (!_bossEvidence.Pending)
+        {
+            _checkingBoss = false;
+            return null;
+        }
+        if (!_checkingBoss)
+        {
+            _checkingBoss = true;
+            run.Release();
+            _keys.Forget();
+            run.Status("farm.checkBoss");
+            _search.Start();
+        }
+        if (!_bossEvidence.CanSearch)
+        {
+            _search.Start();
+            return FarmStep.Running;
+        }
+        if (!_game.IsCurrent(frame) || now >= _bossEvidence.Deadline) return FarmStep.Running;
+        var action = _search.Observe(frame.CapturedMs, false, false, false);
+        if (action == LockAction.Probe)
+        {
+            run.Send(new(InputKind.Press, "middle", 55));
+            _bossEvidence.Probe(run.NowMs);
+            run.Log.Add("farmShiny.residualProbe", _search.Attempts.ToString());
+        }
+        if (action != LockAction.Leave || _search.Attempts != 3 ||
+            !_bossEvidence.Ready(frame.CapturedMs) || !_game.ClearView(frame)) return FarmStep.Running;
+        BossFinish = (_bossHit, _here);
+        run.Log.Add(_bossEvidence.Burst ? "farm.bossBurst" : "farm.bossVerified", $"S {_bossEvidence.Describe()}");
+        _clearedRounds++;
+        _game.Defense.Report(run);
+        return SpotDone(run, now);
     }
 
     private FarmStep _afterUnlock;
