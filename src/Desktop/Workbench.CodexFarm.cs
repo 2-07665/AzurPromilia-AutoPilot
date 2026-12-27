@@ -52,6 +52,13 @@ internal sealed partial class Workbench
                 GameDevice.ReadTextAsync, _library.ModelsPath, ocrEngine: engine);
             var ocr = CodexReader(vision, locale);
 
+            var houses = new CodexHouses();
+            if (!await IndexCodexHousesAsync(runId, dev, vision, starTpl, houses, locale, cancel).ConfigureAwait(false))
+            {
+                CodexLog(Program.Text("codex.houseReturnFailed"));
+                return;
+            }
+
             // Step 1: Ensure we reach the 委托 page (via ESC 时停画面 if needed),
             // or fast-forward if already inside 日渡尘影 / 塑流圆影 / 塑流圆影I 备战页.
             int step = await EnsureCommissionOrBeyondAsync(runId, dev, starTpl, ocr, locale, cancel).ConfigureAwait(false);
@@ -120,7 +127,7 @@ internal sealed partial class Workbench
             // If user already has Kibo Picker open on Stage Prep, skip clearing/re-deploying characters
             bool alreadyInKiboPicker;
             using (var checkF = GrabCodexFrame(dev, cancel))
-                alreadyInKiboPicker = await IsKiboPickerOpenAsync(checkF, ocr, locale, cancel).ConfigureAwait(false);
+                alreadyInKiboPicker = await IsKiboPickerOpenAsync(checkF, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false);
 
             if (!alreadyInKiboPicker)
             {
@@ -133,7 +140,7 @@ internal sealed partial class Workbench
                 }
 
                 // Step 8 & 9: Open character picker and deploy the 3 target characters (忒拉拉 -> 艾妮丝 -> 寒悠悠)
-                bool deployed = await SelectFarmCharactersAsync(runId, dev, char1Tpl, char2Tpl, char3Tpl, ocr, locale, cancel).ConfigureAwait(false);
+                bool deployed = await SelectFarmCharactersAsync(runId, dev, char1Tpl, char2Tpl, char3Tpl, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false);
                 if (!deployed)
                 {
                     _log.Add("codex.farmLog", "team=incomplete");
@@ -142,7 +149,7 @@ internal sealed partial class Workbench
                 }
 
                 // Step 10: Click Kibo selector on bottom-right of 1st character -> enter Kibo picker (奇波小屋)
-                bool inKiboPicker = await OpenFirstKiboPickerAsync(runId, dev, ocr, locale, cancel).ConfigureAwait(false);
+                bool inKiboPicker = await OpenFirstKiboPickerAsync(runId, dev, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false);
                 if (!inKiboPicker)
                 {
                     _log.Add("codex.farmLog", "kiboPicker=unconfirmed");
@@ -168,7 +175,7 @@ internal sealed partial class Workbench
                 if (slotsToFill.Count > 0)
                 {
                     // Both entry paths already opened the first picker. Only reopen after a battle.
-                    if (totalRounds > 0 && !await OpenKiboPickerForSlotAsync(runId, dev, slotsToFill[0], ocr, locale, cancel).ConfigureAwait(false))
+                    if (totalRounds > 0 && !await OpenKiboPickerForSlotAsync(runId, dev, slotsToFill[0], nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false))
                     {
                         CodexLog(string.Format(Program.Text("codex.message71"), slotsToFill[0] + 1));
                         return;
@@ -190,7 +197,7 @@ internal sealed partial class Workbench
                         return;
                     }
 
-                    int filled = await FillKiboSlotsAsync(runId, dev, slotKibos, slotsToFill, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false);
+                    int filled = await FillKiboSlotsAsync(runId, dev, slotKibos, slotsToFill, houses, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false);
                     if (filled < slotsToFill.Count)
                         housesExhausted = true;
                     int activeUnreached = slotKibos.Count(k => k.HasValue && GetCodexSkillCount(k.Value.Id) < CodexSkillGoalMax);

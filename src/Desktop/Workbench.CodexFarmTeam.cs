@@ -12,7 +12,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private async Task<bool> SelectFarmCharactersAsync(
-        long runId, DeviceOptions dev, Mat? char1Tpl, Mat? char2Tpl, Mat? char3Tpl,
+        long runId, DeviceOptions dev, Mat? char1Tpl, Mat? char2Tpl, Mat? char3Tpl, Mat? nextHouseTpl,
         ReadText ocr, string locale, CancellationToken cancel)
     {
         // Step 8: Click 1st character slot to open character picker (if not already open)
@@ -21,7 +21,7 @@ internal sealed partial class Workbench
         {
             using var frame = GrabCodexFrame(dev, cancel);
             if (await IsLeftPickerOpenAsync(frame, ocr, locale, cancel).ConfigureAwait(false)
-                && !await IsKiboPickerOpenAsync(frame, ocr, locale, cancel).ConfigureAwait(false))
+                && !await IsKiboPickerOpenAsync(frame, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false))
             {
                 pickerOpen = true;
                 break;
@@ -32,7 +32,7 @@ internal sealed partial class Workbench
             pickerOpen = await PollScreenAsync<bool>(
                 dev,
                 async (f, ct) => await IsLeftPickerOpenAsync(f, ocr, locale, ct).ConfigureAwait(false)
-                    && !await IsKiboPickerOpenAsync(f, ocr, locale, ct).ConfigureAwait(false) ? true : null,
+                    && !await IsKiboPickerOpenAsync(f, nextHouseTpl, ocr, locale, ct).ConfigureAwait(false) ? true : null,
                 timeoutMs: 6000,
                 intervalMs: 300,
                 cancel).ConfigureAwait(false) == true;
@@ -89,12 +89,12 @@ internal sealed partial class Workbench
     }
 
     private async Task<bool> OpenFirstKiboPickerAsync(
-        long runId, DeviceOptions dev, ReadText ocr, string locale, CancellationToken cancel)
+        long runId, DeviceOptions dev, Mat? nextHouseTpl, ReadText ocr, string locale, CancellationToken cancel)
     {
         for (int attempt = 1; attempt <= 3; attempt++)
         {
             using var frame = GrabCodexFrame(dev, cancel);
-            if (await IsKiboPickerOpenAsync(frame, ocr, locale, cancel).ConfigureAwait(false))
+            if (await IsKiboPickerOpenAsync(frame, nextHouseTpl, ocr, locale, cancel).ConfigureAwait(false))
             {
                 CodexLog(Program.Text("codex.message145"));
                 return true;
@@ -106,7 +106,7 @@ internal sealed partial class Workbench
 
             bool opened = await PollScreenAsync<bool>(
                 dev,
-                async (f, ct) => await IsKiboPickerOpenAsync(f, ocr, locale, ct).ConfigureAwait(false) ? true : null,
+                async (f, ct) => await IsKiboPickerOpenAsync(f, nextHouseTpl, ocr, locale, ct).ConfigureAwait(false) ? true : null,
                 timeoutMs: 6000,
                 intervalMs: 300,
                 cancel).ConfigureAwait(false) == true;
@@ -204,11 +204,10 @@ internal sealed partial class Workbench
     }
 
     private static (string Key, string Id, string Name, int Skill)? MatchUnreachedByName(
-        string ocrRaw,
+        string clean,
         Dictionary<string, (string Id, string Name, int Skill)> unreached,
         HashSet<string> allCatalogNames)
     {
-        string clean = StripKiboTraitPrefixes(ocrRaw);
         if (clean.Length < 2) return null;
 
         if (unreached.TryGetValue(clean, out var exact))
@@ -264,23 +263,6 @@ internal sealed partial class Workbench
         return thumb;
     }
 
-    private static bool IsKiboHouseEmpty(Frame frame)
-    {
-        using var bgr = FrameToBgr(frame);
-        using var gray = new Mat();
-        Cv2.CvtColor(bgr, gray, ColorConversionCodes.BGR2GRAY);
-        int h = gray.Rows, w = gray.Cols;
-        int x = Math.Clamp((int)(w * 0.03), 0, w - 1);
-        int y = Math.Clamp((int)(h * 0.24), 0, h - 1);
-        int rw = Math.Clamp((int)(w * 0.39), 1, w - x);
-        int rh = Math.Clamp((int)(h * 0.16), 1, h - y);
-        using var row1 = new Mat(gray, new Rect(x, y, rw, rh));
-        using var dark = new Mat();
-        Cv2.InRange(row1, new Scalar(0), new Scalar(95), dark);
-        double ratio = Cv2.CountNonZero(dark) / (double)(row1.Rows * row1.Cols);
-        return ratio < 0.010;
-    }
-
     private static async Task<List<(Pixel ClickPos, string RawText)>> ReadVisibleKiboLabelsAsync(
         Frame frame, ReadText ocr, string locale, CancellationToken cancel)
     {
@@ -325,13 +307,13 @@ internal sealed partial class Workbench
             .ToList();
     }
 
-    private static Pixel FindNextHouseButton(Frame frame, Mat? nextHouseTpl)
+    private static Pixel? FindHouseButton(Frame frame, Mat? nextHouseTpl, bool previous = false)
     {
         int w = frame.Width, h = frame.Height;
         if (nextHouseTpl != null && !nextHouseTpl.Empty())
         {
             using var bgr = FrameToBgr(frame);
-            int rx = Math.Clamp((int)(w * 0.24), 0, w - 1);
+            int rx = Math.Clamp((int)(w * (previous ? 0.13 : 0.24)), 0, w - 1);
             int ry = Math.Clamp((int)(h * 0.16), 0, h - 1);
             int rw = Math.Clamp((int)(w * 0.09), 1, w - rx);
             int rh = Math.Clamp((int)(h * 0.08), 1, h - ry);
@@ -346,6 +328,7 @@ internal sealed partial class Workbench
                 if (tw >= roi.Cols || th >= roi.Rows) continue;
                 using var scaled = new Mat();
                 Cv2.Resize(nextHouseTpl, scaled, new OpenCvSharp.Size(tw, th), 0, 0, InterpolationFlags.Area);
+                if (previous) Cv2.Flip(scaled, scaled, FlipMode.Y);
                 using var res = new Mat();
                 Cv2.MatchTemplate(roi, scaled, res, TemplateMatchModes.CCoeffNormed);
                 Cv2.MinMaxLoc(res, out _, out double mv, out _, out OpenCvSharp.Point ml);
@@ -358,14 +341,14 @@ internal sealed partial class Workbench
             if (bestScore >= 0.60 && bestPos.HasValue)
                 return bestPos.Value;
         }
-        return new Pixel((int)(w * 0.290), (int)(h * 0.199));
+        return null;
     }
 
     private static async Task<string> ReadHouseTitleAsync(
         Frame frame, ReadText ocr, string locale, CancellationToken cancel)
     {
         int w = frame.Width, h = frame.Height;
-        var hits = await ocr(frame, new PixelRect((int)(w * 0.18), (int)(h * 0.17), (int)(w * 0.10), (int)(h * 0.08)), locale, cancel).ConfigureAwait(false);
+        var hits = await ocr(frame, new PixelRect((int)(w * 0.18), (int)(h * 0.187), (int)(w * 0.10), (int)(h * 0.029)), locale, cancel).ConfigureAwait(false);
         return string.Concat(hits.Select(t => CompactText(t.Text)));
     }
 
@@ -384,7 +367,7 @@ internal sealed partial class Workbench
     }
 
     private async Task<bool> OpenKiboPickerForSlotAsync(
-        long runId, DeviceOptions dev, int slotIndex, ReadText ocr, string locale, CancellationToken cancel)
+        long runId, DeviceOptions dev, int slotIndex, Mat? nextHouseTpl, ReadText ocr, string locale, CancellationToken cancel)
     {
         double sx = KiboSlotXs[Math.Clamp(slotIndex, 0, 2)];
         for (int attempt = 1; attempt <= 3; attempt++)
@@ -396,7 +379,7 @@ internal sealed partial class Workbench
 
             bool opened = await PollScreenAsync<bool>(
                 dev,
-                async (f, ct) => await IsKiboPickerOpenAsync(f, ocr, locale, ct).ConfigureAwait(false) ? true : null,
+                async (f, ct) => await IsKiboPickerOpenAsync(f, nextHouseTpl, ocr, locale, ct).ConfigureAwait(false) ? true : null,
                 timeoutMs: 6000,
                 intervalMs: 300,
                 cancel).ConfigureAwait(false) == true;
@@ -441,7 +424,7 @@ internal sealed partial class Workbench
 
     private async Task<int> FillKiboSlotsAsync(
         long runId, DeviceOptions dev, (string Id, string Name)?[] slotKibos, IReadOnlyList<int> slotsToFill,
-        Mat? nextHouseTpl, ReadText ocr, string locale, CancellationToken cancel)
+        CodexHouses houses, Mat? nextHouseTpl, ReadText ocr, string locale, CancellationToken cancel)
     {
         var (unreached, allCatalogNames) = BuildUnreachedKiboLookup();
         if (unreached.Count == 0)
@@ -476,109 +459,114 @@ internal sealed partial class Workbench
             }
 
             bool slotFilled = false;
-            string firstHouseTitle = "";
-            int consecutiveEmpty = 0;
-
-            for (int houseIdx = 0; houseIdx < 20 && !slotFilled; houseIdx++)
+            bool Eligible(string name) => unreached.ContainsKey(name) && !pickedNames.Contains(name);
+            int skipped = 0;
+            // A cached miss must not permanently rule out a replacement. On exhaustion
+            // only, make one uncached pass before declaring the houses exhausted.
+            for (int pass = 0; pass < 2 && !slotFilled; pass++)
             {
-                cancel.ThrowIfCancellationRequested();
-                string houseTitle;
-                using (var hf = GrabCodexFrame(dev, cancel))
-                    houseTitle = await ReadHouseTitleAsync(hf, ocr, locale, cancel).ConfigureAwait(false);
-                if (houseIdx == 0) firstHouseTitle = houseTitle;
-                else if (!string.IsNullOrEmpty(firstHouseTitle) && string.Equals(houseTitle, firstHouseTitle, StringComparison.Ordinal))
+                if (pass > 0)
                 {
-                    CodexLog(string.Format(Program.Text("codex.message159"), houseTitle));
-                    break;
+                    if (skipped == 0) break;
+                    houses.Clear();
+                    CodexLog(Program.Text("codex.houseRecheck"));
                 }
-
-                CodexLog(string.Format(Program.Text("codex.message160"), slot + 1, (string.IsNullOrEmpty(houseTitle) ? Program.Text("codex.house") + (houseIdx + 1) : houseTitle)));
-
-                // Each Kibo House only needs 2 scans: top view (scroll=0) + bottom view after 1 scroll (scroll=1)
-                for (int scroll = 0; scroll < 2 && !slotFilled; scroll++)
+                var visited = new HashSet<CodexHouses.Page>();
+                var seen = new HashSet<int>();
+                int expected = 0;
+                for (int houseIdx = 0; houseIdx < CodexHouses.Limit; houseIdx++)
                 {
                     cancel.ThrowIfCancellationRequested();
                     using var frame = GrabCodexFrame(dev, cancel);
-                    int w = frame.Width, h = frame.Height;
-                    if (scroll == 0)
+                    var stamp = CodexPicker.HouseStamp(frame);
+                    var page = houses.Find(stamp);
+                    if (page == null)
                     {
-                        if (IsKiboHouseEmpty(frame))
+                        string title = await ReadHouseTitleAsync(frame, ocr, locale, cancel).ConfigureAwait(false);
+                        page = houses.Add(stamp, title.Length == 0 ? Program.Text("codex.houseUnknown") : title, expected);
+                    }
+                    if (page.Number > 0) seen.Add(page.Number);
+                    if (!visited.Add(page))
+                    {
+                        CodexLog(string.Format(Program.Text("codex.message159"), page.Title));
+                        break;
+                    }
+
+                    var plan = page.Plan(Eligible);
+                    if (plan != CodexHouses.Search.Read) skipped++;
+                    if (plan == CodexHouses.Search.Skip)
+                    {
+                        CodexLog(string.Format(Program.Text("codex.houseSkip"), page.Title));
+                    }
+                    else
+                    {
+                        CodexLog(string.Format(Program.Text("codex.message160"), slot + 1, page.Title));
+                        if (plan == CodexHouses.Search.Read && CodexHouses.Empty(stamp))
                         {
-                            consecutiveEmpty++;
-                            if (consecutiveEmpty >= 2)
-                            {
-                                CodexLog(Program.Text("codex.message161"));
-                                break;
-                            }
+                            page.ObserveTop([], false);
                             CodexLog(Program.Text("codex.message162"));
-                            break;
                         }
-                        consecutiveEmpty = 0;
+                        else
+                        {
+                            if (plan == CodexHouses.Search.Read)
+                                slotFilled = await PickAsync(frame, page, false).ConfigureAwait(false);
+                            if (!slotFilled && page.NeedsLowerRead(Eligible))
+                            {
+                                await ScrollKiboHouseAsync(runId, dev, frame, cancel).ConfigureAwait(false);
+                                using var lower = GrabCodexFrame(dev, cancel);
+                                slotFilled = await PickAsync(lower, page, true).ConfigureAwait(false);
+                            }
+                        }
                     }
-
-                    var labels = await ReadVisibleKiboLabelsAsync(frame, ocr, locale, cancel).ConfigureAwait(false);
-
-                    foreach (var (clickPos, rawText) in labels)
+                    if (slotFilled || houseIdx + 1 == CodexHouses.Limit) break;
+                    int steps = houses.Steps(page.Number, seen, Eligible);
+                    if (steps == 0)
                     {
-                        var matched = MatchUnreachedByName(rawText, unreached, allCatalogNames);
-                        if (!matched.HasValue) continue;
-                        if (!pickedNames.Add(matched.Value.Key)) continue;
-
-                        CodexLog(string.Format(Program.Text("codex.message163"), slot + 1, matched.Value.Id, matched.Value.Name, matched.Value.Skill, rawText));
-                        SendCodexClick(runId, clickPos);
-                        await Task.Delay(750, cancel).ConfigureAwait(false);
-                        slotKibos[slot] = (matched.Value.Id, matched.Value.Name);
-                        filledCount++;
-                        slotFilled = true;
+                        if (seen.Count < CodexHouses.Limit) skipped++;
                         break;
                     }
-
-                    if (scroll == 1 && !slotFilled)
-                        CodexLog(string.Format(Program.Text("codex.message164"), labels.Count));
-
-                    if (slotFilled || scroll == 1) break;
-
-                    // Only skip bottom scroll if <= 5 Kibos (1 row) are visible; a full 4-row house may OCR 12..20 labels
-                    if (labels.Count <= 5)
-                        break;
-
-                    // Scroll down via mouse wheel (avoids triggering "长按奇波或角色可拖动")
-                    using var beforeThumb = CropKiboHouseThumb(frame);
-                    var wheelCenter = new Pixel((int)(w * 0.22), (int)(h * 0.52));
-                    CodexLog(string.Format(Program.Text("codex.message165"), labels.Count));
-                    SendCodexAction(runId, new InputAction(InputKind.Scroll, From: wheelCenter, Value: -840));
-                    await WaitForScreenStableAsync(dev, cancel, 0.03, 0.24, 0.40, 0.58, minDelayMs: 650, maxWaitMs: 2500).ConfigureAwait(false);
-
-                    // Fallback: if mouse wheel didn't move the grid, drag along the right edge of the grid
-                    using var checkMoved = GrabCodexFrame(dev, cancel);
-                    using var afterThumb = CropKiboHouseThumb(checkMoved);
-                    using var diff = new Mat();
-                    Cv2.Absdiff(beforeThumb, afterThumb, diff);
-                    if (Cv2.Mean(diff).Val0 < 2.0)
+                    if (Math.Abs(steps) > 1)
                     {
-                        var from = new Pixel((int)(w * 0.415), (int)(h * 0.76));
-                        var to = new Pixel((int)(w * 0.415), (int)(h * 0.24));
-                        SendCodexAction(runId, new InputAction(InputKind.Drag, DurationMs: 320, From: from, To: to));
-                        await WaitForScreenStableAsync(dev, cancel, 0.03, 0.24, 0.40, 0.58, minDelayMs: 650, maxWaitMs: 2500).ConfigureAwait(false);
+                        skipped++;
+                        CodexLog(string.Format(Program.Text("codex.houseSeek"), page.Number,
+                            CodexHouses.Advance(page.Number, steps), Math.Abs(steps)));
                     }
+                    expected = await SeekKiboHouseAsync(runId, dev, nextHouseTpl, houses, page.Number, steps, cancel).ConfigureAwait(false);
+                    if (expected < 0) break;
                 }
+            }
 
-                if (slotFilled || consecutiveEmpty >= 2) break;
-
-                // Flip to next Kibo House page using the next-house arrow (图二)
-                using var flipFrame = GrabCodexFrame(dev, cancel);
-                var nextBtn = FindNextHouseButton(flipFrame, nextHouseTpl);
-                CodexLog(string.Format(Program.Text("codex.message166"), nextBtn.X, nextBtn.Y));
-                SendCodexClick(runId, nextBtn);
-                await WaitForScreenStableAsync(dev, cancel, 0.03, 0.18, 0.40, 0.68, minDelayMs: 700, maxWaitMs: 2500).ConfigureAwait(false);
-
-                using var postFlip = GrabCodexFrame(dev, cancel);
-                string nextTitle = await ReadHouseTitleAsync(postFlip, ocr, locale, cancel).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(houseTitle) && string.Equals(nextTitle, houseTitle, StringComparison.Ordinal))
+            async Task<bool> PickAsync(Frame current, CodexHouses.Page page, bool lower)
+            {
+                var labels = await ReadVisibleKiboLabelsAsync(current, ocr, locale, cancel).ConfigureAwait(false);
+                var names = new List<string>(labels.Count);
+                (Pixel At, string Raw, string Key, string Id, string Name, int Skill)? choice = null;
+                foreach (var (at, raw) in labels)
                 {
-                    CodexLog(Program.Text("codex.message167"));
-                    break;
+                    string clean = StripKiboTraitPrefixes(raw);
+                    var hit = MatchUnreachedByName(clean, unreached, allCatalogNames);
+                    if (hit is { } match)
+                    {
+                        names.Add(match.Key);
+                        if (choice == null && !pickedNames.Contains(match.Key))
+                            choice = (at, raw, match.Key, match.Id, match.Name, match.Skill);
+                    }
+                    else if (allCatalogNames.Contains(clean)) names.Add(clean);
                 }
+
+                // Save all visible names before selecting the first one. Zero reads
+                // on a non-empty screen leave it pending, never a negative cache hit.
+                if (lower) page.ObserveBottom(names.Count > 0 ? names.ToArray() : null);
+                else page.ObserveTop(names.Count > 0 ? names.ToArray() : null, labels.Count > 5 || names.Count == 0);
+                if (choice is not { } picked) return false;
+                cancel.ThrowIfCancellationRequested();
+                pickedNames.Add(picked.Key);
+                CodexLog(string.Format(Program.Text("codex.message163"), slot + 1, picked.Id, picked.Name, picked.Skill, picked.Raw));
+                SendCodexClick(runId, picked.At);
+                await Task.Delay(750, cancel).ConfigureAwait(false);
+                slotKibos[slot] = (picked.Id, picked.Name);
+                filledCount++;
+                return true;
             }
 
             if (!slotFilled)
@@ -589,5 +577,73 @@ internal sealed partial class Workbench
         }
 
         return filledCount;
+    }
+
+    private async Task ScrollKiboHouseAsync(long runId, DeviceOptions dev, Frame frame, CancellationToken cancel)
+    {
+        int w = frame.Width, h = frame.Height;
+        // Scroll down via mouse wheel (avoids triggering "长按奇波或角色可拖动")
+        using var beforeThumb = CropKiboHouseThumb(frame);
+        var wheelCenter = new Pixel((int)(w * 0.22), (int)(h * 0.52));
+        CodexLog(Program.Text("codex.message165"));
+        SendCodexAction(runId, new InputAction(InputKind.Scroll, From: wheelCenter, Value: -840));
+        await WaitForScreenStableAsync(dev, cancel, 0.03, 0.24, 0.40, 0.58, minDelayMs: 650, maxWaitMs: 2500).ConfigureAwait(false);
+
+        // Fallback: if mouse wheel didn't move the grid, drag along the right edge of the grid
+        using var checkMoved = GrabCodexFrame(dev, cancel);
+        using var afterThumb = CropKiboHouseThumb(checkMoved);
+        using var diff = new Mat();
+        Cv2.Absdiff(beforeThumb, afterThumb, diff);
+        if (Cv2.Mean(diff).Val0 < 2.0)
+        {
+            var from = new Pixel((int)(w * 0.415), (int)(h * 0.76));
+            var to = new Pixel((int)(w * 0.415), (int)(h * 0.24));
+            SendCodexAction(runId, new InputAction(InputKind.Drag, DurationMs: 320, From: from, To: to));
+            await WaitForScreenStableAsync(dev, cancel, 0.03, 0.24, 0.40, 0.58, minDelayMs: 650, maxWaitMs: 2500).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<int> SeekKiboHouseAsync(long runId, DeviceOptions dev, Mat? nextHouseTpl,
+        CodexHouses houses, int from, int steps, CancellationToken cancel)
+    {
+        int direction = Math.Sign(steps);
+        for (int remaining = Math.Abs(steps); remaining > 0; remaining--)
+        {
+            int target = from == 0 ? 0 : CodexHouses.Advance(from, direction);
+            var known = houses.ByNumber(target);
+            if (!await NextKiboHouseAsync(runId, dev, nextHouseTpl, direction < 0, known,
+                cancel).ConfigureAwait(false)) return -1;
+            from = target;
+            if (remaining == 1 || known == null) break;
+            using var current = GrabCodexFrame(dev, cancel);
+            if (!CodexHouses.SameView(known.Stamp, CodexPicker.HouseStamp(current))) break;
+        }
+        return from;
+    }
+
+    private async Task<bool> NextKiboHouseAsync(long runId, DeviceOptions dev, Mat? nextHouseTpl,
+        bool previous, CodexHouses.Page? known, CancellationToken cancel)
+    {
+        using var frame = GrabCodexFrame(dev, cancel);
+        var before = CodexPicker.HouseStamp(frame);
+        var next = FindHouseButton(frame, nextHouseTpl, previous)
+            ?? new Pixel((int)(frame.Width * (previous ? .173 : .290)), (int)(frame.Height * .199));
+        cancel.ThrowIfCancellationRequested();
+        SendCodexClick(runId, next);
+        // The title changes before the grid loads. A blank transition
+        // must never become a cached empty house.
+        if (known != null && !CodexHouses.SameView(before, known.Stamp))
+        {
+            await Task.Delay(180, cancel).ConfigureAwait(false);
+            var arrived = await PollScreenAsync<bool>(dev, (f, _) =>
+                Task.FromResult<bool?>(CodexHouses.SameView(known.Stamp, CodexPicker.HouseStamp(f)) ? true : null),
+                650, 75, cancel).ConfigureAwait(false);
+            if (arrived == true) return true;
+        }
+        await WaitForScreenStableAsync(dev, cancel, .03, .18, .40, .68, 700, 2500).ConfigureAwait(false);
+        using var settled = GrabCodexFrame(dev, cancel);
+        if (!CodexHouses.SameView(before, CodexPicker.HouseStamp(settled))) return true;
+        CodexLog(Program.Text("codex.message167"));
+        return false;
     }
 }

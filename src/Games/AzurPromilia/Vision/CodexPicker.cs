@@ -5,6 +5,48 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public static class CodexPicker
 {
+    public static async Task<(int Number, string Title)[]> HouseRows(Frame frame, bool expanded,
+        ReadText read, string locale, CancellationToken cancel)
+    {
+        Pixel at = CodexCards.At(frame.Width, frame.Height, expanded ? 345 : 352, expanded ? 215 : 801);
+        Pixel size = CodexCards.At(frame.Width, frame.Height, expanded ? 292 : 275, expanded ? 588 : 55);
+        var hits = await read(frame, new(at.X, at.Y, size.X, size.Y), locale, cancel).ConfigureAwait(false);
+        var lines = new List<(int Number, string Title)>();
+        var sorted = hits.OrderBy(h => h.Bounds.Center.Y).ToArray();
+        for (int i = 0; i < sorted.Length;)
+        {
+            int start = i, y = sorted[i++].Bounds.Center.Y;
+            while (i < sorted.Length && sorted[i].Bounds.Center.Y - y < frame.Height * .018) i++;
+            string text = string.Concat(sorted[start..i].OrderBy(h => h.Bounds.X).Select(h => h.Text));
+            if (CodexHouses.ReadTitle(text) is { } entry) lines.Add(entry);
+        }
+        return lines.ToArray();
+    }
+
+    // Keep only the title and four rows of nameplates. The selection glow
+    // and animated sprites above them otherwise invalidate the same house.
+    public static byte[] HouseStamp(Frame frame)
+    {
+        using var image = frame.View();
+        using var small = new Mat();
+        var stamp = new byte[5 * CodexHouses.RowBytes];
+        Sample(.18, .17, .10, .065, 64, 10, 0);
+        for (int row = 0; row < 4; row++)
+        for (int col = 0; col < 5; col++)
+            Sample((146 + 195 * col) / 2560d, (461 + 195 * row) / 1440d, 94 / 2560d, 22 / 1440d,
+                16, 8, (row + 1) * CodexHouses.RowBytes + col * 128);
+        return stamp;
+
+        void Sample(double x, double y, double w, double h, int cols, int rows, int offset)
+        {
+            using var crop = image.Crop(new((int)(frame.Width * x), (int)(frame.Height * y),
+                Math.Max(1, (int)(frame.Width * w)), Math.Max(1, (int)(frame.Height * h))));
+            Cv2.Resize(crop, small, new Size(cols, rows), 0, 0, InterpolationFlags.Area);
+            using var gray = small.Gray();
+            gray.AsSpan<byte>().CopyTo(stamp.AsSpan(offset));
+        }
+    }
+
     // System OCR often merges three-digit numbers and the adjacent badge into one line.
     // Prefer the existing local reader for card text only. Keep the system reader as fallback.
     public static ReadText CardReader(GameVision vision) => (frame, area, locale, token) =>

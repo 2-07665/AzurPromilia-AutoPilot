@@ -155,7 +155,9 @@ internal sealed partial class Workbench
 
         var btns = await ocr(frame, new PixelRect((int)(w * 0.28), (int)(h * 0.62), (int)(w * 0.48), (int)(h * 0.14)), locale, cancel).ConfigureAwait(false);
         string txt = string.Concat(btns.Select(t => CompactText(t.Text)));
-        return txt.Contains(Program.Text("codex.term179"), StringComparison.Ordinal) || txt.Contains(Program.Text("codex.term180"), StringComparison.Ordinal);
+        // The defeat screen also offers a restart, but never team adjustment or resume.
+        return txt.Contains(Program.Text("codex.term183"), StringComparison.Ordinal) ||
+            txt.Contains(Program.Text("codex.term180"), StringComparison.Ordinal);
     }
 
     private async Task<bool> PauseBattleAsync(
