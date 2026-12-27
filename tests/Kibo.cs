@@ -137,54 +137,6 @@ internal static partial class Program
         Check(Ids(precise, pending).SequenceEqual([33L]) && Ids(precise, precise with {
             Item = precise.Item with { Id = 34, Position = new(110, 100) } }, pending).Length == 3,
             "only an unambiguous short handoff can replace a distant preview");
-        var measured = precise with { Proof = precise.Proof! with { Origin = new(75, 100) } };
-        var returnRay = pending with { Item = pending.Item with { Id = 35, Position = new(143, 102) },
-            Proof = Track("return") with { FirstMs = 24000, LastMs = 26000, Origin = new(230, 102),
-                Estimate = new(new(190, 102), new(96, 102)) } };
-        var captured = measured with { Item = measured.Item with { Review = "caught" } };
-        var revisitGroup = service.Group([captured, returnRay]);
-        Check(revisitGroup.Rows is [{ Id: 33, Review: "caught" }] && !revisitGroup.IsFirstSighting(35),
-            "a later rim sighting follows a caught fix despite a distant midpoint");
-        var earlyRay = pending with { Proof = pending.Proof! with { Origin = new(40, 100) } };
-        var lateFix = measured with { Proof = measured.Proof! with { FirstMs = 21000, LastMs = 22000 } };
-        var approach = service.Group([lateFix, earlyRay], _ => new("felis", "test", [Site("spawn", 94)]));
-        Check(approach.Rows is [{ Id: 33 }] && approach.IsFirstSighting(31) && !approach.IsFirstSighting(33),
-            "the first sighting owns the alert while the later measurement owns the pin");
-        var farther = Sample(36, 150, 202, Track("adjacent") with { Origin = new(145, 120) });
-        Check(Ids(measured, farther, returnRay).Length == 3 &&
-            Ids(measured, returnRay with { Proof = returnRay.Proof! with { Peers = ["measured"] } }).Length == 2 &&
-            Ids(measured, returnRay with { Proof = returnRay.Proof! with { Estimate = new(new(190, 102), new(111, 102)) } }).Length == 2 &&
-            Ids(measured, returnRay with { Proof = returnRay.Proof! with { FirstMs = 48000, LastMs = 50000 } }).Length == 2 &&
-            Ids(measured, returnRay with { Item = returnRay.Item with { Source = "patrol:8" } }).Length == 2 &&
-            Ids(measured, returnRay with { Item = returnRay.Item with { Review = "falsePositive" } }).Length == 2 &&
-            Ids(measured, returnRay with { Quality = 3 }).Length == 2,
-            "archive matching respects rival fixes, peers, finite range, interval, attempt, review and current survey evidence");
-        DiscoveryMeasurement Live(DiscoveryMeasurement r) => r with { Item = r.Item with
-            { Kind = KiboResources.SuspectSpecial, Detail = "discovery.patrolPreview|1|1" } };
-        var east = Live(earlyRay);
-        var north = Live(crossing) with { Proof = crossing.Proof! with { Origin = new(103.5, 20),
-            FirstMs = 26500, LastMs = 26500, Estimate = new(new(103.5, 60), new(103.5, 130)) } };
-        var liveSite = service.Group([east, north], _ => ambiguous);
-        Check(liveSite.PreviewPoints.Values.ToArray() is [{ X: 100, Y: 100 }] &&
-            liveSite.PatrolPreviews(new("felis"), day, 7).Single().Position.X == 100,
-            "a world-corroborated site is not lost when projecting a longer-gap bearing pair");
-        Check(liveSite.Rows is [{ Position.X: 100 }] && liveSite.FirstSightings.Count == 0 &&
-            service.Group([east], _ => sites).Rows.Single().Position.X == 85 &&
-            service.Group([east, north with { Proof = north.Proof! with { Peers = ["rim"] } }], _ => sites).Rows.Count == 2 &&
-            service.Group([east, north with { Item = north.Item with { Detail = "discovery.patrolPreview|2|0" } }], _ => sites).Rows.Count == 2,
-            "two independent live bearings require a unique shared site, world votes and no peers");
-        var closeUp = Live(lateFix) with { Quality = 2, Proof = lateFix.Proof! with
-            { Estimate = new(lateFix.Item.Position, lateFix.Item.Position) } };
-        var passing = service.Group([closeUp, east, Live(returnRay)], _ => sites);
-        Check(passing.Rows is [{ Id: 33 }] && passing.PatrolPreviews(new("felis"), day, 7).Single().Capturable == false &&
-            passing.OverlayPins(new("felis"), false, true, day).Length == 0,
-            "an interior preview replaces approach and departure bearings without becoming capturable");
-        var newer = Live(Sample(40, 250, 2, Track("newer") with { Estimate = new(new(250, 100), new(250, 100)) }));
-        newer = newer with { Item = newer.Item with { Time = noon.AddSeconds(40) } };
-        var stale = service.Group([east, newer], _ => new("felis", "test", [Site("old", 100), Site("new", 250)]));
-        Check(stale.Rows.Count == 2 && stale.DisplayPreviewKind(east.Item) == null && !stale.PreviewPoints.ContainsKey(east.Item.Id) &&
-            stale.PatrolPreviews(new("felis"), day, 7).Single().Position.X == 250,
-            "snapping cannot resurrect a superseded live bearing");
         var outside = pending with { Proof = pending.Proof! with { Unlocated = true } };
         var outsideBatch = service.Group([outside]);
         Check(service.MapPage(outsideBatch, 1, 10, _ => sites).Items is [{ Unlocated: true }] &&
@@ -234,10 +186,6 @@ internal static partial class Program
             "a short isolated approach keeps the original habitat and suppresses a second count");
         Check(service.Group([initial, shifted with { Quality = 201 }], _ => one).Rows is [{ Id: 60 }],
             "a new low-rank observation and its higher-rank update count identically");
-        Check(service.Group([shifted, initial with { SeparateFrom = 61 }], _ => one).Rows.Count == 2 &&
-            service.Group([shifted with { Item = shifted.Item with { Review = "falsePositive" } },
-                initial with { ContinuationAnchor = 61 }], _ => one).Rows.Count == 2,
-            "explicit conflicts and rejected continuation anchors do not fall back to shift grouping");
         Check(Approach(shifted with { Item = shifted.Item with { Review = "caught" } }).Rows.Single().Review == "caught",
             "keep review on the shifted observation");
         var competing = one with { Sites = [Site("a", 100), Site("b", 127)] };
@@ -253,18 +201,6 @@ internal static partial class Program
             Approach(shifted with { Proof = close with { Origin = new(66, 100) } }).Rows.Count == 2 &&
             Approach(shifted with { Item = shifted.Item with { Source = "patrol:8" } }).Rows.Count == 2,
             "do not join peers, overlapping tracks, long gaps, stationary views or separate runs");
-
-        var firstLap = shifted with { ContinuationStart = new(100, 100),
-            Item = shifted.Item with { Detail = "discovery.moving|10|10" } };
-        var nextLap = firstLap with { ContinuationStart = new(100.5, 100), Quality = 203,
-            Item = firstLap.Item with { Id = 63, Source = "patrol:8", Position = new(115.5, 100), Time = firstLap.Item.Time.AddMinutes(10) } };
-        var continued = service.Group([firstLap, nextLap], _ => one);
-        Check(continued.Rows is [{ Id: 63 }] && continued.IsFirstSighting(61) && !continued.IsFirstSighting(63),
-            "two confirmed laps use the newest entity position and one first sighting");
-        Check(service.Group([firstLap, nextLap with { ContinuationStart = null }], _ => one).Rows.Count == 2 &&
-            service.Group([firstLap with { Item = firstLap.Item with { Review = "caught" } }, nextLap], _ => one)
-                .Rows is [{ Id: 61, Review: "caught" }],
-            "cross-lap continuation requires both links and preserves capture review");
     }
 
     private static void CoverageChecks()

@@ -28,8 +28,6 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
     public string[]? Aliases { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SceneImage { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public string? PendingFrom { get; init; }
     // A second proximity-only pass must not erase an unmatched icon from a counted frame.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool EggRemainder { get; init; }
@@ -93,8 +91,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS proof_track ON discovery_proof(track);
             CREATE TABLE IF NOT EXISTS discovery_matches (
                 hint INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE,
-                anchor INTEGER NOT NULL REFERENCES discoveries(id) ON DELETE CASCADE,
-                continuation INTEGER NOT NULL DEFAULT 0);
+                anchor INTEGER NOT NULL REFERENCES discoveries(id) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS cycles (
                 name TEXT NOT NULL, day TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(name,day));
             CREATE TABLE IF NOT EXISTS line_events (
@@ -140,9 +137,6 @@ public sealed partial class RunJournal : IAsyncDisposable
         // NULL means no terminal snapshot (older versions or a still-running attempt). Zero is a real count.
         using (var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name='completed_actions'"))
             if ((long)check.ExecuteScalar()! == 0) Execute(db, "ALTER TABLE runs ADD COLUMN completed_actions INTEGER");
-        using (var check = Query(db, "SELECT count(*) FROM pragma_table_info('discovery_matches') WHERE name='continuation'"))
-            if ((long)check.ExecuteScalar()! == 0) Execute(db, "ALTER TABLE discovery_matches ADD COLUMN continuation INTEGER NOT NULL DEFAULT 0");
-        Execute(db, "CREATE INDEX IF NOT EXISTS discovery_continuations ON discovery_matches(anchor) WHERE continuation=1");
         // Recovery time is a conservative retention boundary, not measured task duration.
         Execute(db, "UPDATE runs SET status='task.interrupted', interrupted_at=$0 WHERE status='task.running'",
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -380,8 +374,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     // Store one row per independently measured track. Upgrading a track must never consume
     // another track's evidence. Legacy and weaker rows remain available for inspection.
     public void RecordDiscovery(string origin, string kind, WorldPoint point, string mapId, string detail, int quality,
-        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null, string? continuedBy = null,
-        bool refreshPreview = false)
+        DiscoveryProof? proof = null, DateTimeOffset? observed = null, string? previewKind = null)
     {
         var now = observed ?? DateTimeOffset.Now;
         var reset = GameDay.Start(GameDay.Of(now));
@@ -393,7 +386,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         {
             using var tx = db.BeginTransaction();
             using var find = Query(db, """
-                SELECT d.id,q.rank,d.x,d.y,p.proof,d.note,EXISTS(SELECT 1 FROM discovery_review WHERE id=d.id),d.kind FROM discovery_proof p
+                SELECT d.id,q.rank,d.x,d.y,p.proof FROM discovery_proof p
                 JOIN discoveries d ON p.id=d.id JOIN discovery_quality q ON d.id=q.id
                 WHERE p.track=$0 AND d.map=$1 AND d.kind IN ($2,$6) AND d.origin=$3
                   AND d.time >= $4 AND d.time < $5
@@ -401,25 +394,18 @@ public sealed partial class RunJournal : IAsyncDisposable
             find.Transaction = tx;
             long? id = null;
             int prior = -1;
-            bool refresh = false;
-            bool promoted = false;
             using (var row = find.ExecuteReader())
                 if (row.Read())
                 {
                     id = row.GetInt64(0);
                     prior = row.GetInt32(1);
-                    promoted = row.GetString(7) != kind && previewKind != null && quality >= prior &&
-                        !row.GetBoolean(6) && DiscoveryProof.Decode(row.GetString(4))?.PendingFrom != null;
-                    refresh = refreshPreview && quality == prior && prior <= 2 && previewKind == kind &&
-                        row.GetString(5).StartsWith("discovery.patrolPreview|", StringComparison.Ordinal);
-                    if (refresh && row.GetBoolean(6)) return;
                     // A preview is not a measured anchor. Only its own stronger fix may replace it.
                     if (quality < prior && proof?.Estimate != null) return;
-                    if (!refresh && point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10 &&
+                    if (point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10 &&
                         !(quality > prior && (previewKind != null || proof is { Estimate: null, Unlocated: false }) &&
                           DiscoveryProof.Decode(row.GetString(4))?.Estimate != null)) return;
                 }
-            if (quality > prior || refresh || promoted)
+            if (quality > prior)
             {
                 using var change = Query(db, """
                     INSERT INTO discoveries(time,kind,x,y,map,origin,note,id) VALUES ($0,$1,$2,$3,$4,$5,$6,$7)
@@ -437,21 +423,9 @@ public sealed partial class RunJournal : IAsyncDisposable
                 """, id, token, proof == null ? "" : System.Text.Json.JsonSerializer.Serialize(proof));
             evidence.Transaction = tx;
             evidence.ExecuteNonQuery();
-            bool continued = false;
-            if (continuedBy != null)
-            {
-                using var anchor = Query(db, """
-                    SELECT d.id FROM discoveries d JOIN discovery_proof p ON p.id=d.id
-                    WHERE p.track=$0 AND d.map=$1 AND d.kind=$2 AND d.origin=$3 AND d.time >= $4 AND d.time < $5
-                    """, continuedBy, mapId, kind, origin, start, end);
-                anchor.Transaction = tx;
-                if (anchor.ExecuteScalar() is long anchorId)
-                    continued = LinkDiscovery(db, tx, id!.Value, anchorId, continuation: true);
-            }
             tx.Commit();
             Interlocked.Increment(ref _revision);
-            if (!continued && proof?.PendingFrom == null &&
-                (prior < 0 || promoted || previewKind != null && previewKind != kind && prior <= 2) && proof?.Unlocated != true &&
+            if ((prior < 0 || previewKind != null && previewKind != kind && prior <= 2) && proof?.Unlocated != true &&
                 (IsNewDiscovery?.Invoke(id!.Value) ?? true))
                 _log.Add(kind, proof?.Estimate == null ? $"{point.X:F1}, {point.Y:F1}" : "");
         });

@@ -322,49 +322,24 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         try
         {
             if (_writer != null) await _writer.ConfigureAwait(false);
-            IReadOnlyList<PatrolFix> located = Patrol == null ? [] : await ResolveAsync(Patrol, vision).ConfigureAwait(false);
+            IReadOnlyList<PatrolFix> located = Patrol == null ? [] : await ResolveAsync(Patrol).ConfigureAwait(false);
             if (_writer != null) await ReviewAsync(vision, located).ConfigureAwait(false);
         }
         finally { if (Folder != null) OpenFolders.TryRemove(Folder, out _); }
     }
 
-    private async Task<IReadOnlyList<PatrolFix>> ResolveAsync(PatrolSurvey patrol, DiscoveryVision vision)
+    // Geometry never depends on the JPEG writer, its distance interval, or the evidence budget.
+    private async Task<IReadOnlyList<PatrolFix>> ResolveAsync(PatrolSurvey patrol)
     {
         var results = patrol.Solve();
-        var pending = new Dictionary<string, string>();
-        var distinct = new List<(string Earlier, string Later)>();
-        var continuations = patrol.MatchSpecialContinuations(results, patrol.Samples, pending, distinct);
-        if (continuations.Count + pending.Count > 0 && Folder is { } folder && Count > 0)
-        {
-            var earlier = continuations.Keys.Concat(pending.Values).ToHashSet();
-            var later = continuations.Values.Concat(pending.Keys).ToHashSet();
-            var firstMs = results.Where(f => earlier.Contains(f.Proof.Track)).Min(f => f.Proof.FirstMs);
-            var lastMs = results.Where(f => later.Contains(f.Proof.Track)).Max(f => f.Proof.LastMs);
-            var frames = patrol.Samples.Where(s => !s.DuringSwitch &&
-                s.CapturedMs >= firstMs && s.CapturedMs - lastMs <= 1000).ToDictionary(s => s.CapturedMs);
-            try { ReplayMap(folder, runId, atlas.Id, vision, patrol, frames, CancellationToken.None); }
-            catch (Exception ex) when (IsFailure(ex) || ex is InvalidDataException) { Failed(ex); }
-            pending.Clear();
-            distinct.Clear();
-            continuations = patrol.MatchSpecialContinuations(results,
-                patrol.Samples.Select(s => frames.GetValueOrDefault(s.CapturedMs, s)), pending, distinct);
-        }
-        // A second icon found in the JPG may not have belonged to either live tracker.
-        // Retain that conflict on the persisted fix so proximity cannot join them later.
-        var peers = distinct.ToLookup(pair => pair.Later, pair => pair.Earlier);
         int confirmed = 0;
-        // Store the latest position first, then store and link the earlier row in one journal write.
-        foreach (var fix in results.OrderBy(f => continuations.ContainsKey(f.Proof.Track)))
+        foreach (var fix in results)
         {
             bool egg = fix.Kind is DiscoveryVision.Egg or KiboResources.SuspectEgg;
             string prior = egg ? KiboResources.SuspectEgg : KiboResources.SuspectSpecial;
-            string? pendingFrom = pending.GetValueOrDefault(fix.Proof.Track);
-            string kind = pendingFrom == null ? fix.Kind : prior;
-            string? continuedBy = continuations.GetValueOrDefault(fix.Proof.Track);
-            if (kind != prior && continuedBy == null) confirmed++;
-            var proof = fix.Proof with { PendingFrom = pendingFrom, Peers = [.. fix.Proof.Peers.Union(peers[fix.Proof.Track])] };
-            journal.RecordDiscovery(KiboResources.Origin(runId), kind, fix.Position, atlas.Id,
-                fix.Detail, fix.Quality, proof, fix.Time, prior, continuedBy);
+            if (fix.Kind != prior) confirmed++;
+            journal.RecordDiscovery(KiboResources.Origin(runId), fix.Kind, fix.Position, atlas.Id,
+                fix.Detail, fix.Quality, fix.Proof, fix.Time, prior);
         }
         if (results.Count > 0)
         {
@@ -373,7 +348,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         }
         int excluded = patrol.Samples.Count(s => s.DuringSwitch);
         if (excluded > 0) log.Add("discovery.switchSamples", $"{excluded}/{patrol.Samples.Count}");
-        log.Add("discovery.patrolSolved", $"{patrol.Samples.Count - excluded}/{confirmed}/{results.Count - confirmed - continuations.Count}");
+        log.Add("discovery.patrolSolved", $"{patrol.Samples.Count - excluded}/{confirmed}/{results.Count - confirmed}");
         if (patrol.Samples.Count == 0) return results;
         try
         {

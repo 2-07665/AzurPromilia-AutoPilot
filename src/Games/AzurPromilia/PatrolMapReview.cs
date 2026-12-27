@@ -5,8 +5,6 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public sealed record PatrolDiscoveryReview(int Samples = 0, int Continuations = 0, int Separated = 0, bool Failed = false);
-
 public sealed partial class KiboResources
 {
     private sealed record ObservationFile(long RunId, string Id, DateOnly GameDay,
@@ -15,7 +13,7 @@ public sealed partial class KiboResources
     // Run after the last selected patrol, while the queue still owns the journal.
     // Only already recorded tracks are eligible. A cached file can never recreate
     // a cleared discovery, supply a world vote, or bring in another batch.
-    public async Task<PatrolDiscoveryReview> ReviewPatrolAsync(RunJournal journal, RecentLog log, string root, long batch,
+    public async Task ReviewPatrolAsync(RunJournal journal, RecentLog log, string root, long batch,
         Func<string, KiboMap> catalog, Func<string, AtlasInfo> atlas, string models, string visual,
         CancellationToken cancel, bool denoiseMini = false)
     {
@@ -23,23 +21,20 @@ public sealed partial class KiboResources
         {
             await journal.FlushAsync(cancel).ConfigureAwait(false);
             var runs = journal.BatchMaps(batch, RoutePurpose.Patrol);
-            if (runs.Count == 0) return new();
+            if (runs.Count == 0) return;
             log.Add("discovery.mapReviewStart", $"batch={batch} runs={runs.Count}");
-            var rows = journal.ReadDiscoveries(batch, includeContinuations: true).Where(r => r.Proof != null &&
+            var rows = journal.ReadDiscoveries(batch).Where(r => r.Proof != null &&
                 RunId(r.Item) is long id && runs.GetValueOrDefault(id) == r.Item.MapId &&
                 r.Item.Source == Origin(id) && ScanKinds.Contains(r.Item.Kind)).ToArray();
             var directory = Path.Combine(root, "minimap-review");
             if (!Directory.Exists(directory) || !Regular(root) || !Regular(directory))
             {
                 log.Add("discovery.mapReviewMissing");
-                return new();
+                return;
             }
             using var detector = DiscoveryVision.Open(models, visual, denoiseMini);
             var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
             var links = new Dictionary<long, long>();
-            var continuations = new Dictionary<long, long>();
-            var separated = new HashSet<long>();
-            var independentPending = new HashSet<long>();
             var refinements = new List<DiscoveryMeasurement>();
             int maps = 0, scans = 0, images = 0, skipped = 0;
             foreach (var dayPath in Directory.EnumerateDirectories(directory, "*", options))
@@ -60,11 +55,11 @@ public sealed partial class KiboResources
                     var map = atlas(group.Key);
                     var sites = catalog(group.Key).Sites;
                     var rays = new Dictionary<double, List<PatrolSurvey.MapRay>>();
-                    var specials = new PatrolSpecialReview(map, sites);
+                    var specials = new PatrolSpecialReview(map);
                     var daily = rows.Where(r => r.Item.MapId == group.Key && GameDay.Of(r.Item.Time) == day).ToArray();
-                    var known = daily.Where(r => r.ContinuationAnchor == null && ConfirmedKind(r.Item.Kind) == null && r.Item.Review != "falsePositive" &&
+                    var known = daily.Where(r => ConfirmedKind(r.Item.Kind) == null && r.Item.Review != "falsePositive" &&
                         r.Proof is { Unlocated: false } p && (p.Estimate == null || p.Estimate.Start == p.Estimate.End)).ToArray();
-                    var hints = daily.Where(r => ConfirmedKind(r.Item.Kind) != null && r.Item.Review == null && r.Proof?.PendingFrom == null &&
+                    var hints = daily.Where(r => ConfirmedKind(r.Item.Kind) != null && r.Item.Review == null &&
                         !r.Item.Detail.StartsWith("discovery.patrolPreview|", StringComparison.Ordinal)).ToLookup(r => r.Item.Source);
                     maps++;
                     foreach (var (id, _, folder) in group)
@@ -97,34 +92,25 @@ public sealed partial class KiboResources
                             if (!rays.TryGetValue(data.MiniMetersPerPixel, out var bearings))
                                 rays[data.MiniMetersPerPixel] = bearings = [];
                             survey.MatchMap(frames.Values, hints[Origin(id)], known, links, cancel, bearings);
-                            specials.Add(Origin(id), data.MiniMetersPerPixel,
-                                data.Samples.Select(s => frames.GetValueOrDefault(s.CapturedMs, s)));
+                            specials.Add(Origin(id), data.MiniMetersPerPixel, frames.Values);
                         }
                         catch (Exception e) when (Missing(e) || e is InvalidDataException or OpenCvSharp.OpenCVException)
                         { skipped++; }
                     }
-                    foreach (var (from, to) in specials.MatchContinuations(daily, separated, cancel, independentPending)) continuations[from] = to;
-                    specials.MatchMap(daily.Where(r => !continuations.ContainsKey(r.Item.Id) &&
-                        (r.ContinuationAnchor == null || separated.Contains(r.Item.Id))).ToArray(), links, cancel);
+                    specials.MatchMap(daily, links, cancel);
                     foreach (var (scale, bearings) in rays)
                         refinements.AddRange(new PatrolSurvey(map, scale, sites).CrossEggs(bearings, links));
                 }
             }
             cancel.ThrowIfCancellationRequested();
-            var pendingAnchors = continuations.Values.ToHashSet();
-            var resolved = rows.Where(r => r.Proof?.PendingFrom != null &&
-                    (independentPending.Contains(r.Item.Id) || pendingAnchors.Contains(r.Item.Id)))
-                .ToDictionary(r => r.Item.Id, r => r with { Item = r.Item with { Kind = "discovery.special" } });
-            var (linked, split) = await journal.MatchDiscoveriesAsync(links, refinements, cancel, continuations, separated, resolved).ConfigureAwait(false);
-            log.Add("discovery.mapReviewed", $"batch={batch} maps={maps} samples={scans} jpg={images} fixed={refinements.Count} matched={links.Count + linked} skipped={skipped} separated={split}");
-            return new(scans, linked, split);
+            await journal.MatchDiscoveriesAsync(links, refinements, cancel).ConfigureAwait(false);
+            log.Add("discovery.mapReviewed", $"batch={batch} maps={maps} samples={scans} jpg={images} fixed={refinements.Count} matched={links.Count} skipped={skipped}");
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             // Do not repeat completed flights for an unavailable image or cache.
             log.Add("discovery.mapReviewFailed", e.GetType().Name);
-            return new(Failed: true);
         }
     }
 }

@@ -26,7 +26,7 @@ internal sealed partial class Workbench
             { ReviewBatch = patrol ? (batch, cancel) => ReviewPatrolBatch(batch, denoiseMini, cancel) : null } };
     }
 
-    private Task<PatrolDiscoveryReview> ReviewPatrolBatch(long batch, bool denoiseMini, CancellationToken cancel) =>
+    private Task ReviewPatrolBatch(long batch, bool denoiseMini, CancellationToken cancel) =>
         _kiboResources.ReviewPatrolAsync(_journal, _log, _root, batch, KiboCatalog,
             map => _library.AssetsFor(map).Atlas, _library.ModelsPath, _library.VisualRoot, cancel, denoiseMini);
 }

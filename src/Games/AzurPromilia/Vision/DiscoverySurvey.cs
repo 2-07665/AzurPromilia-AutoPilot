@@ -565,7 +565,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
                     vision.WorldBoxes?.Count(b => b.Kind == DiscoveryVision.Special), _survey.Approved);
                 foreach (var hint in patrol.Add(sample))
                     run.Journal.RecordDiscovery(KiboResources.Origin(run.Id), hint.Kind, hint.Position, atlas.Id,
-                        hint.Detail, hint.Quality, hint.Proof, hint.Time, hint.Kind, refreshPreview: hint.RefreshPreview);
+                        hint.Detail, hint.Quality, hint.Proof, now, hint.Kind);
             }
             else
                 foreach (var fix in fixes)
