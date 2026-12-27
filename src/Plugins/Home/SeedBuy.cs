@@ -12,6 +12,7 @@ internal sealed class SeedBuy(GameSession game, HomeSchedule schedule) : IActivi
     private long _deadline, _lastFrame = -1;
     private long _moveUntil;
     private bool _partial, _sold;
+    private SeedSelection _selection;
     private DateOnly _shopDay;
     public int Actions { get; private set; }
     public string Label => "seed.buy";
@@ -43,8 +44,11 @@ internal sealed class SeedBuy(GameSession game, HomeSchedule schedule) : IActivi
             return StepResult.Done;
         }
         if (_deadline == 0) Next(_phase, run);
-        if (run.NowMs >= _deadline && _phase is not (Phase.Arrive or Phase.Return))
+        bool expired = run.NowMs >= _deadline;
+        if (expired && _phase is not (Phase.Arrive or Phase.Return or Phase.Select or Phase.Maximum or Phase.Confirm))
             return run.Unavailable("seed.unconfirmed", _phase.ToString());
+        if (run.NowMs >= _deadline + 3000 && _phase is Phase.Select or Phase.Maximum or Phase.Confirm)
+            return run.Unavailable("seed.unconfirmed", $"{_phase} no current shop");
         if (run.NowMs < _moveUntil) return StepResult.Continue;
         if (_phase == Phase.Right)
         {
@@ -77,6 +81,28 @@ internal sealed class SeedBuy(GameSession game, HomeSchedule schedule) : IActivi
             run.Warn("seed.insufficient");
             _partial = true;
             Next(Phase.Close, run);
+        }
+        // No purchase has been sent in these phases. Recheck only the selection or MAX,
+        // never replay a purchase while waiting for its receipt.
+        if (_phase is Phase.Select or Phase.Maximum or Phase.Confirm && Has("shop"))
+        {
+            if (Has("soldOut")) _phase = Phase.Select;
+            else if (_phase != Phase.Select && GameDay.Today != _shopDay) return run.Unavailable("seed.unconfirmed");
+            else if (expired && !Has("buy"))
+            {
+                run.Stage("seed.unconfirmed", $"{_phase} hits={string.Join(',', scene.Hits.Keys)} actions={Actions}");
+                run.Warn("seed.unconfirmed");
+                _partial = true;
+                Next(Phase.Close, run);
+            }
+            else if (_phase is Phase.Maximum or Phase.Confirm &&
+                _selection.Retry(run.NowMs, _phase == Phase.Confirm, Has("offer"), Has("max"), Has("buy")) is { } hit)
+            {
+                game.Click(run, scene, hit, 600);
+                _phase = hit == "offer" ? Phase.Maximum : Phase.Confirm;
+                run.Stage("seed.recheck", $"{hit} attempt={_selection.Attempts}");
+                return StepResult.Continue;
+            }
         }
         switch (_phase)
         {
@@ -114,20 +140,26 @@ internal sealed class SeedBuy(GameSession game, HomeSchedule schedule) : IActivi
                 if (Has("max") || Has("buy") || game.Click(run, scene, "offer", 500))
                 {
                     _shopDay = GameDay.Today;
+                    _selection = default;
+                    _selection.Sent(run.NowMs);
                     Next(Phase.Maximum, run);
                 }
                 break;
             case Phase.Maximum:
-                if (Has("shop") && (Has("buy") || game.Click(run, scene, "max", 500))) Next(Phase.Confirm, run);
+                if (Has("shop") && (Has("buy") || game.Click(run, scene, "max", 500)))
+                {
+                    _selection.Sent(run.NowMs);
+                    Next(Phase.Confirm, run);
+                }
                 break;
             case Phase.Confirm:
-                if (GameDay.Today != _shopDay) return run.Unavailable("seed.unconfirmed");
                 if (Has("shop") && game.Click(run, scene, "buy", 550)) Next(Phase.Reward, run);
                 break;
             case Phase.Reward:
                 if (!game.Click(run, scene, "reward", 800)) break;
                 schedule.Index = schedule.Index with { SeedPurchaseDay = _shopDay };
                 run.Stage("seed.reward", $"actions={++Actions}");
+                run.Update(run.Live with { CompletedActions = Actions });
                 Next(Phase.Select, run);
                 break;
             case Phase.Close:

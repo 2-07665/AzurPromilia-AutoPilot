@@ -28,17 +28,32 @@
   --accent: #bc466f; --bright: #f28eaa; --green-text: #ffb6cf; --active: #713a53;
   --wash: #512f43; --hero: #4c2c40; --float: #392934fa;
 }
-:root:is([data-palette=star], [data-palette=sakura])[data-theme=dark] {
+:root[data-palette=twins] {
+  --landscape: url('./twins.svg');
+  --base: #ece2ec; --rail: #e6dae8; --panel: #faf6fa; --muted: #e4d6e6; --hover: #dccae0;
+  --ink: #2c1726; --sub: #583b52; --dim: #755770; --stroke: #d6c4d8; --edge: #c3aac7;
+  --accent: #b8364e; --bright: #d85266; --green-text: #9a2842; --active: #ebd0dc;
+  --wash: #f3e4ec; --hero: #e3d0e2; --float: #faf6fafa;
+  --shadow: 0 3px 12px #3c183d14, 0 1px 2px #3c183d0d;
+  --elevated: 0 12px 32px #3212362e;
+}
+:root[data-palette=twins][data-theme=dark] {
+  --base: #140f1a; --rail: #1b1424; --panel: #241b2f; --muted: #2f233d; --hover: #3c2d4d;
+  --ink: #f8f0f7; --sub: #d8c4db; --dim: #ab93b2; --stroke: #413152; --edge: #5b4670;
+  --accent: #c63e58; --bright: #ee687c; --green-text: #ffa6b8; --active: #552746;
+  --wash: #3b2038; --hero: #351d3a; --float: #241b2ffa;
+}
+:root:is([data-palette=star], [data-palette=sakura], [data-palette=twins])[data-theme=dark] {
   --shadow: 0 3px 10px #0909181a; --elevated: 0 12px 32px #09091855;
 }
-:is([data-palette=star], [data-palette=sakura]) .button.primary:enabled:hover {
+:is([data-palette=star], [data-palette=sakura], [data-palette=twins]) .button.primary:enabled:hover {
   background: color-mix(in srgb, var(--accent) 90%, black); border-color: transparent;
 }
-:is([data-palette=star], [data-palette=sakura]) .rail-group button[aria-current] {
+:is([data-palette=star], [data-palette=sakura], [data-palette=twins]) .rail-group button[aria-current] {
   background: var(--active); box-shadow: none;
 }
-:is([data-palette=star], [data-palette=sakura]) .rail-group button[aria-current] i { background: var(--accent); }
-:is([data-palette=star], [data-palette=sakura]) .overview-hero::before {
+:is([data-palette=star], [data-palette=sakura], [data-palette=twins]) .rail-group button[aria-current] i { background: var(--accent); }
+:is([data-palette=star], [data-palette=sakura], [data-palette=twins]) .overview-hero::before {
   mask-image: linear-gradient(90deg, transparent 18%, #000 66%);
 }
 
@@ -54,7 +69,7 @@
 .appearance-trigger:has(+ .appearance-popup:popover-open) { color: var(--green-text); background: var(--active); }
 .appearance-popup {
   position: fixed; inset: 62px 16px auto auto; margin: 0; padding: 13px 15px 15px;
-  width: min(388px, calc(100vw - 24px)); max-height: calc(100vh - 100px); overflow: auto;
+  width: min(460px, calc(100vw - 24px)); max-height: calc(100vh - 100px); overflow: auto;
   border-radius: 18px; border: 1px solid var(--stroke); background: var(--panel); color: var(--ink);
   box-shadow: var(--elevated);
 }
@@ -62,7 +77,7 @@
   .appearance-popup {
     position-anchor: --appearance-button;
     top: calc(anchor(bottom) + 9px);
-    right: clamp(12px, anchor(right), max(12px, 100vw - 400px));
+    right: clamp(12px, anchor(right), max(12px, 100vw - 472px));
   }
 }
 .appearance-popup header { display: flex; align-items: center; justify-content: space-between; }
@@ -72,7 +87,8 @@
   color: var(--green-text); border-radius: 8px; font-size: 12px;
 }
 .appearance-link:hover { background: var(--wash); }
-.quick-palettes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 10px 0 14px; }
+.quick-palettes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 10px 0 14px; }
+@media (max-width: 470px) { .quick-palettes { grid-template-columns: repeat(3, 1fr); } }
 .quick-palettes button {
   display: grid; position: relative; justify-items: center; gap: 6px; padding: 9px 0 7px;
   color: var(--sub); font-size: 12px; border-radius: 12px; border: 1px solid transparent;
@@ -97,6 +113,7 @@
 }
 .skin-star { --scene: url('./star.svg'); --tone: #5b68c7; --mid: #a7bbff; --pale: #e1ddff; }
 .skin-sakura { --scene: url('./sakura.svg'); --tone: #bd5071; --mid: #ffadba; --pale: #ffe5da; }
+.skin-twins { --scene: url('./twins.svg'); --tone: #b8364e; --mid: #7c3a7a; --pale: #cfa8ce; }
 .skin-classic { --scene: url('./classic.svg'); --tone: #127b5c; --mid: #6ad09d; --pale: #cdf2dd; }
 .skin-chick { --scene: url('./valley.svg'); --tone: #667529; --mid: #d9f852; --pale: #ffe8a0; }
 .skin-art {

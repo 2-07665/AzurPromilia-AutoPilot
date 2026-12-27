@@ -324,15 +324,7 @@ internal static partial class Program
             HomeHarvest.ReturnStep("ap.menu", null, 6) == HomeHarvest.ReturnAction.Arrived, "check last escape before timeout");
         Check(plan.Ends == now.AddMinutes(250) && plan.Visit == now.AddMinutes(220), "queue end and advance visit");
         var alarm = new HomeAlarm();
-        var seedAlarm = new HomeAlarm();
-        var seeds = new HomeOptions(["seed"], true, false, [], [], [], [], ["seed"], new());
-        var seedJob = new Job("home", Rescan: true, Home: seeds);
-        seedAlarm.Schedule(0, new("seed", 1, now.AddMinutes(120), seedJob, false));
-        Check(seedAlarm.DueGroup(now.AddMinutes(119), 0).Length == 0 &&
-            seedAlarm.DueGroup(now.AddMinutes(120), 0) is [{ Rescan: false, Home: { Harvest: false, Seed: { Buy: true, Add: true } } }],
-            "seed refill keeps daily purchase enabled but does not scan or harvest");
-        seedAlarm.ApplyOptions(0, seeds with { Seed = new(Add: false) });
-        Check(seedAlarm.Due == null, "purchase alone must not rearm refill visits");
+        SeedChecks(now);
         var reset = GameDay.Start(GameDay.Of(now));
         var index = new HomeIndex(SeedDay: GameDay.Of(reset.AddSeconds(-1)), SeedAdded: now);
         Check(index.SeedDay != GameDay.Of(reset) && index.SeedAdded == now, "seed purchase resets at Beijing 04:00 independently of add time");

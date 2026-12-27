@@ -129,8 +129,14 @@ public static class SeedShopVision
             }
             if (quantity == 0 || total != (long)price * quantity) return result;
             if (quantity < limit && Find(detail, "max") is { } max) result["max"] = max.Bounds;
-            if (quantity == limit && Amount(At(cards, Box(x + 27, 216, 38, 35))) == quantity)
-                result["buy"] = buy.Bounds;
+            if (quantity == limit)
+            {
+                var badge = Box(x + 27, 216, 38, 35);
+                int count = Amount(At(cards, badge));
+                if (count == 0) count = Amount(await readText(frame, badge, Locale, token).ConfigureAwait(false));
+                if (count == quantity) result["buy"] = buy.Bounds;
+                else result["unverifiedCount"] = badge;
+            }
             return result;
         }
         return result;

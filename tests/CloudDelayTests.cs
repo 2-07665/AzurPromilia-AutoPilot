@@ -7,6 +7,14 @@ internal static partial class Program
 {
     private static void CheckCloudDelay()
     {
+        var burst = new Apap.Windows.CloudInputBackoff();
+        Check(burst.Fail(0, null) == 450 && burst.Fail(1000, 80) == 1060 && burst.Count == 2,
+            "M and fallback mouse failures share a network-aware recovery window");
+        for (int i = 2; i < 120; i++) burst.Fail(i * 10000, 300);
+        Check(burst.Fail(1200000, 300) == 10000 && burst.Fail(1240000, 10) == 460 && burst.Count == 1,
+            "a sustained outage backs off without exhausting a route and an idle gap clears the burst");
+        burst = default;
+        Check(burst.Fail(1240500, 20) == 470 && burst.Count == 1, "a confirmed action ends the previous input fault burst");
         int? network = 30;
         var delay = new CloudDelay(() => network);
         void Sample(long at, double end = 20)

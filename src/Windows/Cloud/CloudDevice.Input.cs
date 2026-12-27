@@ -120,10 +120,20 @@ public sealed partial class CloudDevice
             IntField(grant, "buttons", 0));
     }
 
-    private static async Task<CloudDelivery> ReceiptAsync(string action, string control, double token, ICloudPage page)
+    private async Task<CloudDelivery> ReceiptAsync(string action, string control, double token, ICloudPage page)
     {
         var expression = $"window.__apapCloud ? window.__apapCloud.received({Json(action)},{Json(control)},{Json(token)}) : null";
         var reply = await page.EvaluateAsync(expression, 3000).ConfigureAwait(false);
+        if (reply is { ValueKind: JsonValueKind.String } reason)
+        {
+            string code = reason.GetString() switch
+            {
+                "retired" or "no-event" or "expired" or "modifiers" or "target" => reason.GetString()!,
+                _ => "unknown"
+            };
+            if (action != "up" || _recovery == null) Report("cloud.sendError", $"{control} {action} {code}");
+            return code is "expired" or "modifiers" or "target" ? CloudDelivery.Refused : CloudDelivery.Ambiguous;
+        }
         return reply is { ValueKind: JsonValueKind.True } ? CloudDelivery.Delivered
             : reply is { ValueKind: JsonValueKind.False } ? CloudDelivery.Refused
             : CloudDelivery.Ambiguous;
