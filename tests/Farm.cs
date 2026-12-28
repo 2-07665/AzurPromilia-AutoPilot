@@ -324,6 +324,36 @@ internal static partial class Program
             !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
             "launch requires a recent position from this mount attempt, never the previous leg");
         var settle = new LandingSettle();
+        Check(FarmGuard.RetryLaunch(1, 4600, 4550, 1000, true) &&
+            !FarmGuard.RetryLaunch(2, 4600, 4550, 1000, true) &&
+            !FarmGuard.RetryLaunch(1, 4600, 4550, 1000, false) &&
+            !FarmGuard.RetryLaunch(1, 4600, 4499, 1000, true) &&
+            !FarmGuard.RetryLaunch(1, 5200, 4600, 1000, true) &&
+            !FarmGuard.RetryLaunch(1, 5700, 5650, 1000, true), "one launch retry only on recent ground evidence");
+        LandingDecision At(long ms, bool mounted = true, bool visible = true) =>
+            settle.Observe(ms, ms, visible, mounted);
+        Check(At(0) == LandingDecision.Dismount && At(770) == LandingDecision.Wait &&
+            At(1399) == LandingDecision.Wait && At(1400) == LandingDecision.Dismount &&
+            At(2800) == LandingDecision.Dismount && At(4500) == LandingDecision.Wait &&
+            At(4600) == LandingDecision.StillMounted && settle.Attempts == 3, "three spaced presses and a final observation");
+        settle.Reset();
+        Check(At(0) == LandingDecision.Dismount && At(1400) == LandingDecision.Dismount &&
+            At(2800) == LandingDecision.Dismount && At(4380, false) == LandingDecision.Released &&
+            At(6000, false) == LandingDecision.Wait && At(6880, false) == LandingDecision.Landed,
+            "a late release gets its own full landing window");
+        settle.Reset();
+        Check(At(0) == LandingDecision.Dismount && At(1200, false) == LandingDecision.Released &&
+            At(1600) == LandingDecision.Wait && At(1750, false) == LandingDecision.Wait &&
+            At(4220, false, false) == LandingDecision.Wait && At(6001, false) == LandingDecision.Wait &&
+            At(7200, false) == LandingDecision.Timeout && settle.Attempts == 1,
+            "a flicker cannot remount and losing view cannot extend confirmation forever");
+        settle.Reset();
+        Check(At(0) == LandingDecision.Dismount && At(210, false) == LandingDecision.Released &&
+            At(1400) == LandingDecision.Wait && At(1540) == LandingDecision.Dismount &&
+            At(3000) == LandingDecision.Dismount && At(4220, false) == LandingDecision.Released &&
+            At(6300, false) == LandingDecision.Wait && At(6720, false) == LandingDecision.Landed,
+            "confirmed remount cannot consume the next landing window");
+        settle.Reset();
         Check(!settle.Ready(0, true) && !settle.Ready(100, false) && !settle.Ready(2599, false) &&
             settle.Ready(2600, false), "Opening waits 2.5 seconds from the first unmounted observation");
         Check(!settle.Ready(2700, true) && !settle.Ready(3000, false) && !settle.Ready(5499, false),
