@@ -263,50 +263,6 @@ internal sealed partial class Workbench
         return thumb;
     }
 
-    private static async Task<List<(Pixel ClickPos, string RawText)>> ReadVisibleKiboLabelsAsync(
-        Frame frame, ReadText ocr, string locale, CancellationToken cancel)
-    {
-        int w = frame.Width, h = frame.Height;
-        int rx = Math.Clamp((int)(w * 0.025), 0, w - 1);
-        int rw = Math.Clamp((int)(w * 0.40), 1, w - rx);
-
-        // OCR 4 native-resolution horizontal row strips instead of one huge upscaled grid:
-        // PaddleOCR's det model downscales large images (>960px), which crushed short 2-char labels like 菜鸡/燃喵.
-        (double Y1, double Y2)[] strips =
-        [
-            (0.22, 0.39),
-            (0.37, 0.54),
-            (0.52, 0.69),
-            (0.67, 0.85),
-        ];
-
-        var rawList = new List<(int X, int Y, Pixel ClickPos, string RawText)>();
-        foreach (var (y1f, y2f) in strips)
-        {
-            int sy = Math.Clamp((int)(h * y1f), 0, h - 1);
-            int sh = Math.Clamp((int)(h * (y2f - y1f)), 1, h - sy);
-            var hits = await ocr(frame, new PixelRect(rx, sy, rw, sh), locale, cancel).ConfigureAwait(false);
-            foreach (var hit in hits)
-            {
-                string txt = CompactText(hit.Text);
-                if (txt.Length < 2) continue;
-                int gx = hit.Bounds.Center.X;
-                int gy = hit.Bounds.Center.Y;
-                // Deduplicate hits caught on strip overlap
-                if (rawList.Any(p => Math.Abs(p.X - gx) < 30 && Math.Abs(p.Y - gy) < 25))
-                    continue;
-                int clickY = Math.Max((int)(h * 0.24), gy - (int)(h * 0.038));
-                rawList.Add((gx, gy, new Pixel(gx, clickY), txt));
-            }
-        }
-
-        return rawList
-            .OrderBy(p => p.Y / 40)
-            .ThenBy(p => p.X)
-            .Select(p => (p.ClickPos, p.RawText))
-            .ToList();
-    }
-
     private static Pixel? FindHouseButton(Frame frame, Mat? nextHouseTpl, bool previous = false)
     {
         int w = frame.Width, h = frame.Height;
@@ -501,21 +457,13 @@ internal sealed partial class Workbench
                     else
                     {
                         CodexLog(string.Format(Program.Text("codex.message160"), slot + 1, page.Title));
-                        if (plan == CodexHouses.Search.Read && CodexHouses.Empty(stamp))
+                        if (plan == CodexHouses.Search.Read)
+                            slotFilled = await PickAsync(frame, page, false).ConfigureAwait(false);
+                        if (!slotFilled && page.NeedsLowerRead(Eligible))
                         {
-                            page.ObserveTop([], false);
-                            CodexLog(Program.Text("codex.message162"));
-                        }
-                        else
-                        {
-                            if (plan == CodexHouses.Search.Read)
-                                slotFilled = await PickAsync(frame, page, false).ConfigureAwait(false);
-                            if (!slotFilled && page.NeedsLowerRead(Eligible))
-                            {
-                                await ScrollKiboHouseAsync(runId, dev, frame, cancel).ConfigureAwait(false);
-                                using var lower = GrabCodexFrame(dev, cancel);
-                                slotFilled = await PickAsync(lower, page, true).ConfigureAwait(false);
-                            }
+                            await ScrollKiboHouseAsync(runId, dev, frame, cancel).ConfigureAwait(false);
+                            using var lower = GrabCodexFrame(dev, cancel);
+                            slotFilled = await PickAsync(lower, page, true).ConfigureAwait(false);
                         }
                     }
                     if (slotFilled || houseIdx + 1 == CodexHouses.Limit) break;
@@ -538,11 +486,13 @@ internal sealed partial class Workbench
 
             async Task<bool> PickAsync(Frame current, CodexHouses.Page page, bool lower)
             {
-                var labels = await ReadVisibleKiboLabelsAsync(current, ocr, locale, cancel).ConfigureAwait(false);
+                var (labels, empty, more) = await CodexPicker.HouseLabels(current, ocr, locale, cancel).ConfigureAwait(false);
+                if (!lower && empty && !more) CodexLog(Program.Text("codex.message162"));
                 var names = new List<string>(labels.Count);
                 (Pixel At, string Raw, string Key, string Id, string Name, int Skill)? choice = null;
-                foreach (var (at, raw) in labels)
+                foreach (var (at, text) in labels)
                 {
+                    string raw = CompactText(text);
                     string clean = StripKiboTraitPrefixes(raw);
                     var hit = MatchUnreachedByName(clean, unreached, allCatalogNames);
                     if (hit is { } match)
@@ -556,8 +506,9 @@ internal sealed partial class Workbench
 
                 // Save all visible names before selecting the first one. Zero reads
                 // on a non-empty screen leave it pending, never a negative cache hit.
-                if (lower) page.ObserveBottom(names.Count > 0 ? names.ToArray() : null);
-                else page.ObserveTop(names.Count > 0 ? names.ToArray() : null, labels.Count > 5 || names.Count == 0);
+                var observed = empty || names.Count > 0 ? names.ToArray() : null;
+                if (lower) page.ObserveBottom(more ? null : observed);
+                else page.ObserveTop(observed, more);
                 if (choice is not { } picked) return false;
                 cancel.ThrowIfCancellationRequested();
                 pickedNames.Add(picked.Key);
