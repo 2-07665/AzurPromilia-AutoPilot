@@ -1,0 +1,37 @@
+.canvas .farm-forms-anchor {
+  position: relative; flex: 0 0 100%; pointer-events: none; min-width: 0;
+}
+.farm-forms-anchor > * { pointer-events: auto; }
+.canvas .farm-forms-button { width: 37px; height: 37px; }
+.canvas .farm-forms-button svg { width: 19px; height: 19px; }
+.canvas .farm-forms-panel {
+  width: min(316px, calc(100vw - 40px)); position: absolute; top: calc(100% + 7px); left: 0;
+  max-height: calc(100vh - 268px); overflow: auto; border-radius: 16px; padding: 12px;
+  background: var(--panel); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.farm-forms-heading { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; }
+.farm-forms-heading .icon-button { width: 24px; height: 24px; }
+.farm-forms-heading .icon-button:first-child { color: var(--green-text); cursor: help; }
+.farm-forms-heading strong { font-size: 14px; }
+.farm-forms-heading span { margin-right: auto; color: var(--green-text); font-weight: 600; }
+.farm-forms-panel table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.farm-forms-panel th { text-align: center; font-size: 12px; padding: 0; font-weight: 500; }
+.farm-forms-panel thead th { height: 33px; background: var(--wash); color: var(--sub); white-space: nowrap; }
+.farm-forms-panel thead th:first-child { border-radius: 8px 0 0 8px; }
+.farm-forms-panel thead th:last-child { border-radius: 0 8px 8px 0; }
+.farm-forms-panel th:first-child { width: 74px; padding-left: 8px; text-align: left; }
+.farm-forms-panel th b { color: var(--green-text); font-weight: 600; font-size: 11px; }
+.farm-forms-panel td { text-align: center; padding: 0; }
+.farm-forms-panel tbody :is(td,th) { border-bottom: 1px solid var(--stroke); }
+.farm-forms-panel td:nth-child(5), .farm-forms-panel thead th:last-child { border-left: 1px solid var(--edge); }
+.farm-forms-panel label { height: 36px; display: grid; place-items: center; cursor: pointer; border-radius: 7px; }
+.farm-forms-panel label:hover { background: var(--hover); }
+.farm-forms-panel input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+.farm-forms-panel small { display: block; text-align: center; padding-top: 10px; color: var(--sub); font-size: 12px; }
+@container (min-width: 1250px) {
+  .findings-filters .farm-forms-anchor { position: absolute; left: -353px; top: 46px; }
+}
+@container (max-width: 475px) {
+  .findings-filters .farm-forms-anchor { margin-top: 43px; }
+}
+.findings-map .findings-warning { left: 62px; }

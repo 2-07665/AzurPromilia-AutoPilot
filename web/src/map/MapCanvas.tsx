@@ -1,6 +1,7 @@
 import { useRelief } from './TerrainMap'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { discoveryLayer } from './discoveryFilters'
+import { FarmForms } from './FarmForms'
 import { LayerMenu } from './LayerMenu'
 import { AtlasSwitcher, MapControls } from './MapControls'
 import { useMapLayers } from './useMapLayers'
@@ -83,7 +84,7 @@ export function MapCanvas({ activeLine, station, records, atlas, visible, review
   const liveVisible = !liveMap || liveMap === atlas?.id
   const switching = useAction()
   const otherMap = atlas?.id === 'felis' ? 'sprout-valley' : 'felis'
-  const [menu, setMenu] = useState<'atlas' | 'layers' | ExploreMenu>()
+  const [menu, setMenu] = useState<'atlas' | 'layers' | 'forms' | ExploreMenu>()
   const shiny = page === 'farm_shiny'
   const prefs = useMapLayers(reviewing ? 'history' : ed ? ed.group === 'shiny' ? 'farmEdit' : 'patrolEdit'
     : shiny || page === 'farm' ? 'farm' : 'patrol')
@@ -198,7 +199,7 @@ export function MapCanvas({ activeLine, station, records, atlas, visible, review
   useEffect(() => {
     if (!active) return
     function keyboard(event: KeyboardEvent) {
-      if (event.key === 'Escape' && (menu === 'layers' || menu === 'explore' || menu === 'cursor' || menu === 'overlay')) {
+      if (event.key === 'Escape' && (menu === 'forms' || menu === 'layers' || menu === 'explore' || menu === 'cursor' || menu === 'overlay')) {
         setMenu(undefined)
         return
       }
@@ -299,6 +300,7 @@ export function MapCanvas({ activeLine, station, records, atlas, visible, review
           else configure('atlas')
         }}><ImagePlus size={14} />{t(imageError ? 'map.imageRetry' : 'map.import')}</button>}
         {atlas && !ed && (shiny || !empty) && <DiscoveryFilters mapId={atlas.id} layers={layers} setLayers={setLayers} />}
+        {shiny && !ed && <FarmForms open={menu === 'forms'} toggle={() => setMenu(menu === 'forms' ? undefined : 'forms')}/>}
       </div>
       <div className="map-top-right">
         {!ed && taskActive && liveVisible && <MeasuredMark mark={setPosition}/>}

@@ -61,3 +61,61 @@ export function reorderRoutes(routes: Summary[], checked: string[], map: string,
   const selected = new Set(checked)
   return { order, checked: replaceSlots(checked, order.filter(id => local.has(id) && selected.has(id))) }
 }
+
+export type RouteGroup = { mapId: string; name: string; ids: string[] }
+
+export function readGroups(value: unknown): RouteGroup[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(g => g && typeof g.mapId === 'string' && typeof g.name === 'string' && g.name.trim() &&
+    Array.isArray(g.ids) && g.ids.every((id: unknown) => typeof id === 'string'))
+}
+
+// A route belongs to one group on its own map. Removing a group releases its members.
+export function editGroups(groups: RouteGroup[], mapId: string, previous: string, next?: RouteGroup) {
+  const moved = new Set(next?.ids)
+  const result = groups.flatMap(group => {
+    if (group.mapId !== mapId) return [group]
+    if (group.name === previous) return next ? [next] : []
+    return [{ ...group, ids: group.ids.filter(id => !moved.has(id)) }]
+  })
+  if (next && !previous) result.push(next)
+  return result
+}
+
+// Keep the existing drag order inside each section. Empty named groups remain editable.
+export function routeSections(rows: Summary[], groups: RouteGroup[]) {
+  const rest = new Set(rows)
+  const sections = groups.map(({ name, ids }) => {
+    const members = new Set(ids)
+    return { name, rows: rows.filter(row => members.has(row.id) && rest.delete(row)) }
+  })
+  if (rest.size) sections.push({ name: '', rows: [...rest] })
+  return sections
+}
+
+// A drop on a group heading appends. A row anchor also works in a filtered list:
+// the hidden members keep their relative order and other maps keep their queue slots.
+export function transferRoute(routes: Summary[], checked: string[], groups: RouteGroup[], mapId: string,
+  id: string, destination: string, anchor?: string, after = false) {
+  const local = routes.filter(row => row.mapId === mapId)
+  const sections = routeSections(local, groups.filter(group => group.mapId === mapId))
+  const source = sections.find(section => section.rows.some(row => row.id === id))
+  if (!source || source.name === destination) return
+  if (!destination && !sections.some(section => !section.name)) sections.push({ name: '', rows: [] })
+  const target = sections.find(section => section.name === destination)
+  if (!target) return
+  const at = anchor === undefined ? target.rows.length : target.rows.findIndex(row => row.id === anchor)
+  if (at < 0) return
+  const ids = sections.flatMap(section => {
+    const members = section.rows.filter(row => row.id !== id).map(row => row.id)
+    if (section === target) members.splice(at + (anchor !== undefined && after ? 1 : 0), 0, id)
+    return members
+  })
+  const updated = groups.map(group => {
+    if (group.mapId !== mapId) return group
+    if (group.name === source.name) return { ...group, ids: group.ids.filter(key => key !== id) }
+    if (group.name === destination) return { ...group, ids: [...group.ids, id] }
+    return group
+  })
+  return { groups: updated, ...reorderRoutes(routes, checked, mapId, ids) }
+}

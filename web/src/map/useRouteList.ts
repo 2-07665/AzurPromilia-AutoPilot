@@ -3,9 +3,10 @@ import type { Home, Summary } from '../model'
 import { routesFor } from '../routes'
 import { report } from '../ui'
 import { farmShinyRoutesKey, readChecked } from '../workflowPlan'
-import { reorderRoutes, restoreOrder, restorePatrolHidden, selectRoutes, sortedRoutes } from './routeOrder'
+import { transferRoute, editGroups, readGroups, routeSections, type RouteGroup, reorderRoutes, restoreOrder, restorePatrolHidden, selectRoutes, sortedRoutes } from './routeOrder'
 
-type RoutePrefs = { checked: string[]; hidden: string[]; order: string[] }
+type RoutePrefs = { checked: string[]; hidden: string[]; order: string[]; groups?: RouteGroup[] }
+const noGroups: RouteGroup[] = []
 type Purpose = 'patrol' | 'farm_shiny'
 
 function initial(home: Home | undefined, purpose: Purpose, storage: string): RoutePrefs {
@@ -17,7 +18,8 @@ function initial(home: Home | undefined, purpose: Purpose, storage: string): Rou
       const checked = [...new Set<string>(prefs.checked)]
       const order = [...new Set<string>(prefs.order)]
       const hidden = purpose === 'patrol' ? restorePatrolHidden(rows, prefs.hidden, prefs.manualVisibility) : prefs.hidden
-      return { checked, hidden, order: restoreOrder(rows, order, checked) }
+      return { checked, hidden, order: restoreOrder(rows, order, checked),
+        groups: purpose === 'farm_shiny' ? readGroups(prefs.groups) : undefined }
     }
     if (purpose === 'farm_shiny') {
       const checked = readChecked(localStorage.getItem(farmShinyRoutesKey))
@@ -59,7 +61,8 @@ export function useRouteList(home: Home | undefined, purpose: Purpose) {
   }
   function forget(id: string) {
     const keep = (key: string) => key !== id
-    set(p => ({ checked: p.checked.filter(keep), hidden: p.hidden.filter(keep), order: p.order.filter(keep) }))
+    set(p => ({ checked: p.checked.filter(keep), hidden: p.hidden.filter(keep), order: p.order.filter(keep),
+      groups: p.groups?.map(group => ({ ...group, ids: group.ids.filter(keep) })) }))
   }
   function toggle(ids: string[], add: boolean) {
     set(p => ({ ...p, checked: selectRoutes(routes, p.checked, ids, add) }))
@@ -73,9 +76,24 @@ export function useRouteList(home: Home | undefined, purpose: Purpose) {
     ids.splice(to, 0, moved)
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, visible[from].mapId, ids) }))
   }
+  function transfer(row: Summary, destination: string, anchor?: string, after?: boolean) {
+    set(p => {
+      const result = transferRoute(routes, p.checked, p.groups ?? [], row.mapId, row.id, destination, anchor, after)
+      return result ? { ...p, ...result } : p
+    })
+  }
+  function saveGroup(mapId: string, previous: string, next?: RouteGroup) {
+    set(p => {
+      const groups = editGroups(p.groups ?? [], mapId, previous, next)
+      const sections = routeSections(routesFor(routes, purpose, mapId), groups.filter(g => g.mapId === mapId))
+      const ids = sections.flatMap(section => section.rows.map(row => row.id))
+      return { ...p, groups, ...reorderRoutes(routes, p.checked, mapId, ids) }
+    })
+  }
   function resetOrder(map: string) {
-    const ids = sortedRoutes(routesFor(routes, purpose, map)).map(row => row.id)
+    const sorted = sortedRoutes(routesFor(routes, purpose, map))
+    const ids = routeSections(sorted, prefs.groups?.filter(g => g.mapId === map) ?? []).flatMap(s => s.rows.map(row => row.id))
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, map, ids) }))
   }
-  return { routes, checked, toggle, clear, forget, hasSelection: !!prefs.checked.length, hidden: prefs.hidden, visibility, move, resetOrder }
+  return { routes, checked, toggle, clear, forget, groups: prefs.groups ?? noGroups, saveGroup, transfer, hasSelection: !!prefs.checked.length, hidden: prefs.hidden, visibility, move, resetOrder }
 }

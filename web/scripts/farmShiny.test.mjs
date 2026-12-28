@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendJobs, compile, farmPreferences, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, groundDraft, playlistForExport, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
 import { editorGroup, editorRoutes } from '../src/routes.ts'
-import { sortedRoutes, restoreOrder, selectRoutes, reorderRoutes } from '../src/map/routeOrder.ts'
+import { markForm, readFormChecks, scanStart } from '../src/map/patrolTime.ts'
+import { transferRoute, editGroups, readGroups, routeSections, sortedRoutes, restoreOrder, selectRoutes, reorderRoutes } from '../src/map/routeOrder.ts'
 import { parseQueue } from '../src/queueMemory.ts'
 import { FIGHT_LEASH_M } from '../src/farmShinyRange.ts'
 import { readFileSync } from 'node:fs'
@@ -298,4 +299,55 @@ test('partial saved profiles fill missing slot defaults and keep explicit disabl
   assert.equal(rotation.smart_mash_sub_s, 5)
   assert.equal(rotation.ranged_pull_char, 0)
   assert.equal(rotation.ranged_pull_next_char, 1)
+})
+
+test('farm groups move members on one map and release routes when dissolved', () => {
+  const mapId = 'sprout-valley'
+  const first = { mapId, name: 'A', ids: ['a2', 'a1'] }
+  const other = { mapId: 'felis', name: 'A', ids: ['b1'] }
+  const saved = readGroups([first, other, null, { ids: 'invalid' }])
+  const next = editGroups(saved, mapId, '', { mapId, name: 'B', ids: ['a1'] })
+  assert.deepEqual(next[0].ids, ['a2'])
+  assert.deepEqual(next[1], other)
+  const renamed = editGroups(next, mapId, 'B', { mapId, name: 'C', ids: ['a1'] })
+  const released = editGroups(renamed, mapId, 'A')
+  assert.deepEqual(released.map(group => group.name), ['A', 'C'])
+  const parts = routeSections(lines.slice(0, 2), released.filter(group => group.mapId === mapId))
+  assert.deepEqual(parts.map(g => [g.name, g.rows.map(row => row.id)]), [['C', ['a1']], ['', ['a2']]])
+  assert.deepEqual(routeSections(lines.slice(0, 2), [first])[0].rows, lines.slice(0, 2))
+})
+
+test('25 manual slots share one game day across maps and reset at Beijing 04:00', () => {
+  const before = scanStart(Date.parse('2026-12-28T03:59:59.999+08:00'))
+  const after = scanStart(Date.parse('2026-12-28T04:00:00.000+08:00'))
+  let state = readFormChecks({ day: before, slots: [0, 0, 25, -1, '2'] }, before)
+  assert.deepEqual(state.slots, [0])
+  for (let slot = 0; slot < 25; slot++) state = markForm(state, before, slot, true)
+  assert.equal(state.slots.length, 25)
+  assert.equal(markForm(state, before, 24, false).slots.length, 24)
+  assert.deepEqual(readFormChecks(state, after).slots, [])
+  assert.deepEqual(markForm(state, after, 5, true), { day: after, slots: [5] })
+})
+
+test('dragging a line moves membership, preserves cross-map slots and respects an insertion anchor', () => {
+  const mapId = 'sprout-valley'
+  const c = { ...lines[0], id: 'a3' }
+  const rows = [lines[0], lines[2], lines[1], c]
+  const checked = ['a1', 'b1', 'a2']
+  const groups = [{ mapId, name: 'first', ids: ['a1'] }, { mapId, name: 'next', ids: ['a2', 'a3'] },
+    { mapId: 'felis', name: 'first', ids: ['b1'] }]
+  const result = transferRoute(rows, checked, groups, mapId, 'a1', 'next', 'a2', true)
+  assert.deepEqual(result.order, ['a2', 'b1', 'a1', 'a3'])
+  assert.deepEqual(result.checked, ['a2', 'b1', 'a1'])
+  assert.deepEqual(result.groups.map(g => g.ids), [[], ['a2', 'a3', 'a1'], ['b1']])
+  const before = transferRoute(rows, checked, groups, mapId, 'a1', 'next', 'a3')
+  assert.deepEqual(before.order, result.order)
+  const empty = transferRoute(rows, checked, result.groups, mapId, 'a3', 'first')
+  assert.deepEqual(empty.groups[0].ids, ['a3'])
+  assert.deepEqual(empty.checked, checked)
+  const other = transferRoute(rows, checked, groups, mapId, 'a1', '')
+  assert.deepEqual(other.order, ['a2', 'b1', 'a3', 'a1'])
+  assert.deepEqual(other.groups[0].ids, [])
+  assert.equal(transferRoute(rows, checked, groups, mapId, 'a1', 'deleted'), undefined)
+  assert.equal(transferRoute(rows, checked, groups, mapId, 'a1', 'next', 'b1'), undefined)
 })

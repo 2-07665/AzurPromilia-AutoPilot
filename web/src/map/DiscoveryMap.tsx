@@ -2,6 +2,7 @@ import { TerrainMap, useRelief } from './TerrainMap'
 import type { Relief } from './relief'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapControls } from './MapControls'
+import { FarmForms } from './FarmForms'
 import { LayerMenu } from './LayerMenu'
 import { useMapLayers } from './useMapLayers'
 import { ExploreControls, ExploreStatus, type ExploreMenu } from './ExploreControls'
@@ -72,7 +73,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
   }
   const [reveal, setReveal] = useState<number>()
   const [category, setCategory] = useState<CategoryFilter>('all')
-  const [menu, setMenu] = useState<'layers' | ExploreMenu>()
+  const [menu, setMenu] = useState<'layers' | 'forms' | ExploreMenu>()
   const [panel, open] = useState(true)
   const [selected, select] = useState<number>()
   const [details, expand] = useState<number>()
@@ -328,6 +329,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
           </button>)}
         </div>
         <IconButton icon={RefreshCw} className="float" label={t('common.refresh')} onClick={today.refresh} />
+        <FarmForms open={menu === 'forms'} toggle={() => setMenu(menu === 'forms' ? undefined : 'forms')}/>
       </div>
       {(!atlas.hasImage || imageError) && <button className="float findings-warning"
         onClick={() => imageError ? retry(n => n + 1) : configure('map')}>

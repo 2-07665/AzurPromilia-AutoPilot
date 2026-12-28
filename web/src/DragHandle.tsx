@@ -8,6 +8,7 @@ type Props = {
   count: number
   label: string
   disabled?: boolean
+  onTransfer?: (group: string, anchor?: string, after?: boolean) => void
   onExit?: (position: number, nest: number) => void
   onNest?: (to: number) => void
   onMove: (from: number, to: number) => void
@@ -23,11 +24,12 @@ const gripSelector = '[data-sort-grip]'
 const listSelector = '[data-sort-list]'
 
 // 同一列表内的 data-sort-row 按可见顺序编号。拖动只预览插入位置，松手时提交一次。
-export function DragHandle({ index, count, label, disabled, onMove, onNest, onExit }: Props) {
+export function DragHandle({ index, count, label, disabled, onMove, onNest, onExit, onTransfer }: Props) {
   const cancel = useRef<() => void>(undefined)
   const latest = useRef(onMove)
   latest.current = onMove
-  const locked = disabled || (count < 2 && !onExit)
+  const locked = disabled || (count < 2 && !onExit && !onTransfer)
+  const hintKey = onTransfer ? 'sort.groupHint' : 'sort.hint'
   useEffect(() => () => cancel.current?.(), [index, count, label, locked])
 
   function commit(list: HTMLElement, to: number) {
@@ -64,6 +66,8 @@ export function DragHandle({ index, count, label, disabled, onMove, onNest, onEx
     const outer = body?.closest<HTMLElement>(listSelector)
     const parents = outer ? [...outer.querySelectorAll<HTMLElement>(':scope > [data-sort-row]')] : []
     let outside = -1, other = -1
+    const groups = onTransfer ? list.closest<HTMLElement>('[data-sort-groups]') : null
+    let destination: HTMLElement | undefined
     let marker: HTMLElement | undefined
     const scroller = scrollBox(list)
     const hint = document.createElement('span')
@@ -81,10 +85,38 @@ export function DragHandle({ index, count, label, disabled, onMove, onNest, onEx
       })
     }
     function preview() {
+      if (destination) {
+        delete destination.dataset.sortReceive
+        destination = undefined
+      }
       if (marker) {
         delete marker.dataset.sortDrop
         delete marker.dataset.sortNest
         marker = undefined
+      }
+      if (groups) {
+        const hit = document.elementFromPoint(x, y)
+        const section = hit?.closest<HTMLElement>('[data-sort-group]')
+        if (section !== list) {
+          delete rows[to].dataset.sortDrop
+          to = index
+          hint.style.top = Math.max(4, y - 38) + 'px'
+          hint.textContent = label
+          if (!section || !groups.contains(section)) return
+          destination = section
+          destination.dataset.sortReceive = 'true'
+          // The space between two cards also belongs to the insertion slot.
+          const row = hit?.closest<HTMLElement>('[data-sort-id]') ?? (hit === section
+            ? [...section.querySelectorAll<HTMLElement>('[data-sort-id]')].find(el => el.getBoundingClientRect().top > y)
+            : undefined)
+          if (row && section.contains(row)) {
+            const box = row.getBoundingClientRect()
+            marker = row
+            marker.dataset.sortDrop = y < box.top + box.height / 2 ? 'before' : 'after'
+          }
+          hint.textContent = t('sort.toGroup', { name: section.dataset.sortLabel ?? '' }) + ' · ' + label
+          return
+        }
       }
       const bounds = body?.getBoundingClientRect()
       if (bounds && parents.length && (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom)) {
@@ -148,7 +180,11 @@ export function DragHandle({ index, count, label, disabled, onMove, onNest, onEx
         if (Math.abs(y - start) < 4 && (!onExit || Math.abs(x - startX) < 4)) return
         rows[index].dataset.sortSource = 'true'
         const box = rows[index].getBoundingClientRect()
-        hint.style.left = Math.max(4, box.left) + 'px'
+        // On the right-hand inspector keep the destination and insertion line visible.
+        if (groups && box.left > box.width + 20) {
+          hint.style.left = box.left - 12 + 'px'
+          hint.style.transform = 'translateX(-100%)'
+        } else hint.style.left = Math.max(4, box.left) + 'px'
         hint.style.maxWidth = Math.min(box.width, window.innerWidth - box.left - 4) + 'px'
         document.body.append(hint)
         if (scroller) frame = requestAnimationFrame(scroll)
@@ -159,9 +195,13 @@ export function DragHandle({ index, count, label, disabled, onMove, onNest, onEx
       if (e.pointerId !== pointerId) return
       const moved = hint.isConnected
       if (moved) move(e)
+      const group = destination?.dataset.sortGroup
+      const anchor = marker?.dataset.sortId
+      const after = marker?.dataset.sortDrop === 'after'
       reset()
       if (moved && list && rows.every((row, i) => row.isConnected && Number(row.dataset.sortRow) === i)) {
-        if (outside >= 0 && onExit) onExit(outside, other)
+        if (group !== undefined && onTransfer) onTransfer(group, anchor, after)
+        else if (outside >= 0 && onExit) onExit(outside, other)
         else if (nest >= 0 && onNest) onNest(nest)
         else commit(list, to)
       }
@@ -173,6 +213,7 @@ export function DragHandle({ index, count, label, disabled, onMove, onNest, onEx
       cancel.current = undefined
       cancelAnimationFrame(frame)
       hint.remove()
+      if (destination) delete destination.dataset.sortReceive
       if (marker) {
         delete marker.dataset.sortDrop
         delete marker.dataset.sortNest
@@ -197,7 +238,7 @@ export function DragHandle({ index, count, label, disabled, onMove, onNest, onEx
     button.addEventListener('lostpointercapture', reset)
   }
   return <button type="button" className="drag-handle" data-sort-grip disabled={locked}
-    aria-label={t('sort.grip', { name: label })} title={t('sort.hint')} aria-description={t('sort.hint')}
+    aria-label={t('sort.grip', { name: label })} title={t(hintKey)} aria-description={t(hintKey)}
     onPointerDown={begin} onKeyDown={keyboard} onClick={e => e.stopPropagation()}>
     <GripVertical size={16} aria-hidden />
   </button>
