@@ -35,6 +35,10 @@ internal sealed class FarmLine : IActivity
     public int Reached => _mixed?.Reached ?? _engine?.Index ?? 0;
     public bool FindSaved { get; private set; }
     public bool RetryFromStart { get; private set; }
+    public bool FlightFailed { get; private set; }
+    public int SkipStations => _mixed?.VisitedThrough ?? Reached;
+    public string? PartialReason => _mixed is { UnverifiedBosses: > 0 } ? "farm.bossUnconfirmed"
+        : _mixed is { Skipped: > 0 } ? "nav.gap" : null;
     public (WorldPoint Pin, int Slots)? HealingRetry { get; private set; }
     /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
     public bool Departed => _mixed?.Departed ?? _engine is { Departed: true };
@@ -45,7 +49,7 @@ internal sealed class FarmLine : IActivity
     public FarmLine(Route route, string version, GameSession game, RunJournal journal, FarmShots shots,
         AtlasInfo atlas, Func<GameSession, Route, int, GroundTravel, SweepCircuit?, IActivity> station,
         StationCooldowns cooldowns, Action<WorldPoint, long> onCleared,
-        int goalOffset = 0, (WorldPoint Pin, int Slots)? healing = null, bool lastLine = false)
+        int goalOffset = 0, (WorldPoint Pin, int Slots)? healing = null, bool lastLine = false, int skipStations = 0)
     {
         _route = route;
         _version = version;
@@ -59,7 +63,7 @@ internal sealed class FarmLine : IActivity
         }
         var position = route.Purpose == RoutePurpose.Mixed ? new Positioning(game) : null;
         var engine = _engine = new FarmEngine(game, route, position)
-        { GoalOffset = goalOffset };
+        { GoalOffset = goalOffset, SkipStations = skipStations };
         if (position != null)
         {
             try { _mixed = new(game, route, atlas, position, engine, station, cooldowns, onCleared, healing, lastLine); }
@@ -127,6 +131,10 @@ internal sealed class FarmLine : IActivity
         }
         switch (step)
         {
+            case FarmStep.FlightFailed:
+                run.Release();
+                FlightFailed = true;
+                return StepResult.Unavailable;
             case FarmStep.RestartLine:
                 if (_game.FallenParty != 0)
                 {
@@ -169,14 +177,9 @@ internal sealed class FarmLine : IActivity
                 run.Stage(run.Live with { Status = "farmShiny.findReturn", Target = start.Position }, _route.Name);
                 return StepResult.Continue;
             case FarmStep.Done:
-                if (_mixed is { UnverifiedBosses: > 0 })
+                if (PartialReason is { } incomplete)
                 {
-                    run.Fail("farm.bossUnconfirmed", $"boss={_mixed.UnverifiedBosses} skipped={_mixed.Skipped}");
-                    return StepResult.Partial;
-                }
-                if (_mixed is { Skipped: > 0 })
-                {
-                    run.Fail("nav.gap", $"skipped={_mixed.Skipped}");
+                    run.Fail(incomplete, $"boss={_mixed?.UnverifiedBosses} skipped={_mixed?.Skipped}");
                     return StepResult.Partial;
                 }
                 if (_mixed == null) run.Stage("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");

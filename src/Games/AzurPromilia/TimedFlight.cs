@@ -39,6 +39,7 @@ public sealed partial class TimedFlight : IRouteTravel
     public bool HasLayers => _planner.Layers != null;
 
     private readonly bool _knownDeparture;
+    internal Func<int, WorldPoint, bool>? ReadyForAlignment { get; init; }
 
     public TimedFlight(GameSession game, AtlasInfo atlas, Route route) : this(game, atlas, route, null) { }
 
@@ -325,7 +326,19 @@ public sealed partial class TimedFlight : IRouteTravel
         _movement.AllowClimb = _movement.FlightZ.HasValue && _game.Settings.CalibrateFlight &&
             _game.Pin != null && !_return!.Retained && !scene.InCombat;
         bool through = _canContinue && !movingHold;
-        var result = _movement.Advance(frame, scene, target, here, through, run, token,
+        // A plugin may take over precise XY alignment after the ordinary brake and rest checks.
+        // Only this measurement can qualify. Keep the planned point, steering and lift unchanged.
+        var driveTarget = target;
+        if (ReadyForAlignment != null && !_localStop && !_vertical.Pending &&
+            target is { Kind: WaypointKind.Stop, Travel: Travel.Air, AltitudeSeconds: 0 })
+        {
+            bool early = remaining > target.Radius && ReadyForAlignment(_index, here);
+            if (early) driveTarget = target with { Radius = remaining };
+            if (remaining <= driveTarget.Radius && _movement.Cruising(frame.CapturedMs))
+                run.Stage("nav.stopping", $"line={_route.Id} point={_index + 1} alignment={early} " +
+                    $"remaining={remaining:F2} radius={target.Radius:F2} frameAgeMs={run.NowMs - frame.CapturedMs}");
+        }
+        var result = _movement.Advance(frame, scene, driveTarget, here, through, run, token,
             nextPass: through && !_localStop && !_lastPoint && !_vertical.Pending && _movement.Delay != null
                 ? CloudApproach.Next(_route, _index) : null);
         if (movingHold)

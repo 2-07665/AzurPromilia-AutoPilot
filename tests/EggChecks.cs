@@ -15,6 +15,7 @@ internal static partial class Program
         Check(EggTargets.Match(nests, nestMap, new(14, 5)) == null &&
             EggTargets.Match(nests, nestMap, new(30, 5)) == null, "egg.receiptNoGuess");
         var vocabulary = new EggWords(["Egg"], ["Found", "x1"], ["Sell"]);
+        MineLabelChecks(vocabulary);
         Check(EggPrompt.FromIcons([(.81, 1178, 569), (.80, 1170, 623)]) is { Rows: 2, Selected: true, Wheel: 0 },
             "egg.currentRowWinsOverStrongerIcon");
         Check(EggPrompt.FromIcons([(.91, 1170, 569)]) is { Rows: 1, Selected: true, Wheel: 0 } &&
@@ -90,6 +91,21 @@ internal static partial class Program
             vocabulary.Name("Blue Egg", "RareBlueEgg") == "RareBlueEgg" &&
             vocabulary.Name("Egg", "BlueEgg") == "BlueEgg" &&
             vocabulary.Name("Blue Egg", "BiueEgg") == "BlueEgg", "egg.rewardReread");
+        PixelRect label = new(768, 685, 384, 96);
+        var title = new TextHit("Blue Egg", new(906, 720, 108, 24), .98);
+        Check(vocabulary.SameCard([title], label, "BlueEgg") &&
+            vocabulary.SameCard([title with { Text = "Blue Egg·Wind" }], label, "BlueEgg-Wind"),
+            "egg.confirmExactRewardLabel");
+        Check(!vocabulary.SameCard([], label, "BlueEgg") &&
+            !vocabulary.SameCard([title], label, "RareBlueEgg") &&
+            !vocabulary.SameCard([title with { Text = "Egg" }], label, "BlueEgg") &&
+            !vocabulary.SameCard([title with { Text = "Found Blue Egg x1" }], label, "BlueEgg") &&
+            !vocabulary.SameCard([title with { Text = "Sell Blue Egg" }], label, "BlueEgg") &&
+            !vocabulary.SameCard([title with { Score = .59 }], label, "BlueEgg") &&
+            !vocabulary.SameCard([title with { Bounds = new(770, 720, 108, 24) }], label, "BlueEgg") &&
+            !vocabulary.SameCard([title with { Bounds = new(906, 687, 108, 24) }], label, "BlueEgg") &&
+            !vocabulary.SameCard([title, new("Sell", new(906, 690, 108, 24))], label, "BlueEgg"),
+            "egg.rejectPartialLootAndUnrelatedLabels");
         var before = new EggReceipt("", "", new(5, 5, 16, 16), new(0, 5, 4, 2));
         var loot = before with { Loot = "Found Blue Egg" };
         var both = loot with { Card = "Blue Egg" };
@@ -193,6 +209,9 @@ internal static partial class Program
                 pending.ReviewChange(raw[0] with { Review = "falsePositive" }, toggle: true) == null,
                 "egg.receiptOverrideAndStaleMark");
             var fine = new FineApproach(atlas, true);
+            EggBrakeChecks(atlas);
+            EggDescentChecks(atlas);
+            EggHoverChecks(atlas);
             Check(FineApproach.ReleasePoint(atlas, At(0), null) == At(0) &&
                 FineApproach.ReleasePoint(atlas, At(0), [0, 0]) == At(0), "egg.noDropBias");
             var drop = FineApproach.ReleasePoint(atlas, At(0), [1.8, 1.8]);
@@ -205,6 +224,16 @@ internal static partial class Program
             Close(atlas.DistanceMeters(north, At(0)), 10 * atlas.MetersPerPixel / u, "egg.northTenPixels");
             Close(atlas.DistanceMeters(release, north), .52, "egg.releaseBeyondLanding");
             var ground = new FineApproach(atlas, false);
+            if (id == "felis")
+            {
+                var landing206 = FineApproach.LandingPoint(atlas, At(0), [0, -6.5536]);
+                var release206 = FineApproach.ReleasePoint(atlas, At(0), [0, -6.5536]);
+                Close(atlas.DistanceMeters(landing206, At(0)), 2, "egg.felisNorthTwoMeters");
+                Close(atlas.DistanceMeters(release206, At(0)), 2.52, "egg.felisDismountAllowance");
+                Check(ground.WalkingIn(release206, At(0), landing206) &&
+                    ground.WalkingIn(landing206, At(0), landing206) &&
+                    Geometry.Bearing(landing206, At(0)) == 180, "egg.felisWalkFromNorth");
+            }
             Check(ground.WalkingIn(north, At(0), north) && ground.WalkingIn(release, At(0), north) &&
                 !ground.WalkingIn(At(0), At(0), north) && !ground.WalkingIn(At(2), At(0), north) &&
                 !ground.WalkingIn(north, At(0), null) && !fine.WalkingIn(north, At(0), north),
@@ -289,6 +318,168 @@ internal static partial class Program
             Check(new FineApproach(atlas, false).Step(At(0), At(-2), 0, 0, true)
                 is { Keys: ["left"], Ms: <= 90 }, "egg.ground");
         }
+    }
+
+    private static void EggHoverChecks(AtlasInfo atlas)
+    {
+        WorldPoint nest = new(250, 500);
+        WorldPoint From(double distance, double bearing) =>
+            Geometry.Offset(nest, bearing + 180, distance * atlas.UnitsPerMeter);
+        var fine = new FineApproach(atlas, true);
+        Check(fine.AlignedLanding(.55, 173, 166, 165, true) && fine.AlignedLanding(.66, 59, 48, 45, true) &&
+            fine.AlignedLanding(.70, 359, 16, 22, true) && fine.AlignedLanding(.65, 44, 64, 61, true) &&
+            fine.AlignedLanding(.90, 291, 283, 267, false), "egg.keepMeasuredGoodLandings");
+        var near = From(.44, 123);
+        Check(fine.CloseLanding(near, near, nest, 144) &&
+            !fine.CloseLanding(near, From(.38, 123), nest, 144) &&
+            !fine.CloseLanding(near, near, nest, 154) &&
+            !fine.CloseLanding(From(.46, 0), From(.46, 0), nest, 25), "egg.closeLandingNeedsBothFixes");
+        Close(FineApproach.Landing(.70, 359, 359).Ahead, .18, "egg.leaveSpaceAfterDismount");
+        Check(FineApproach.Landing(.28, 117, 137).Ahead < -.25, "egg.forwardPulseWouldOvershoot");
+        var start = From(.70, 0);
+        foreach (double yaw in new[] { -29, -12, 0, 12, 29 })
+        foreach (double d in new[] { .43, .63, .85, .91, 1.52 })
+        {
+            var here = From(d, 0);
+            var target = fine.Approach(here, nest, true);
+            Check(fine.Plan(here, target, -yaw, 0, true, true).Eighth == 0,
+                "egg.noNearStrafeAfterCameraTurn");
+        }
+        double? Arrow(double? previous, double? last, WorldPoint latest)
+        {
+            var hover = new FineApproach(atlas, true);
+            hover.Stable(start, 0, .22, previous);
+            hover.Stable(start, 90, .22, previous);
+            return hover.Stable(latest, 180, .22, last) is { } median ? hover.HoverArrow(median, nest) : null;
+        }
+        Check(Arrow(357, 2, start) == 2 && Arrow(null, 2, start) == null && Arrow(90, 2, start) == null &&
+            Arrow(2, 2, From(.85, 0)) == null && Arrow(2, 2, From(.70, 15)) == null,
+            "egg.stableArrowAndPositionForTrim");
+    }
+
+    private static void EggDescentChecks(AtlasInfo atlas)
+    {
+        var fine = new FineApproach(atlas, true);
+        WorldPoint nest = new(350, 500);
+        double u = atlas.UnitsPerMeter;
+        var stop = new Waypoint(nest.X, nest.Y, Travel: Travel.Air);
+        var drop = stop with { AltitudeSeconds = -2 };
+        Check(FineApproach.Inbound(atlas, [stop, drop]) == null, "egg.noHorizontalApproach");
+        foreach (double axis in new double[] { 0, 43, 90, 180, 270, 359 })
+        {
+            WorldPoint At(double ahead, double side = 0) =>
+                Geometry.Offset(Geometry.Offset(nest, axis + 180, ahead * u), axis - 90, side * u);
+            var bend = At(9);
+            var bearing = FineApproach.Inbound(atlas, [new(18, 54), new(bend.X, bend.Y), stop, drop]);
+            Close(Geometry.Turn(axis, bearing!.Value), 0, "egg.useFinalHorizontalBearing");
+            bool Accept(double ahead, double side = 0) => fine.InZone(At(ahead, side), At(ahead, side), nest, bearing);
+            Check(Accept(.65) && Accept(.70, .14) && Accept(.74) && !Accept(.76) &&
+                !Accept(.66, .21) && !Accept(.54, -.32), "egg.onlyInboundExtension");
+            Check(Accept(-.31) && Accept(0, .31) && !Accept(-.33) && !Accept(0, -.33) &&
+                !Accept(-.69) && !Accept(0, .65) && !fine.InZone(At(.68), At(.68), nest, null) &&
+                !fine.InZone(At(.69), At(.69, -.22), nest, bearing), "egg.tightElsewhereAndLatestFix");
+            Check(FineApproach.FacingIn(axis, axis + 25) && !FineApproach.FacingIn(axis, axis - 31) &&
+                !FineApproach.FacingIn(axis, null) && !FineApproach.FacingIn(null, axis) &&
+                !fine.InZone(At(0, .60), At(0, .60), nest, axis, .40, .80) &&
+                !fine.InZone(At(-.60), At(-.60), nest, axis, .40, .80), "egg.fallbackHonoursApproachSide");
+            Check(fine.LineUp(At(.61, -.49), nest, bearing) == nest &&
+                fine.LineUp(At(.70, .89), nest, bearing) == nest, "egg.noForcedLateralTarget");
+            Close(atlas.DistanceMeters(fine.LineUp(At(2.1, .62), nest, bearing), At(.70)), 0, "egg.convergeFromDistance");
+            Close(atlas.DistanceMeters(fine.LineUp(At(1.45), nest, bearing), At(.70)), 0, "egg.preserveReleaseGap");
+            Check(fine.LineUp(At(-.6), nest, bearing) == nest && fine.LineUp(At(.27), nest, bearing) == nest,
+                "egg.neverReverseToRecoverGap");
+            var near = At(.37);
+            var pulse = fine.Plan(near, nest, axis, 0, true, true);
+            Check(fine.HoldBeforeCrossing(near, near, nest, axis, axis, pulse) &&
+                !fine.HoldBeforeCrossing(near, near, nest, axis, axis + 90, pulse) &&
+                !fine.HoldBeforeCrossing(near, At(.37, .28), nest, axis, axis, pulse) &&
+                !fine.HoldBeforeCrossing(near, near, nest, axis + 180, axis, pulse) &&
+                !fine.HoldBeforeCrossing(near, near, nest, axis, null, pulse), "egg.holdOnlyWithSafeForwardLanding");
+            var start = At(.98);
+            var planned = fine.Plan(start, fine.LineUp(start, nest, axis), axis, 0, true, true);
+            Check(!fine.WouldCross(start, nest, planned) && planned.Ms == 32 &&
+                fine.Apply(start, planned) is (["forward"], 32), "egg.forecastUsesActualCappedPulse");
+        }
+        // Measured first fixes on 150102 (both attempts), 150124 and 150105.
+        Check(FineApproach.CanDescend(1.05, false, false) && FineApproach.CanDescend(.63, false, false) &&
+            FineApproach.CanDescend(.38, true, false) && FineApproach.CanDescend(.43, true, false) &&
+            FineApproach.CanDescend(.36, false, false), "egg.noTightPreDescentRetry");
+        Check(!FineApproach.CanDescend(1.11, false, false) && !FineApproach.CanDescend(.71, true, false) &&
+            FineApproach.CanDescend(.71, true, true), "egg.separateDescentAndDismount");
+        Check(FineApproach.AtCore(.38, true) && !FineApproach.AtCore(.38, false) &&
+            !FineApproach.AtCore(.43, true) && !FineApproach.AtCore(.60, true) &&
+            FineApproach.AtCore(.31, false), "egg.smallReleaseCoreWithReliableFix");
+        var first = Geometry.Offset(Geometry.Offset(nest, 281, .37 * u), 11, .09 * u);
+        var last = Geometry.Offset(nest, 345 + 180, .60 * u);
+        Check(fine.InZone(first, first, nest, 101) && !fine.InZone(last, last, nest, 101, .40, .80)
+            && fine.HoldBeforeCrossing(first, first, nest, 101, 94, fine.Plan(first, nest, 101, 0, true, true)),
+            "egg.150229ProjectionBeforeAndAfterDescent");
+    }
+
+    private static void EggBrakeChecks(AtlasInfo atlas)
+    {
+        double u = atlas.UnitsPerMeter;
+        WorldPoint goal = new(350, 500);
+        var stop = new Waypoint(goal.X, goal.Y, Radius: 2.7, Travel: Travel.Air);
+        var drop = stop with { AltitudeSeconds = -2 };
+        var east = new Waypoint(goal.X + 36 * u, goal.Y, WaypointKind.Takeoff);
+        Waypoint[] direct = [east, stop, drop];
+        WorldPoint Near(double extra, double direction = 90) =>
+            Geometry.Offset(goal, direction, stop.Radius + extra * u);
+        bool Brake(WorldPoint here) => FineApproach.BrakeForAlignment(atlas, direct, 1, here);
+        bool Early(WorldPoint here) => FineApproach.BrakeForAlignment(atlas, direct, 1, here, direct: true);
+        WorldPoint Inbound(double ahead, double side) =>
+            Geometry.Offset(Geometry.Offset(goal, 90, ahead * u), 180, side * u);
+        Check(Early(Near(1.69)) && !Early(Near(1.71)) && !Early(Near(.2, 270)) &&
+            !Early(Inbound(3.35, 1.55)) && !Early(Near(-.05)), "egg.extendedInboundBrake");
+        if (atlas.Id == "sprout-valley")
+            Check(Early(Inbound(3.11, 1.05)) && !Brake(Inbound(3.11, 1.05)) &&
+                Early(Inbound(4.29, .90)) && !Brake(Inbound(4.29, .90)), "egg.brakeAtRecorded150102And150105");
+        Check(!FineApproach.BrakeForAlignment(atlas, [east, stop, drop with { Y = 505 }], 1, Near(.9), true) &&
+            !FineApproach.BrakeForAlignment(atlas, [east, stop], 1, Near(.9), true) &&
+            !FineApproach.BrakeForAlignment(atlas, [east, stop, drop], 2, Near(.9), true),
+            "egg.neverExpandTurnLiftOrLevelFinish");
+        Check(Brake(Near(.59)) && !Brake(Near(.61)) && !Brake(Near(-.05)), "egg.brakeOnlyInApproachBand");
+        Check(!Brake(Near(.2, 270)) && !Brake(Near(.2, 0)) && !Brake(Near(.2, 112)) &&
+            Brake(Near(.2, 95)), "egg.brakeOnlyIncomingSide");
+        Check(!FineApproach.BrakeForAlignment(atlas, direct, 0, Near(.2)) &&
+            !FineApproach.BrakeForAlignment(atlas, direct, 2, Near(.2)) &&
+            !FineApproach.BrakeForAlignment(atlas, [east, stop, stop with { Y = 505 }], 1, Near(.2)) &&
+            !FineApproach.BrakeForAlignment(atlas, [east, stop with { Kind = WaypointKind.Pass }, drop], 1, Near(.2)) &&
+            !FineApproach.BrakeForAlignment(atlas, [east, drop], 1, Near(.2)), "egg.noEarlyTurnTakeoffOrLift");
+        var lip = stop with { X = goal.X - 8 * u, AltitudeSeconds = -3 };
+        var end = stop with { Radius = 1.8 };
+        bool Side(double extra) => FineApproach.BrakeForAlignment(atlas, [lip, end], 1,
+            Geometry.Offset(goal, 270, end.Radius + extra * u));
+        Check(Side(.39) && !Side(.41) &&
+            !FineApproach.BrakeForAlignment(atlas, [stop, stop], 1, Near(.1)) &&
+            !FineApproach.BrakeForAlignment(atlas, [east with { X = goal.X + 5 * u }, stop], 1, Near(.1)),
+            "egg.shortHorizontalFinishAndNoVerticalRestart");
+    }
+
+    private static void MineLabelChecks(EggWords vocabulary)
+    {
+        var words = vocabulary with { MinePickup = "SecretEgg", MineTitle = "ForestMine" };
+        PixelRect content = new(0, 0, 1920, 1080), labels = new(1199, 439, 173, 368);
+        var top = EggPrompt.FromIcons([(.86, 1170, 569), (.87, 1178, 623)]);
+        var bottom = EggPrompt.FromIcons([(.86, 1178, 569), (.87, 1170, 623)]);
+        TextHit egg = new("Secret Egg??", new(1208, 559, 103, 20)), mine = new("Mine", new(1216, 613, 56, 20));
+        Check(words.MineChoice(top, [mine, egg], labels, content) is { Selected: true, Wheel: 0 },
+            "egg.mineHighlightedEgg");
+        Check(words.MineChoice(bottom, [egg, mine], labels, content) is { Selected: false, Wheel: 120 } &&
+            words.MineChoice(top, [egg with { Bounds = mine.Bounds }], labels, content) is { Selected: false, Wheel: -120 },
+            "egg.mineScrollRelativeToSelection");
+        Check(words.MineChoice(bottom, [mine], labels, content) == default &&
+            words.MineChoice(top, [egg with { Score = .4 }], labels, content) == default &&
+            words.MineChoice(top, [egg with { Text = "Egg" }], labels, content) == default &&
+            words.MineChoice(default, [egg], labels, content) == default, "egg.mineNoUnverifiedPickup");
+        Check(words.MineChoice(bottom, [new("SecretEgg", new(810, 401, 62, 14))],
+            new(799, 321, 115, 246), new(0, 29, 1280, 720)) is { Wheel: 120 }, "egg.mineScaledContent");
+        PixelRect title = new(1448, 205, 242, 60);
+        TextHit forest = new("Forest", new(1468, 222, 108, 26)), facility = new("Mine", new(1580, 222, 80, 26));
+        Check(words.MineVisible([facility, forest], title) && !words.MineVisible([facility], title) &&
+            !words.MineVisible([forest, facility with { Score = .4 }], title) &&
+            !words.MineVisible([egg with { Text = "ForestMine" }], title), "egg.mineFullTitleInCropOnly");
     }
 
     private static void EggHistoryChecks(DateTimeOffset reset, DateTime day)

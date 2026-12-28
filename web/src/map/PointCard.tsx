@@ -47,7 +47,7 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
   const relief = useRelief()
   const { farmShiny } = useWorkspace()
   const lineId = farmLineId(item)
-  const name = lineId && farmShiny.routes.find(line => line.id === lineId)?.name
+  const name = lineId && farmShiny.catalog.find(line => line.id === lineId)?.name
   const { detail, failure, retry } = useKiboDetail(item)
   const [broken, setBroken] = useState('')
   if (markerType(item) === 'manual') return <>

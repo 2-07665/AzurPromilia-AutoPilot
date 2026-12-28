@@ -37,6 +37,8 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private bool _begun, _healing;
     private long _waitLeft, _waitFrom, _finishedFrame = -1;
     public int Reached { get; private set; }
+    // A station can finish before a departure on the same point fails.
+    public int VisitedThrough { get; private set; } = engine.SkipStations;
     public bool Departed { get; private set; }
 
     private bool SkipBoss(RunContext run, Waypoint point)
@@ -136,8 +138,9 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         if (_commands.Length == 0)
         {
             if (Reached == 0) _hadReady = cooldowns.HasReady(route, run.NowMs);
-            _sweep = NewCircuit();
-            _commands = [.. MixedRoute.Commands(route, Reached, healedAt: healing?.Pin, circuit: _sweep)];
+            bool replay = Reached < VisitedThrough;
+            _sweep = replay ? null : NewCircuit();
+            _commands = [.. MixedRoute.Commands(route, Reached, skipStation: replay, healedAt: healing?.Pin, circuit: _sweep)];
             _cursor = 0;
         }
         var (action, point) = _commands[_cursor];
@@ -251,7 +254,13 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (arrival == Arrival.Approaching) return FarmStep.Running;
             if (arrival == Arrival.Skip && _moving.GroundGap && _cursor == 0 && action.Kind == "ground")
                 return RecoverGround(frame, run, cancel);
-            if (arrival != Arrival.Confirmed) return FarmStep.Failed;
+            if (arrival != Arrival.Confirmed)
+            {
+                if (_moving != _flight || run.FailureReason is not ("nav.launchFailed" or "nav.stillMounted" or "nav.flightLost"))
+                    return FarmStep.Failed;
+                if (Reached < VisitedThrough && _refreshAt is long cleared) RecordRefresh(run, cleared);
+                return FarmStep.FlightFailed;
+            }
             _moving = null;
             if (_returningToStart)
             {
@@ -278,7 +287,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             }
             // Decide only at the measured centre, before dismounting. Never skip
             // the ongoing visit midway through a circuit after its first fight.
-            if (_cursor == 0 && point.Station != null)
+            if (_cursor == 0 && Reached >= VisitedThrough && point.Station != null)
             {
                 long remaining = cooldowns.SkipMs(route, point, run.Id, run.NowMs, _hadReady);
                 if (SkipBoss(run, point) || remaining > 0)
@@ -447,6 +456,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         cancel.ThrowIfCancellationRequested();
         _finishedFrame = frame?.Sequence ?? -1;
         _started = false;
+        if (_commands[_cursor].Action.Kind is "s" or "normal") VisitedThrough = Reached + 1;
         if (++_cursor < _commands.Length) return FarmStep.Running;
         // Keep the first eligible time, but publish only after the whole station
         // succeeds. A later special sighting or failed sweep must win.

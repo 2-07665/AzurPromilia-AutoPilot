@@ -64,6 +64,42 @@ export function reorderRoutes(routes: Summary[], checked: string[], map: string,
 
 export type RouteGroup = { mapId: string; name: string; ids: string[] }
 
+function groupRoutes(rows: Summary[], key: (row: Summary) => string) {
+  const grouped = new Map<string, Summary[]>()
+  for (const row of rows) {
+    const name = key(row)
+    if (!grouped.has(name)) grouped.set(name, [])
+    grouped.get(name)!.push(row)
+  }
+  return grouped
+}
+
+// One-time import of the old patrol headings. An explicitly saved [] means the user dissolved them.
+export function patrolGroups(rows: Summary[], label: (row: Summary) => string) {
+  return [...groupRoutes(sortedRoutes(rows), row => row.mapId)].flatMap(([mapId, local]) =>
+    [...groupRoutes(local, label)].map(([name, members]) => ({ mapId, name, ids: members.map(r => r.id) })))
+}
+
+export function listedRoutes(rows: Summary[], removed: string[]) {
+  const archived = new Set(removed)
+  return {
+    routes: rows.filter(row => row.source === 'local' || !archived.has(row.id)),
+    removed: rows.filter(row => row.source !== 'local' && archived.has(row.id)),
+  }
+}
+
+export function restoreRoutes(catalog: Summary[], prefs: { removed: string[]; groups: RouteGroup[]; checked: string[] },
+  map: string, ids: string[], defaults?: RouteGroup[], resetOrder = false) {
+  const local = catalog.filter(row => row.mapId === map)
+  const eligible = new Set(local.filter(row => row.source !== 'local').map(row => row.id))
+  const selected = new Set(ids.filter(id => eligible.has(id)))
+  const removed = prefs.removed.filter(id => !selected.has(id))
+  if (!defaults && !resetOrder) return { removed }
+  const groups = defaults ? [...prefs.groups.filter(g => g.mapId !== map), ...defaults] : prefs.groups
+  const sections = routeSections(resetOrder ? sortedRoutes(local) : local, groups.filter(g => g.mapId === map))
+  return { removed, groups, ...reorderRoutes(catalog, prefs.checked, map, sections.flatMap(s => s.rows.map(r => r.id))) }
+}
+
 export function readGroups(value: unknown): RouteGroup[] {
   if (!Array.isArray(value)) return []
   return value.filter(g => g && typeof g.mapId === 'string' && typeof g.name === 'string' && g.name.trim() &&
@@ -91,6 +127,14 @@ export function routeSections(rows: Summary[], groups: RouteGroup[]) {
   })
   if (rest.size) sections.push({ name: '', rows: [...rest] })
   return sections
+}
+
+// Map boundaries keep identically named groups independent, including ungrouped routes.
+export function workflowSections(shown: Summary[], groups: RouteGroup[]) {
+  return [...groupRoutes(shown, row => row.mapId)].flatMap(([mapId, local]) => {
+    const sections = routeSections(local, groups.filter(group => group.mapId === mapId))
+    return sections.filter(section => section.rows.length).map(section => ({ mapId, ...section }))
+  })
 }
 
 // A drop on a group heading appends. A row anchor also works in a filtered list:

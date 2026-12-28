@@ -82,7 +82,6 @@ export function usePatrol(home?: Home) {
   const [previewId, preview] = useState('')
   const [rounds, setRounds] = useState(1)
   const [resume, setResume] = useState(false)
-  const [query, search] = useState('')
   function jobs(selection = list.checked): Job[] {
     return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume, category: 'daily' }))
   }
@@ -91,7 +90,7 @@ export function usePatrol(home?: Home) {
     preview('')
   }
   return { ...list, previewId, preview, jobs, clear, canClear: list.hasSelection || !!previewId,
-    rounds, setRounds, resume, setResume, query, search }
+    rounds, setRounds, resume, setResume }
 }
 export type Patrol = ReturnType<typeof usePatrol>
 export type Today = ReturnType<typeof useToday>

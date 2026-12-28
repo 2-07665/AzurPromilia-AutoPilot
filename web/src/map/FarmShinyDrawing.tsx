@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import L from 'leaflet'
+import { useActiveLine } from '../bridge'
 import type { FoundEvents } from '../FarmShinyRecords'
 import { report } from '../ui'
 import { FIGHT_LEASH_M } from '../farmShinyRange'
@@ -18,7 +19,13 @@ export const FIT_FARM_SHINY = 'apap:fit-farm-shiny'
 export function FarmShinyDrawing({ map, atlas, layers, records, hovered, activeLine }: {
   map: L.Map; atlas: Atlas; layers: Layers; records: FoundEvents; hovered: string; activeLine: string
 }) {
-  const { selected: previewId, farmShiny: { routes, checked, hidden } } = useWorkspace()
+  const { selected: previewId, farmShiny: { routes: visible, catalog, checked, hidden } } = useWorkspace()
+  const live = useActiveLine()
+  const routes = useMemo(() => {
+    if (!live || visible.some(row => row.id === live)) return visible
+    const current = catalog.find(row => row.id === live)
+    return current ? [...visible, current] : visible
+  }, [live, catalog, visible])
   const routeId = activeLine || previewId
   const group = useGroup(map)
   const highlight = useGroup(map)

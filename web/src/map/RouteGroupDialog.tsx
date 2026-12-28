@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { Summary } from '../model'
-import { t } from '../text'
+import { mapName, t } from '../text'
 import { Dialog, Field } from '../ui'
 import type { RouteGroup } from './routeOrder'
 
-export function FarmGroupDialog({ rows, groups, previous, selected, locked, close, save }: {
-  rows: Summary[]; groups: RouteGroup[]; previous: string; selected: Map<string, number>
+export function RouteGroupDialog({ rows, groups, previous, selected, locked, close, save }: {
+  rows: Summary[]; groups: RouteGroup[]; previous: string; selected: Set<string>
   locked: boolean; close: () => void; save: (name?: string, ids?: string[]) => void
 }) {
   const [name, rename] = useState(previous)
@@ -51,5 +51,41 @@ export function FarmGroupDialog({ rows, groups, previous, selected, locked, clos
       </label>)}
     </div>
     {!!moving && <small className="warn-ink">{t('farmGroup.move', { n: moving })}</small>}
+  </Dialog>
+}
+
+export function RestoreRoutesDialog({ map, rows, locked, close, restore }: {
+  map: string; rows: Summary[]; locked: boolean; close: () => void
+  restore: (ids: string[], groups: boolean, order: boolean) => void
+}) {
+  const [ids, choose] = useState(() => rows.filter(r => r.source === 'builtin').map(r => r.id))
+  const [groups, setGroups] = useState(false)
+  const [order, setOrder] = useState(false)
+  return <Dialog title={t('routeList.restore')} className="farm-group-dialog" close={close} focusBody footer={<>
+    <button className="button" onClick={close}>{t('common.cancel')}</button>
+    <button className="button primary" disabled={locked || !(ids.length || groups || order)}
+      onClick={() => restore(ids, groups, order)}>{t('common.apply')}</button>
+  </>}>
+    <small>{t('routeList.scope', { map: mapName(map) })}</small>
+    {rows.length ? <>
+      <div className="caption">
+        <b>{t('routeList.removed', { n: ids.length, total: rows.length })}</b>
+        <button className="link" onClick={() => choose(ids.length === rows.length ? [] : rows.map(row => row.id))}>
+          {t(ids.length === rows.length ? 'patrol.clear' : 'common.selectAll')}
+        </button>
+      </div>
+      <div className="farm-group-members">
+        {rows.map(row => <label className="check" key={row.id}>
+          <input type="checkbox" checked={ids.includes(row.id)} onChange={e =>
+            choose(e.target.checked ? [...ids, row.id] : ids.filter(id => id !== row.id))}/>
+          <span className="line" title={row.name}>{row.name}</span><small>{t('task.' + row.source)}</small>
+        </label>)}
+      </div>
+    </> : <small>{t('routeList.none')}</small>}
+    <label className="check"><input type="checkbox" checked={order} onChange={e => setOrder(e.target.checked)}/>
+      {t('patrol.restoreOrder')}</label>
+    <label className="check"><input type="checkbox" checked={groups} onChange={e => setGroups(e.target.checked)}/>
+      {t('routeList.resetGroups')}</label>
+    {groups && <small className="warn-ink">{t('routeList.resetHelp')}</small>}
   </Dialog>
 }

@@ -1,16 +1,67 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Base;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
+internal enum LandingDecision { Wait, Dismount, Released, Landed, StillMounted, Timeout }
+
 internal sealed class LandingSettle
 {
-    private long? _since;
+    private readonly ConfirmTracker _remounted = new(2, 2);
+    private long? _since, _started, _released;
+    private long _lastPress;
     public long? Since => _since;
-    public void Reset() => _since = null;
+    public int Attempts { get; private set; }
+    public void Reset()
+    {
+        _started = _released = null;
+        Attempts = 0;
+        _lastPress = 0;
+        LoseView();
+    }
+
+    public void LoseView()
+    {
+        _since = null;
+        _remounted.Reset();
+    }
+
+    // A release starts a bounded confirmation window. A new press after a
+    // confirmed remount can start another one, a flickering icon cannot.
+    public LandingDecision Observe(long now, long capturedMs, bool visible, bool mounted)
+    {
+        _started ??= now;
+        bool expired = now - (_released ?? _started.Value) >= 6000;
+        if (!visible || capturedMs < _lastPress)
+        {
+            LoseView();
+            return expired ? LandingDecision.Timeout : LandingDecision.Wait;
+        }
+        if (Ready(capturedMs, mounted)) return LandingDecision.Landed;
+        if (!mounted)
+        {
+            _remounted.Reset();
+            if (_released == null)
+            {
+                _released = now;
+                return LandingDecision.Released;
+            }
+            return expired ? LandingDecision.Timeout : LandingDecision.Wait;
+        }
+        if (_released != null && !_remounted.ConfirmCurrent(true, capturedMs, 120))
+            return expired ? LandingDecision.Timeout : LandingDecision.Wait;
+        if (expired || Attempts == 3 && capturedMs - _lastPress >= 1800) return LandingDecision.StillMounted;
+        if (Attempts == 3 || Attempts > 0 && capturedMs - _lastPress < 1400) return LandingDecision.Wait;
+        Attempts++;
+        _lastPress = now;
+        _released = null;
+        _remounted.Reset();
+        return LandingDecision.Dismount;
+    }
 
     public bool Ready(long capturedMs, bool mounted)
     {
-        if (mounted) { Reset(); return false; }
+        if (mounted) { _since = null; return false; }
         _since ??= capturedMs;
         return capturedMs - _since >= 2500;
     }

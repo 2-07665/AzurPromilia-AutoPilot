@@ -68,7 +68,7 @@ function at<T>(items: T[], index: number, replacement: T): T[] {
 }
 
 export function useEditor(editing: boolean) {
-  const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged, selectMap } = useWorkspace()
+  const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged, selectMap, patrol: patrolList, farmShiny } = useWorkspace()
   const [draft, setDraft] = useState<Draft>()
   const [drawing, setDrawing] = useState<Sketch>()
   const [history, setHistory] = useState(emptyHistory)
@@ -399,6 +399,11 @@ export function useEditor(editing: boolean) {
     if (!saved || copyOnly || !home) return
     void run(async () => {
       await request('deleteRoute', { id: saved.id, baseHash: route?.baseHash }).catch(preserveDraft)
+      if (group === 'shiny') farmShiny.forget(saved)
+      else {
+        patrolList.forget(saved)
+        if (patrolList.previewId === saved.id) patrolList.preview('')
+      }
       confirmDelete(false)
       reset(blank(home.atlas, group === 'shiny'))
       await refreshRoutes()

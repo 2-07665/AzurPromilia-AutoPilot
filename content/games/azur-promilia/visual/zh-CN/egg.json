@@ -2,6 +2,10 @@
   "egg": [
     "蛋"
   ],
+  "pickupRows": { "x": 1199, "y": 439, "width": 173, "height": 368 },
+  "minePickup": "神秘的蛋",
+  "mineTitle": "迷迹森林采矿场",
+  "mineArea": { "x": 1448, "y": 205, "width": 242, "height": 60 },
   "loot": [
     "获得",
     "獲得",

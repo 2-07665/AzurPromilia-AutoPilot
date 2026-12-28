@@ -155,6 +155,8 @@ public sealed partial class GroundTravel : IRouteTravel
         _atOriginSince = null;
         _reviewing = false;
         _launchedAt = _missingFlightAt = 0;
+        _launchAttempts = 0;
+        _onFoot.Reset();
         _departureHandled = false;
         _lastInteract = _noPromptAt = 0;
         _atDestination = false;
@@ -183,7 +185,8 @@ public sealed partial class GroundTravel : IRouteTravel
         _game.Scanner?.Reset();
         _movement.Reset();
         bool restartOrigin = (Spatial || (_route.Flight && _target?.Teleport != null)) && _index == 0 && !_departureHandled;
-        if (restartOrigin) _launchedAt = 0;
+        if (restartOrigin && !Mixed) _launchedAt = 0;
+        _onFoot.Reset();
         if (!Mixed)
             _position.Reset(_wasControlling && !restartOrigin ? null : _target?.Teleport, departure: _target,
                 requireTeleport: restartOrigin);
@@ -244,6 +247,7 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         if (scene == null || frame == null)
         {
+            if (Mixed) _onFoot.Reset();
             EndMovingHold(run.NowMs, run);
             _movement.SuspendFlight();
             return Arrival.Approaching;
@@ -276,6 +280,7 @@ public sealed partial class GroundTravel : IRouteTravel
         bool current = _game.IsCurrent(frame);
         if (state != LocationState.Measured || !current)
         {
+            if (Mixed) _onFoot.Reset();
             EndMovingHold(run.NowMs, run);
             _movement.SuspendFlight();
             if (Spatial && _vertical.Pending && !_vertical.Ascending && _atDestination)
@@ -419,6 +424,7 @@ public sealed partial class GroundTravel : IRouteTravel
             }
             if (scene.Flying)
             {
+                if (Mixed && !_departureHandled) LogLaunch(run, frame, scene, _launchedAt == 0 ? "hover" : "confirmed");
                 run.Status("nav.flying");
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
                 bool groundLaunch = !_departureHandled && _launchedAt != 0;
@@ -432,7 +438,8 @@ public sealed partial class GroundTravel : IRouteTravel
                 else if (groundLaunch)
                 {
                     _game.Speed.Launch(_launchedAt);
-                    if (frame.CapturedMs - _launchedAt is >= 0 and <= 3500)
+                    long age = frame.CapturedMs - _launchedAt;
+                    if (age >= 0 && age <= (Mixed ? 4700 : 3500))
                     {
                         (_plannedZ, _) = FlightHeight.Begin(_height, _launchGround, false);
                     }
@@ -462,21 +469,31 @@ public sealed partial class GroundTravel : IRouteTravel
                 }
                 return FinishFlight(target, run, lift);
             }
-            if (_launchedAt != 0)
+            if (_launchedAt != 0 && !Mixed)
                 return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");
+            if (_launchedAt != 0 && CheckLaunch(run, frame, scene) is { } waiting) return waiting;
             _atOriginSince ??= run.NowMs;
             // The mounted and flight indicators can lag the first world frame after teleportation.
             long stable = run.NowMs - _atOriginSince.Value;
-            if (stable < 450 || scene.Mounted && stable < 1800)
+            if (_launchedAt == 0 && (stable < 450 || scene.Mounted && stable < 1800))
             {
                 run.Status("nav.checkFlight");
                 return Arrival.Approaching;
             }
-            if (scene.Mounted) return Skip(run, "nav.stillMounted");
+            if (scene.Mounted)
+            {
+                if (Mixed) LogLaunch(run, frame, scene, "blocked");
+                return Skip(run, "nav.stillMounted");
+            }
             run.Status("nav.takeoff");
             double? ground = Spatial || Mixed ? DepartureFloor(here, target) : null;
             if (Spatial && ground == null) return Skip(run, "nav.heightUnavailable");
             _launchedAt = run.NowMs;
+            if (Mixed)
+            {
+                _launchAttempts++;
+                LogLaunch(run, frame, scene, "before");
+            }
             if (await Base.TakeoffTiming.LaunchAsync(_game, frame, scene, run, token).ConfigureAwait(false))
                 _launchGround = ground;
             return Arrival.Approaching;

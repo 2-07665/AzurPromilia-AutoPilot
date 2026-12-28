@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { Summary } from '../model'
 import { t } from '../text'
+import './routeGroup.css'
 
 export function RouteGroupHeader({ toggle, name, rows, selected, folded, disabled, onFold }: {
   toggle: (ids: string[], add: boolean) => void
