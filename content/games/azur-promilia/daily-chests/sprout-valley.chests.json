@@ -524,8 +524,8 @@
         [1630.3, 1354.5]
       ],
       "viewpoint_override_map_xy": [
-        1633.9,
-        1550.9
+        1632.4,
+        1540.6
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff"
