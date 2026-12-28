@@ -184,7 +184,9 @@ public sealed partial class FarmEngine : IDisposable
         int revivals = _game.Revivals;
         var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
             checkParty: Mixed && _mode is (Mode.Land or Mode.Exit),
-            stationaryProbe: _mode == Mode.Fight && _quickOpening && _fight == Stage.Search).ConfigureAwait(false);
+            stationaryProbe: _mode == Mode.Fight && _quickOpening && _fight == Stage.Search,
+            approachingBoss: Mixed && _mode == Mode.Land && _route.Points[_index].Station?.Mode == "boss"
+                ? _route.Points[_index].Position : null).ConfigureAwait(false);
         if (_continuity != _game.Discontinuity)
         {
             _continuity = _game.Discontinuity;
