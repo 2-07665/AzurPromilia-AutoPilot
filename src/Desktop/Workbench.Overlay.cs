@@ -63,6 +63,22 @@ internal sealed record OverlaySample(long Window, long Capture, int Width, int H
 
 internal sealed partial class Workbench
 {
+    private volatile GameDisplaySize? _idleSize;
+    private long _nextSizeCheck;
+
+    private void MeasureIdleClient()
+    {
+        if (_cloud != null || _local.Status.State != "device.idle")
+        {
+            _idleSize = null;
+            _nextSizeCheck = 0;
+            return;
+        }
+        if (Environment.TickCount64 < _nextSizeCheck) return;
+        _nextSizeCheck = Environment.TickCount64 + 3000;
+        _idleSize = OverlayWindow.IdleClientSize(_settings.Device);
+    }
+
     private readonly CancellationTokenSource _overlayStop = new();
     private Task _overlayTask = Task.CompletedTask;
     private volatile OverlayOptions _overlayOptions = new();

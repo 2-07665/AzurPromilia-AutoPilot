@@ -15,22 +15,23 @@ public sealed partial class RunJournal
     public const string Found = "found", Cleared = "cleared", Caught = "caught", FalseAlarm = "false";
     public Func<string, long>? HoldSinceMs { get; init; }
 
-    public void NoteCleared(string scope, string line, WorldPoint position) =>
-        NoteSpot(scope, line, position, Cleared, "");
+    public void NoteCleared(string scope, string line, WorldPoint position, long? run = null) =>
+        NoteSpot(scope, line, position, Cleared, "", run);
 
     public void NoteCooldown(string scope, string line, WorldPoint position, string note) =>
         NoteSpot(scope, line, position, "cooldown", note);
 
-    private void NoteSpot(string scope, string line, WorldPoint position, string kind, string note)
+    private void NoteSpot(string scope, string line, WorldPoint position, string kind, string note, long? run = null)
     {
         long stamp = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         Enqueue(db => Execute(db, """
-            INSERT INTO line_events(time,scope,line,kind,note,x,y,image,state) VALUES($0,$1,$2,$3,$4,$5,$6,'','')
-            """, stamp, scope, line, kind, note, position.X, position.Y));
+            INSERT INTO line_events(time,scope,line,kind,note,x,y,image,state,run) VALUES($0,$1,$2,$3,$4,$5,$6,'','',$7)
+            """, stamp, scope, line, kind, note, position.X, position.Y, run));
     }
 
     // Finds bypass the lossy telemetry queue. Keep the in-memory hold if storage fails.
-    public bool FoundSpecial(string scope, string line, string kind, string note, WorldPoint? position, string image, string mapId)
+    public bool FoundSpecial(string scope, string line, string kind, string note, WorldPoint? position, string image, string mapId,
+        Action<string>? saved = null)
     {
         long stamp = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         string key = scope + "\u001f" + line;
@@ -49,13 +50,14 @@ public sealed partial class RunJournal
             // The line event's nullable coordinates distinguish it from a real fix.
             var at = position.GetValueOrDefault();
             using var mark = Query(db, """
-                INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6)
+                INSERT INTO discoveries(time,kind,x,y,map,origin,note) VALUES($0,$1,$2,$3,$4,$5,$6) RETURNING id
                 """, stamp, kind, at.X, at.Y, mapId, MarkOrigin(scope, line, id), note);
             mark.Transaction = tx;
-            mark.ExecuteNonQuery();
+            AssignArchive(db, tx, (long)mark.ExecuteScalar()!);
             tx.Commit();
             lock (_held) _opening!.Remove(key);
             Interlocked.Increment(ref _revision);
+            saved?.Invoke(MarkOrigin(scope, line, id));
             return true;
         }
         catch (SqliteException error)

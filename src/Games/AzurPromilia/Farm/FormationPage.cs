@@ -17,7 +17,7 @@ public static class FormationPage
     // The top-centre tab strip arrives after the close icon. The active tab is
     // a light pill with dark text, the other tab has the opposite contrast.
     // Anchor to content centre so the check also works on wide windows.
-    internal static bool TabsReady(Frame frame)
+    public static bool TabsReady(Frame frame)
     {
         var area = frame.Content;
         double scale = Math.Min(area.Width / 1920d, area.Height / 1080d);

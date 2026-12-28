@@ -15,6 +15,7 @@ public sealed partial class GameSession : IDisposable
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
     private readonly bool _fight;
+    public FarmDiary Farming { get; } = new();
     private readonly Func<Scene, InputAction?>? _combat;
     private long _afterFrame = -1;
     private long _waitUntil;
@@ -108,6 +109,16 @@ public sealed partial class GameSession : IDisposable
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
     private bool _patrolling;
+    private readonly MeasuredTravel _travelMeter;
+
+    internal void MeasureTravel(RunContext run, Frame frame, WorldPoint point, bool flying)
+    {
+        if (!_patrolling) return;
+        var delta = _travelMeter.Add(frame.CaptureId, frame.CapturedMs, Discontinuity, point, flying);
+        run.ObserveMotion(DateTimeOffset.Now, delta.Elapsed, delta.Flight);
+    }
+
+    internal void BreakTravel() => _travelMeter.Reset();
     private long? _landingConfirmed;
     private byte[]? _landingHealth;
 
@@ -121,6 +132,7 @@ public sealed partial class GameSession : IDisposable
     {
         if (!_patrolling) return;
         Scanner?.Reset();
+        _travelMeter.Reset();
         _landingConfirmed = now;
         _landingHealth = null;
     }
@@ -206,6 +218,7 @@ public sealed partial class GameSession : IDisposable
         Hud = new(text, settings.GameLocale, sprint);
         Spatial = new(assets.Relief, assets.Atlas, assets.NavMesh) { ClearPanel = Hud.ClearPanel };
         TargetMap = assets.Atlas.Id;
+        _travelMeter = new(assets.Atlas);
         NavigationPolicy = navigation;
         _teleports = assets.Teleports;
         _bossStarts = assets.BossStarts;
@@ -229,6 +242,10 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        _watchRow = BuildingRowMoved = false;
+        ReceiptFrame = -1;
+        _arrival.Reset();
+        Farming.Break();
         _stationTeam.Reset();
         _pendingClearAt = null;
         CloudDelay?.Reset();
@@ -250,6 +267,7 @@ public sealed partial class GameSession : IDisposable
         _relock.Reset(clearCooldown: true);
         ResetWalkingLock();
         _lookStep = 0;
+        ResetStationSweep();
         _probeAfter = _lookAt = 0;
         Scanner?.Reset();
         _delivery.Reset();
@@ -269,6 +287,7 @@ public sealed partial class GameSession : IDisposable
 
     public void Act(RunContext run, Scene scene, InputAction action, int settleMs)
     {
+        WatchBuildingRow(scene, action);
         if (action.Kind is InputKind.Click or InputKind.Scroll)
             settleMs = Math.Max(MinimumSettleMs, settleMs);
         run.Send(action);
@@ -314,7 +333,9 @@ public sealed partial class GameSession : IDisposable
 
     private void Interrupt(RunContext run, string reason, bool frozen = false)
     {
+        _watchRow = BuildingRowMoved = false;
         _card.Reset();
+        ResetStationSweep();
         if (reason != "farm.fighting")
         {
             if (_disengaged && InStationBattle) run.Release();
@@ -400,6 +421,7 @@ public sealed partial class GameSession : IDisposable
             if (resumed) _pageRecovery.Begin(run.NowMs, frame.Sequence);
         }
         long now = run.NowMs;
+        if (_watchRow) ObserveBuildingRow(frame);
         if (now < _waitUntil) return false;
         if (_pageRecovery.Waiting(now, frame.Sequence))
         {
@@ -419,7 +441,8 @@ public sealed partial class GameSession : IDisposable
         bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
-        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false)
+        bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
+        bool stationaryProbe = false, bool insideProduction = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -474,7 +497,7 @@ public sealed partial class GameSession : IDisposable
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight).ConfigureAwait(false);
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         bool inTransit = position?.InTransit == true;
@@ -486,7 +509,12 @@ public sealed partial class GameSession : IDisposable
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return null;
         if ((waitingPin || readingPin && now - _waitUntil < 1050) && scene is { Page: "ap.unknown", Overlay: null }) return null;
-        if (_fight) run.ContinuousScanMeters = scene.Flying ? 0 : SiteCoverage.WalkingMeters;
+        if (_fight)
+        {
+            run.ContinuousScanMeters = scene.Flying ? 0 : SiteCoverage.WalkingMeters;
+            Farming.Observe(frame.CaptureId, frame.CapturedMs, scene is
+                { Page: "ap.world", Overlay: null, Transition: false, MiniMap: not null });
+        }
         _previousPage = scene.Page;
         bool briefUnknown = CloudDelay != null && frame.Source == CaptureMode.Cloud && position?.Teleport == null && !fighting &&
             scene is { Page: "ap.unknown", Overlay: null, InCombat: false, Transition: false } && !scene.Hits.ContainsKey("danger");
@@ -557,6 +585,7 @@ public sealed partial class GameSession : IDisposable
         var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
         if (delivery != DeliveryPopup.Decision.Other)
         {
+            if (scene.Overlay == "ap.receipt" && delivery != DeliveryPopup.Decision.Review) ReceiptFrame = scene.FrameId;
             Interrupt(run, delivery == DeliveryPopup.Decision.Review ? "session.needsReview" :
                 scene.Overlay == "ap.monthlyReceipt" ? "session.monthlyReceipt" :
                 scene.Overlay == "ap.subscription" ? "session.subscription" : "session.receipt");
@@ -643,17 +672,11 @@ public sealed partial class GameSession : IDisposable
         }
         // A temporary OCR miss must not invalidate an in-flight submission or trigger Escape.
         if (identifyingBuilding && scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger")) return scene;
-        if (homeTarget == "ap.smelt" && MillView.ShouldWait(scene.Page, scene.Overlay, false))
+        if ((homeTarget == "ap.smelt" && insideProduction || insideMill) && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
         {
-            run.Status("smelt.recheck");
-            _waitUntil = now + 350;
-            return null;
-        }
-        if (insideMill && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
-        {
-            if (run.Live.Status != "mill.recheck")
+            if (insideMill && run.Live.Status != "mill.recheck")
                 run.Log.Add("mill.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
-            run.Status("mill.recheck");
+            run.Status(insideMill ? "mill.recheck" : "smelt.recheck");
             _waitUntil = run.NowMs + 350;
             return null;
         }
@@ -756,6 +779,7 @@ public sealed partial class GameSession : IDisposable
 
     public void Dispose()
     {
+        Farming.End("ended");
         if (_travelLog != null && CloudDelay is { } delay)
             _travelLog.Add("nav.cloudDecisions", delay.Decisions.Summary(delay));
         _watch?.Dispose();

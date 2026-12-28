@@ -183,17 +183,21 @@ public sealed partial class FarmEngine : IDisposable
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         int revivals = _game.Revivals;
         var scene = await _game.ObserveAsync(frame, run, token, position: _position, fighting: _mode == Mode.Fight,
-            checkParty: Mixed && _mode is (Mode.Land or Mode.Exit)).ConfigureAwait(false);
+            checkParty: Mixed && _mode is (Mode.Land or Mode.Exit),
+            stationaryProbe: _mode == Mode.Fight && _quickOpening && _fight == Stage.Search).ConfigureAwait(false);
         if (_continuity != _game.Discontinuity)
         {
             _continuity = _game.Discontinuity;
+            _sweepLock.Reset();
+            if (!_game.CombatViewMissing) _bossEvidence.Reset(keepPhase: true);
             BreakMotion();
         }
         if (PartyResult(run, revivals) is { } recovery) return recovery;
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
         if (frame is null || scene is null)
         {
-            _bossEvidence.BreakObservation();
+            if (_game.BlockedReason != null) _bossEvidence.Reset(keepPhase: true);
+            else _bossEvidence.Hide(frame?.CapturedMs ?? run.NowMs, run.NowMs - _lastRAt <= 4500);
             _lowMobAt = null;
             if (_mode == Mode.Land) _settle.Reset();
             if (_mode == Mode.Fight && _game.BlockedReason == "session.blocked")
@@ -236,7 +240,7 @@ public sealed partial class FarmEngine : IDisposable
             _plateSeen = false;
             if (!Departed || scene.Page != "ap.world" || scene.Overlay != null || !_vision.Prepare(frame))
             {
-                _bossEvidence.BreakObservation();
+                _bossEvidence.Reset(keepPhase: true);
                 _lowMobAt = null;
                 _vision.ResetConfirm();
                 if (_mode == Mode.Fight && _fight == Stage.Search) return WaitForCombatView(run, "lock");
@@ -252,10 +256,10 @@ public sealed partial class FarmEngine : IDisposable
         {
             _combo = _vision.Combo;
             _bossBar = _bossPoint ? BossBar.Read(frame, bossSite: true) : null;
-            _bossPanel = _bossPoint && _bossBar?.Ratio == null && BossBar.HasPanel(frame);
-            if (_bossPanel) _bossBar ??= new(0, null);
-            if (_fight != Stage.Loop && _bossBar.HasValue) _bossEvidence.BreakObservation(_bossBar);
             _bar = _vision.Frame1080 == null ? null : _game.VisibleEnemy(frame, _bossBar);
+            if (_bossPoint && !_bossBar.HasValue && _bar is { } candidate &&
+                (candidate.FixedBar || BossReading.AtSlot(candidate.CenterX - candidate.TotalWidth * .5, candidate.CenterY)))
+                _bar = null;
         }
         _inCombat = scene.InCombat;
         if (_inCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
@@ -270,7 +274,7 @@ public sealed partial class FarmEngine : IDisposable
         {
             if (Mixed) _watchFrame = frame.Sequence;
             var scan = _game.Scanner is { } scanner
-                ? scanner.ScanFarm(frame, scene, state == LocationState.Measured ? _position.Position : null, run) : default;
+                ? scanner.ScanFarm(frame, scene, state == LocationState.Measured ? _position.Position : null, run, _game.Farming) : default;
             if (scan.Reused) _vision.ResetVotes();
             else if (_vision.Watch(scan.Candidate, frame.CapturedMs, EncounterOptions) is { Detected: true } hit)
                 return Found(run, hit, scan.Fix ?? (state == LocationState.Measured ? _position.Position : _lastHere));
@@ -308,14 +312,23 @@ public sealed partial class FarmEngine : IDisposable
             ? FarmPath.Lead(_here, _velocity.X, _velocity.Y, run.NowMs - frame.CapturedMs, 30)
             : _here;
         if (Mixed && _located && _mode == Mode.Fight && StationBoundary(run) is { } boundary) return boundary;
-        if (openingSample && !decisionDue && !scene.Transition && !scene.Mounted && now - _lastRAt > 4500)
+        if (_mode == Mode.Fight && _bossPoint && _fight == Stage.Loop && (openingSample || decisionDue))
         {
-            ObserveBoss(frame, _bossBar);
-            if (_combo) (_everSawCombo, _confirmed) = (true, true);
+            if (scene.Transition || scene.Mounted || scene.Flying)
+            {
+                _bossEvidence.Reset(keepPhase: true);
+                _checkingBoss = _lockedBoss = false;
+                return WaitForCombatView(run, "boss");
+            }
+            ObserveBoss(frame, run);
+            if (_combo || _bossEvidence.Hit) (_everSawCombo, _confirmed) = (true, true);
         }
+        if (_mode == Mode.Fight && _bossPoint && _fight != Stage.Loop &&
+            _bossBar is { } seen && _bar is not { FixedBar: false } && !scene.Transition && !scene.Mounted)
+            _bossEvidence.ObservePhase(frame.CapturedMs, seen);
         if (_mode == Mode.Fight && _fight == Stage.Loop && _confirmed && !scene.Transition && !scene.Mounted &&
             !_output.WatchingHud &&
-            _bossPoint && _outputPlan is { Defense: not RingAction.Off } &&
+            _bossPoint && !_bossEvidence.Pending && _outputPlan is { Defense: not RingAction.Off } &&
             CheckDefense(frame, scene, run, token)) return FarmStep.Running;
         if (!Mixed) run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
             Target = _index < _route.Points.Length ? _route.Points[_index].Position : null });
@@ -334,7 +347,8 @@ public sealed partial class FarmEngine : IDisposable
     private FarmStep WaitForCombatView(RunContext run, string reason)
     {
         _vision.ForgetSliver();
-        _bossEvidence.BreakObservation();
+        _bossEvidence.Hide(run.NowMs, run.NowMs - _lastRAt <= 4500);
+        _checkingBoss = false;
         _lowMobAt = null;
         if (!_combatGap.Active)
         {
@@ -365,12 +379,14 @@ public sealed partial class FarmEngine : IDisposable
         _opener.Cancel();
         _retryOpener = false;
         _arrivalRotation?.CancelPending();
-        _bossEvidence = default;
+        _bossEvidence.Reset(keepPhase: true);
+        _checkingBoss = _lockedBoss = false;
         _lowMobAt = null;
         // Reset is called on resumption. Never carry a paused observation window into the next decision.
         long now = Environment.TickCount64;
         InterruptHeight(releasedAt);
         if (_verticalAt != 0) _verticalAt += Math.Max(0, now - releasedAt);
+        _sweepLock.Reset();
         _landingScan?.Resume(now);
         _approach?.Resume(now);
         if (_mode == Mode.Land) ResetLandingCheck();

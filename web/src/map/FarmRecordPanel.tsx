@@ -50,7 +50,7 @@ export function FarmRecordPanel({ mapId, locked }: { mapId?: string; locked: boo
   })
   if (!desktop) return null
   return <>
-    {!tape && <button className="link farm-record-start" disabled={busy || active || locked || !mapId}
+    {!tape && <button className="button compact farm-record-start" disabled={busy || active || locked || !mapId}
       onClick={() => show('start')}><CircleDot size={15}/>{t('farmRecord.record')}</button>}
     {tape && <div className="farm-record-live">
       <strong><CircleDot size={15}/>{t(recording ? live?.state === 'paused' ? 'farmRecord.paused' : 'farmRecord.active' : 'farmRecord.pending')}</strong>

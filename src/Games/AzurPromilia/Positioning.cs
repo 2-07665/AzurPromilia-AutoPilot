@@ -381,6 +381,7 @@ public sealed class Positioning(GameSession game)
         {
             // The world HUD may return before the landing position is stable.
             if (Teleport?.Locating == true) game.PatrolLanded(run.NowMs);
+            game.MeasureTravel(run, frame, Position, scene.Flying);
             Teleport = null;
             if (Teleported && _node != null && _selectedScale > 0)
             {
@@ -410,6 +411,7 @@ public sealed class Positioning(GameSession game)
             }
             return LocationState.Measured;
         }
+        game.BreakTravel();
         if (check == PositionCheck.Wait)
         {
             if (_continuity.Landing) run.Status("nav.landing");

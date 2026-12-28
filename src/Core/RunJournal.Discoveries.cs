@@ -74,24 +74,38 @@ public sealed partial class RunJournal
         (string Confirmed, string Hint)? replayKinds = null)
     {
         using var db = Open();
+        foreach (var row in ReadMeasurements(db, null, batch, replayKinds)) yield return row;
+    }
+
+    private static IEnumerable<DiscoveryMeasurement> ReadMeasurements(Microsoft.Data.Sqlite.SqliteConnection db,
+        Microsoft.Data.Sqlite.SqliteTransaction? transaction, long? batch, (string Confirmed, string Hint)? replayKinds,
+        long from = long.MinValue, long until = long.MaxValue, string? profile = null, string? archive = null,
+        bool unassigned = false, HashSet<long>? missed = null)
+    {
         var finds = new Dictionary<string, (bool Caught, string Image, bool Unlocated)>(StringComparer.Ordinal);
-        using (var lines = Query(db, "SELECT scope,line,id,state,image,x,y FROM line_events WHERE kind=$0", Found))
+        using var lines = Query(db, "SELECT scope,line,id,state,image,x,y FROM line_events WHERE kind=$0", Found);
+        lines.Transaction = transaction;
         using (var rows = lines.ExecuteReader())
             while (rows.Read())
                 finds[MarkOrigin(rows.GetString(0), rows.GetString(1), rows.GetInt64(2))] =
                     (rows.GetString(3) == Caught, rows.GetString(4), rows.IsDBNull(5) || rows.IsDBNull(6));
         using var cmd = Query(db, """
-            SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof,v.state,r.plugin FROM discoveries d
+            SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof,v.state,r.plugin,o.missed FROM discoveries d
             LEFT JOIN runs r ON r.id=CAST(substr(d.origin,instr(d.origin,':')+1) AS INTEGER)
               AND instr(d.origin,':')>0 AND (r.map_id=d.map OR r.map_id='')
+              AND substr(d.origin,instr(d.origin,':')+1)=CAST(r.id AS TEXT)
+            LEFT JOIN archive_owners o ON o.id=d.id
             LEFT JOIN discovery_quality q ON q.id=d.id LEFT JOIN discovery_proof p ON p.id=d.id
             LEFT JOIN discovery_review v ON v.id=d.id
             LEFT JOIN discovery_matches m ON m.hint=d.id
             LEFT JOIN discovery_review a ON a.id=m.anchor
-            WHERE ($0 IS NULL OR r.batch=$0)
+            WHERE ($0 IS NULL OR r.batch=$0) AND d.time >= $3 AND d.time < $4
+              AND ($5 IS NULL OR ($7 AND coalesce(r.profile,o.profile) IS NULL) OR
+                 (NOT $7 AND coalesce(r.profile,o.profile)=$5 AND coalesce(r.archive_name,o.name)=$6))
               AND (m.hint IS NULL OR v.id IS NOT NULL OR a.state='falsePositive' OR d.kind IN ($1,$2))
             ORDER BY COALESCE(q.rank,0) DESC,d.id
-            """, batch, replayKinds?.Confirmed, replayKinds?.Hint);
+            """, batch, replayKinds?.Confirmed, replayKinds?.Hint, from, until, profile, archive, unassigned);
+        cmd.Transaction = transaction;
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
@@ -103,6 +117,7 @@ public sealed partial class RunJournal
                 d = d with { Review = d.Review ?? (found.Caught ? Caught : null),
                     SceneImage = found.Image, Unlocated = found.Unlocated };
             else if (proof?.SceneImage != null) d = d with { SceneImage = proof.SceneImage };
+            if (!r.IsDBNull(12) && r.GetBoolean(12)) missed?.Add(d.Id);
             yield return new(d, r.GetInt32(8), proof);
         }
     }

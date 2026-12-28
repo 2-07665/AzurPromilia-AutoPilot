@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ChevronDown, ChevronRight, CircleHelp, Eye, EyeOff, FolderInput, ListOrdered, PencilLine, Play, Plus, Square,
+  ChevronRight, CircleHelp, Eye, EyeOff, FolderInput, ListOrdered, PencilLine, Play, Plus, Square,
   RefreshCw, RotateCcw, Search, Waypoints, X,
 } from 'lucide-react'
 import { desktop, request, useActive, useTaskActive, useRunningPlugin, useRunningRoute, useSnapshot } from '../bridge'
@@ -12,6 +12,7 @@ import { emergencyStop, useWorkspace } from '../workspace'
 import { PlanInfo } from './EditorPanel'
 import type { Preview } from './usePlan'
 import { DragHandle } from '../DragHandle'
+import { RouteGroupHeader } from './RouteGroupHeader'
 import { sortedRoutes } from './routeOrder'
 import { PatrolReport, RemainingPatrol } from './PatrolReport'
 import { patrolTotal } from './patrolTime'
@@ -114,25 +115,6 @@ function routeGroup(row: Summary) {
   return suffix || t(row.source === 'builtin' ? 'patrol.defaultGroup' : 'task.' + row.source)
 }
 
-function GroupHeader({ name, rows, selected, folded, disabled, onFold }: {
-  name: string; rows: Summary[]; selected: Set<string>; folded: boolean; disabled: boolean; onFold: () => void
-}) {
-  const { patrol } = useWorkspace()
-  const runnable = rows.filter(row => !row.previewOnly).map(row => row.id)
-  const count = runnable.filter(id => selected.has(id)).length
-  const Chevron = folded ? ChevronRight : ChevronDown
-  return <div className="route-group">
-    <input type="checkbox" checked={count > 0 && count === runnable.length}
-      title={t('patrol.selectGroup', { name })} aria-label={t('patrol.selectGroup', { name })}
-      ref={el => { if (el) el.indeterminate = count > 0 && count < runnable.length }}
-      disabled={disabled || !runnable.length} onChange={e => patrol.toggle(runnable, e.currentTarget.checked)} />
-    <button type="button" aria-expanded={!folded} title={t(folded ? 'patrol.expandGroup' : 'patrol.foldGroup', { name })}
-      onClick={onFold}>
-      <span className="line">{name}</span><span>{count}/{runnable.length}</span><Chevron size={14}/>
-    </button>
-  </div>
-}
-
 function PatrolTime({ current, pending }: { current?: Summary; pending: Summary[] }) {
   const { home, patrol, today } = useWorkspace()
   const { checked, resume, rounds } = patrol
@@ -218,7 +200,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
     if (collapsed && !header) return null
     if (header) headers.add(name)
     return <div className="route-wrap" key={row.id}>
-      {header && <GroupHeader name={name} rows={groups.get(name)!} selected={ids}
+      {header && <RouteGroupHeader toggle={toggle} name={name} rows={groups.get(name)!} selected={ids}
         folded={collapsed} disabled={locked}
         onFold={() => setFolded(list => collapsed ? list.filter(g => g !== name) : list.concat(name))} />}
       {!collapsed && <Card hover={hover} row={row} index={indexes.get(row.id)!} visible={visible} flat={!grouped && !group}

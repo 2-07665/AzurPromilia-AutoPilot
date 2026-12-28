@@ -21,21 +21,26 @@ public static class BossBar
         return red >= needed && gold >= needed / 3;
     }
 
-    // A bright title and both long edges of the slot survive an unreadable fill.
-    // Sample the two halves separately so a local hit effect cannot replace the HUD.
-    internal static bool HasPanel(Frame frame)
+    // Require two independent UI features: title, break gauge or both long
+    // slot edges. A red fill alone is also common on flowers and hit effects.
+    private static bool HasPanel(Frame frame, out bool softened)
     {
+        softened = false;
         var rect = frame.Content;
         if (rect.Width < 640 || rect.Height < 360) return false;
         int X(int x) => rect.X + (int)Math.Round(rect.Width * (x / 1920d));
         int Row(int y) => (rect.Y + (int)Math.Round(rect.Height * (y / 1080d))) * frame.Stride;
         var p = frame.Pixels;
         int Light(int i) => Math.Min(p[i], Math.Min(p[i + 1], p[i + 2]));
-        int title = 0;
+        int title = 0, softTitle = 0;
         for (int y = 64; y <= 79; y += 2)
         for (int x = 880; x < 1040; x += 2)
-            if (Light(Row(y) + X(x) * 4) >= 185) title++;
-        if (title < 24) return false;
+        {
+            int value = Light(Row(y) + X(x) * 4);
+            if (value >= 185) title++;
+            if (value >= 150) softTitle++;
+        }
+        bool named = title >= 24;
         // The break gauge begins at the left of the slot. Reject bright scenery
         // by checking both dark margins along the same horizontal stretch.
         int gauge = 0;
@@ -46,7 +51,30 @@ public static class BossBar
             if (fill >= 185 && fill - Math.Max(Light(Row(114) + i), Light(Row(122) + i)) >= 60)
                 gauge++;
         }
-        if (gauge >= 24) return true;
+        // Downsampling spreads the white stripe into its near margins. Only
+        // widen the contrast test with a denser title. Check the next short
+        // strips if a flash washes out the left end of the gauge.
+        bool Stripe(int start)
+        {
+            int hits = 0;
+            for (int x = start; x < start + 62; x += 2)
+            {
+                int i = X(x) * 4;
+                int fill = Light(Row(118) + i);
+                if (fill >= 100 && fill - Math.Max(Light(Row(111) + i), Light(Row(126) + i)) >= 48)
+                    hits++;
+            }
+            return hits >= 24;
+        }
+        // The break gauge can be empty. Conversely, even a bright background
+        // cannot substitute for both long edges when the title has faded.
+        if (gauge >= 24 && named) return true;
+        if (softTitle >= 60 && (Stripe(658) || Stripe(720) || Stripe(782)))
+        {
+            softened = true;
+            return true;
+        }
+        if (!named && gauge < 24) return false;
         int top = Row(89), bottom = Row(107), insideTop = Row(91), insideBottom = Row(104);
         for (int side = 0; side < 2; side++)
         {
@@ -93,6 +121,9 @@ public static class BossBar
         if (rect.Width < 640 || rect.Height < 360) return null;
         int X(int x) => rect.X + (int)Math.Round(rect.Width * (x / 1920d));
         int Y(int y) => rect.Y + (int)Math.Round(rect.Height * (y / 1080d));
+        // Ordinary stations also consult this reader to exclude a nearby boss.
+        // Never allow the ordinary-site filter to bypass the panel check.
+        if (!HasPanel(frame, out bool softened)) return null;
         int left = X(BossReading.Left), right = X(BossReading.Right);
         int top = Y(BossReading.Top), end = Y(BossReading.Bottom);
         int width = right - left, height = end - top;
@@ -104,17 +135,23 @@ public static class BossBar
         int gap = Math.Max(2, width / 65), badgeGap = Math.Max(gap, width / 18);
         int badgeLeft = X(780), badgeRight = X(825);
         int minRed = bossSite ? 150 : 165;
+        int brightColumns = 0, lastBright = -1, washed = 0;
         var pixels = frame.Pixels;
         for (int x = left; x < right; x++)
         {
-            int red = 0, dark = 0;
+            int red = 0, bright = 0, dark = 0;
             for (int y = top; y < end; y++)
             {
                 int i = y * frame.Stride + x * 4;
                 int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
-                if (r >= minRed && r - g >= 42 && r - b >= 30) red++;
+                if (r >= minRed && r - g >= 42 && r - b >= 30)
+                {
+                    red++;
+                    if (r >= 205) bright++;
+                }
                 else
                 {
+                    if (bossSite && r >= 235 && g >= 210 && b >= 170) washed++;
                     int max = Math.Max(r, Math.Max(g,b));
                     if (max <= 145 && max - Math.Min(r, Math.Min(g,b)) <= 55) dark++;
                 }
@@ -126,6 +163,12 @@ public static class BossBar
                 if (start < 0) start = x;
                 last = x;
                 redColumns++;
+                if (bright >= height * .25 && (lastBright < 0 || x - lastBright <= gap + 1 ||
+                    lastBright >= badgeLeft && x <= badgeRight && x - lastBright <= badgeGap + 1))
+                {
+                    brightColumns++;
+                    lastBright = x;
+                }
             }
             if (bossSite)
             {
@@ -148,9 +191,53 @@ public static class BossBar
                 }
             }
         }
-        // Compare each pip with its immediate surround to reject broad red scenery.
+        // Filled pips have two diagonal highlights and a solid red centre.
+        // The empty ring has neither, even when the fury effect turns the
+        // background red. Sample small patches rather than individual pixels.
+        double Coverage(int leftX, int topY, int rightX, int bottomY, int? light = null)
+        {
+            int x0 = X(leftX), x1 = X(rightX), y0 = Y(topY), y1 = Y(bottomY);
+            int count = 0;
+            for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+            {
+                int i = y * frame.Stride + x * 4;
+                int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+                if (light is int min ? Math.Min(r, Math.Min(g, b)) >= min : r >= 172 && r - g >= 43 && r - b >= 32)
+                    count++;
+            }
+            return (double)count / ((x1 - x0) * (y1 - y0));
+        }
+
+        // A softened centre is still redder than its immediate surroundings.
+        // A uniform red glow cannot supply that contrast.
+        bool SoftPip(int x)
+        {
+            if (Coverage(x - 2, 65, x + 4, 70, 120) == 0 || Coverage(x + 8, 73, x + 13, 78, 90) == 0)
+                return false;
+            int core = 0, tint = 0, sides = 0, n = 0;
+            int offset = (X(10) - rect.X) * 4;
+            int x1 = X(x + 9), y1 = Y(74);
+            for (int y = Y(69); y < y1; y++)
+            for (int col = X(x + 3); col < x1; col++)
+            {
+                int i = y * frame.Stride + col * 4;
+                core += pixels[i + 2];
+                tint += pixels[i + 2] - Math.Max(pixels[i], pixels[i + 1]);
+                sides += pixels[i - offset + 2] + pixels[i + offset + 2];
+                n++;
+            }
+            return n > 0 && core >= 140 * n && tint >= 15 * n && 2 * core - sides >= 30 * n;
+        }
+
+        // Outside boss stations retain the existing generic target filter.
         bool Pip(int designX)
         {
+            if (bossSite && rect.Height >= 720)
+                return Coverage(designX + 3, 69, designX + 9, 74) >= .60 &&
+                    Coverage(designX - 2, 65, designX + 4, 70, 185) >= .13 &&
+                    Coverage(designX + 8, 73, designX + 13, 78, 185) >= .08 ||
+                    softened && SoftPip(designX);
             int x0 = X(designX), x1 = X(designX + 12), y0 = Y(66), y1 = Y(77);
             int padX = Math.Max(3, X(4) - rect.X), padY = Math.Max(3, Y(4) - rect.Y);
             int count = 0, surround = 0;
@@ -191,17 +278,17 @@ public static class BossBar
             if (Pip(1221 + 20 * i)) { pips |= 1 << i; dots++; }
         bool anchored = start >= 0 && start - left < Math.Max(4, width * .025)
             && redColumns >= (last - start + 1) * .8;
-        // A known boss site can have one bar and no pips. The break gauge may
-        // be empty, so it only corroborates a sliver, never gates a regular fill.
-        bool regular = anchored && redColumns >= Math.Max(12, width * .03)
-            && (bossSite || track >= width * .60 && white >= width * .05);
-        bool sliver = bossSite && anchored && redColumns >= 2 && track >= width * .60 &&
+        // A full-width white flash can leave a short red stub at the left.
+        // A dark translucent red effect may instead extend the actual endpoint.
+        if (bossSite && washed > width * height * .22) return new BossReading(dots, null);
+        if (bossSite && brightColumns >= redColumns * .65 && lastBright >= left) last = lastBright;
+        bool regular = anchored && redColumns >= Math.Max(12, width * .03);
+        bool sliver = anchored && redColumns >= 2 && track >= width * .60 &&
             (thinWhite >= 6 || white >= width * .05);
-        bool pip = dots == 1 && (white >= 6 || anchored && redColumns >= 2 ||
-            bossSite && (thinWhite >= 6 || track >= width * .30));
-        if (!regular && !sliver && dots < 2 && !pip)
-            return null;
-        double? ratio = anchored && redColumns >= 2 ? (last - left + 1d) / width : null;
+        if (!bossSite && !(regular && track >= width * .60 && white >= width * .05) &&
+            dots < 2 && !(dots == 1 && (white >= 6 || anchored && redColumns >= 2))) return null;
+        double? ratio = (regular || sliver || !bossSite && anchored && redColumns >= 2)
+            ? (last - left + 1d) / width : null;
         return new BossReading(dots, ratio);
     }
 

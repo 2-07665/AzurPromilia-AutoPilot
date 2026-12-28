@@ -183,7 +183,7 @@ internal sealed partial class Workbench
                 history = history == null ? null : new
                 {
                     history.Batches, history.Runs, history.DefaultRuns, japaneseRuns = history.ProfileRuns,
-                    history.Samples, history.Discoveries, history.Reviewed, history.ModuleLogs
+                    history.Samples, history.Discoveries, history.Reviewed, history.ModuleLogs, history.ArchiveRows
                 }
             };
         }

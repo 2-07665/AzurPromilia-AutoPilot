@@ -113,7 +113,9 @@ public static class SeedShopVision
                 return result;
             }
 
-            if (buy == null || !At(detail, Box(1010, 605, 270, 40, "right")).Any(h => Text(h).Contains(words["seed"])) ||
+            var names = At(detail, Box(1010, 605, 270, 40, "right")).Select(Text)
+                .Where(name => name.Contains(words["seed"])).ToArray();
+            if (buy == null || names.Length != 1 ||
                 Daily(At(detail, Box(1350, 605, 130, 40, "right"))) != limit || Find(detail, "cost") == null ||
                 !Gold(frame, Box(908, 830, 20, 19, "right"))) return result;
             int quantity = Amount(At(detail, Box(1190, 745, 105, 36, "right")));
@@ -134,7 +136,11 @@ public static class SeedShopVision
                 var badge = Box(x + 27, 216, 38, 35);
                 int count = Amount(At(cards, badge));
                 if (count == 0) count = Amount(await readText(frame, badge, Locale, token).ConfigureAwait(false));
-                if (count == quantity) result["buy"] = buy.Bounds;
+                if (count == quantity)
+                {
+                    result["buy"] = buy.Bounds;
+                    result[$"cart:{x}:{price}:{quantity}:{names[0]}"] = buy.Bounds;
+                }
                 else result["unverifiedCount"] = badge;
             }
             return result;

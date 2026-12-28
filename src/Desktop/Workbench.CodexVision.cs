@@ -433,8 +433,8 @@ internal sealed partial class Workbench
         return thumb;
     }
 
-    private static Mat? LoadTemplateMat(string path, ImreadModes mode = ImreadModes.Color) =>
-        File.Exists(path) ? Cv2.ImRead(path, mode) : null;
+    private static Mat? LoadTemplateMat(string path) =>
+        File.Exists(path) ? Cv2.ImRead(path, ImreadModes.Color) : null;
 
     private static (int X, int Y, double Score)? MatchTemplateMultiScale(Mat screenBgr, Mat? tpl, double threshold)
     {

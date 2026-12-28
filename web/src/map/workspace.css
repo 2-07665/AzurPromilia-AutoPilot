@@ -262,7 +262,3 @@
 .map-workspace.panel-collapsed > .inspector {
   opacity: 0; visibility: hidden; pointer-events: none; border-left-color: transparent; overflow: hidden;
 }
-
-.farm-station-list { padding: 4px 10px; font-size: 12px; }
-.farm-station-list summary { cursor: pointer; color: var(--dim); }
-.farm-station-list button { padding: 5px 10px 4px 0; }

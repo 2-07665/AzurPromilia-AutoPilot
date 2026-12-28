@@ -57,6 +57,7 @@ internal sealed partial class ScreenAnalysis
             if (slot >= 0 && module != "textile" && Math.Abs(word.Bounds.Center.X - content.Center.X - Px(-370 + 127 * (slot % 5))) < Px(45))
                 origins.Add(y - Px(156 * (slot / 5)));
         }
+        int? confirmedOrigin = null;
         if (module == "textile")
         {
             bool shop = hits.ContainsKey("weaverTitle");
@@ -75,14 +76,19 @@ internal sealed partial class ScreenAnalysis
         else if (origins.Count >= 2)
         {
             int origin = origins.Order().ElementAt(origins.Count / 2);
-            if (origins.Count(y => Math.Abs(y - origin) < Px(14)) >= 2)
+            int aligned = origins.Count(y => Math.Abs(y - origin) < Px(14));
+            if (aligned >= 2)
+            {
+                if (aligned * 2 > origins.Count) confirmedOrigin = origin;
                 for (int i = 0; i < layout.Length; i++)
                 {
                     int y = origin + Px(156 * (i / 5));
                     if (y > grid.Y + Px(12) && y < grid.Bottom - Px(12))
                         hits.TryAdd("recipe" + layout[i], PointAt(content.Center.X + Px(-370 + 127 * (i % 5)), y));
                 }
+            }
         }
+        if (module is "cook" or "craft") CatalogScroll(grid, confirmedOrigin, layout.Length);
         var product = Area("product");
         var detail = await ReadArea(frame, pixels, product, true, token).ConfigureAwait(false);
         string selected = Clean(string.Concat(detail.Select(w => w.Text)));
@@ -111,5 +117,38 @@ internal sealed partial class ScreenAnalysis
         CheckOne(Area(amount));
         if (!hits.Keys.Any(k => k.StartsWith("amount.", StringComparison.Ordinal)))
             HomeLine(await ReadCard(Area(amount), 1, token).ConfigureAwait(false), Area(amount), amount);
+    }
+
+    private void CatalogScroll(PixelRect grid, int? origin, int slots)
+    {
+        // The four-pixel thumb is darker than the recessed track. Its length changes during overscroll.
+        int x = content.Center.X + Px(241);
+        int top = content.Y + Px(264), bottom = content.Y + Px(923);
+        int first = bottom, end = top, count = 0, blank = 0;
+        for (int y = top; y < bottom; y++)
+        {
+            int g = (ColorAt(x - 1, y).G + ColorAt(x, y).G) / 2;
+            int left = ColorAt(x - Px(5), y).G, right = ColorAt(x + Px(4), y).G;
+            if (g >= 200 && Math.Abs(left - g) <= 8 && Math.Abs(right - g) <= 8) blank++;
+            if (g is < 165 or > 190 || Math.Min(left, right) - g < 25) continue;
+            if (count++ == 0) first = y;
+            end = y + 1;
+        }
+
+        if (count >= Px(50) && end - first - count <= Px(2) && end - first < bottom - top)
+        {
+            var thumb = new PixelRect(content.Center.X + Px(239), first, Px(4), end - first);
+            hits["catalogThumb"] = thumb;
+            if (first <= top + Px(1)) hits["catalogTop"] = thumb;
+            if (end >= bottom - Px(1)) hits["catalogBottom"] = thumb;
+            return;
+        }
+
+        if (origin is not int row || slots == 0) return;
+        bool Visible(int y) => y >= grid.Y + Px(68) && y <= grid.Bottom - Px(68);
+        if (Visible(row)) hits["catalogTop"] = grid;
+        // A broken or obscured thumb cannot establish the end of the list.
+        if (count != 0 || blank < (bottom - top) * 0.95) return;
+        if (Visible(row + Px(156 * ((slots - 1) / 5)))) hits["catalogBottom"] = grid;
     }
 }

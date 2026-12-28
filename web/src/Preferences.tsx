@@ -96,6 +96,8 @@ function Device({ settings, update }: SectionProps) {
       </div>
       <Switch label={t('settings.showPreview')} help={t('settings.previewHelp')} checked={settings.showPreview}
         onChange={showPreview => update({ showPreview })} />
+      <Switch label={t('settings.maskUid')} help={t('settings.maskUidHelp')} checked={settings.maskUid}
+        onChange={maskUid => update({ maskUid })} />
     </section>
     <CombatDiagnostics />
     <section className="panel panel-section stack">

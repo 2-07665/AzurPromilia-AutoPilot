@@ -9,7 +9,7 @@ public sealed record ExploreOptions(bool Locate, bool Scan, bool Rotate, int Rad
 // Interactive map controls share the engine lease. This activity has no scheduled completion
 // and must never drive page navigation, close overlays, or restart the game.
 public sealed class Exploration(Settings settings, GameAssets assets, ReadText readText,
-    Func<DeviceStatus> device, ExploreOptions initial) : IActivity
+    Func<DeviceStatus> device, ExploreOptions initial, KiboMap? catalog = null) : IActivity
 {
     public static readonly PluginSpec Spec = new("explore", "task.explore", "1.0.0", ["locate", "scan", "rotate"]);
     public string Label => Spec.NameKey;
@@ -27,6 +27,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
     private GameVision? _vision;
     private MapLocator? _locator;
     private PatrolScanner? _scanner;
+    private readonly MeasuredTravel _travel = new(assets.Atlas);
     private long _capture, _sequence = -1;
     private string? _previousPage;
 
@@ -38,6 +39,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
     public void Reset(long releasedAt)
     {
         _position.Reset();
+        _travel.Reset();
         _scanner?.Reset();
         _sequence = -1;
         _previousPage = null;
@@ -72,6 +74,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
             if (_position.Position != null)
             {
                 _position.Reset();
+                _travel.Reset();
                 _scanner?.Reset();
             }
             run.Update(new("explore.world", scene.Page, scene.Overlay ?? "",
@@ -99,11 +102,14 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
             {
                 if (mode.Scan && _scanner?.Disabled == true) live = live with { Status = "discovery.disabled" };
                 var score = fix!.Score;
+                var delta = _travel.Add(frame.CaptureId, frame.CapturedMs, 0, point, scene.Flying);
+                run.ObserveMotion(DateTimeOffset.Now, delta.Elapsed, delta.Flight);
                 bool scanned = mode.Scan && !_rotation.LightEffect(frame.CapturedMs) && Scan(frame, scene, point, run, score, radius);
                 run.Measure(point, score, live, scanned ? radius : 0);
             }
             else
             {
+                _travel.Reset();
                 run.Update(live with { Status = fix?.Ambiguous == true ? "nav.ambiguous" : "nav.searching" });
                 if (check == PositionCheck.Relocate)
                 {
@@ -122,8 +128,12 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
 
     private bool Scan(Frame frame, Scene scene, WorldPoint point, RunContext run, double score, int radius)
     {
-        _scanner ??= new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter,
-            assets.ModelRoot, settings.ReviewMeters, exploring: true, read: readText, locale: settings.GameLocale);
+        if (_scanner == null)
+        {
+            _scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter,
+                assets.ModelRoot, settings.ReviewMeters, exploring: true, read: readText, locale: settings.GameLocale);
+            _scanner.ObserveCatalog(catalog);
+        }
         _scanner.Scan(frame, scene, point, run, score);
         if (_scanner.ScannedFrame != frame.Sequence) return false;
         var day = GameDay.Today;

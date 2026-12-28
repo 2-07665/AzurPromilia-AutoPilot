@@ -13,6 +13,7 @@ public static class UpdateInstaller
     public static bool SyncInstalledVersion(string version)
     {
         if (!Published) return true;
+        RuntimeDirectory.CleanLegacyLocales();
         const string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\APAP-NEXT_is1";
         try
         {

@@ -30,6 +30,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     private bool Held(Route line) => line.FindAction != "off" && _held.Contains(line.Id);
     private long? _finishedFrame;
     public bool RouteBoundary => _line == null && _healing == null && _restarts == 0 && _index >= 0;
+    private readonly string[] _versions = lines.Select(line => line.ContentKey()).ToArray();
     private FarmLine? _line;
     private (WorldPoint Pin, int Slots)? _healing;
     private int _index = -1, _goals, _finished, _restarts;
@@ -68,7 +69,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             run.Stage("farmShiny.lineStart", $"map={MapId} offset={_goals} {LineDetail(next)}");
             var game = session();
             bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !Held(l));
-            try { line = _line = new FarmLine(lines[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last); }
+            try { line = _line = new FarmLine(lines[next], _versions[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last); }
             catch { game.Dispose(); throw; }
             _healing = null;
         }
@@ -81,6 +82,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                 _healing = line.HealingRetry;
                 run.Stage(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");
                 _finishedFrame = frame?.Sequence;
+                line.Finish("retry");
                 line.Dispose();
                 _line = null;
                 return StepResult.Continue;
@@ -103,6 +105,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         _gaveUp |= result != StepResult.Done;
         _worked |= line.Count > 0 && (result == StepResult.Done || _departed);
         _departed = false;
+        line.Finish(result == StepResult.Done ? "done" : result == StepResult.Partial ? "partial" : "failed");
         line.Dispose();
         _line = null;
         return StepResult.Continue;

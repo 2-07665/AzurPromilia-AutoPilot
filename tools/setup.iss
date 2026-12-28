@@ -175,7 +175,8 @@ begin
     '$ErrorActionPreference=''Stop''; $exe=-join [char[]](' + Units + '); ' +
     '$hostExe=[IO.Path]::Combine([IO.Path]::GetDirectoryName($exe),''apap_child_session_host.exe''); ' +
     '$sid=[Diagnostics.Process]::GetCurrentProcess().SessionId; ' +
-    'function FindInstalled { foreach($file in @($exe,$hostExe)) { ' +
+    '$runtimeHost=[IO.Path]::Combine([IO.Path]::GetDirectoryName($exe),''runtime'',''apap_child_session_host.exe''); ' +
+    'function FindInstalled { foreach($file in @($exe,$hostExe,$runtimeHost)) { ' +
     'foreach($p in [Diagnostics.Process]::GetProcessesByName([IO.Path]::GetFileNameWithoutExtension($file))) { ' +
     'try { $path=$p.MainModule.FileName; if(!$path -and !$p.HasExited){exit 21}; if($path -eq $file){$p} } catch {if(!$p.HasExited){throw}} } } }; ' +
     '$running=@(FindInstalled); foreach($p in $running) { ' +

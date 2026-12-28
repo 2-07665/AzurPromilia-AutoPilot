@@ -21,9 +21,13 @@ internal sealed partial class Workbench
         }
         bool patrol = job.Plugin == Patrol.Spec.Id;
         if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
+        string? timing = patrol ? PatrolDuration.Key(route) : null;
         return job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),
-            patrol, patrol ? PatrolDuration.Key(route) : null, RestartOnNewDay: patrol)
-            { ReviewBatch = patrol ? (batch, cancel) => ReviewPatrolBatch(batch, denoiseMini, cancel) : null } };
+            patrol, timing, RestartOnNewDay: patrol)
+            {
+                ArchiveVersion = timing ?? route.ContentKey(),
+                ReviewBatch = patrol ? (batch, cancel) => ReviewPatrolBatch(batch, denoiseMini, cancel) : null
+            } };
     }
 
     private Task ReviewPatrolBatch(long batch, bool denoiseMini, CancellationToken cancel) =>

@@ -20,6 +20,7 @@ internal static partial class Program
 
     public static void Main()
     {
+        ExplorationArchiveChecks();
         FarmRecordingChecks();
         PadChecks();
         CheckPageRecovery();
@@ -177,7 +178,7 @@ internal static partial class Program
         Check(BossOutcome.MayReview(0,.7,true,true,false,3000,true), "rechecked single bar permits review");
         Check(BossOutcome.MayReview(1,.7,true,true,false,3000,true), "rechecked final bar permits review");
         Check(!BossOutcome.MayReview(2,null,true,true,false,3500,true), "relock never invents missing health");
-        Check(!BossOutcome.MayReview(0,.7,true,true,false,6800,true), "late recheck cannot qualify");
+        Check(!BossOutcome.MayReview(0,.7,true,true,false,BossOutcome.ReviewMs,true), "late recheck cannot qualify");
         Check(!BossOutcome.MayReview(1,.7,true,true,true,3600,true), "combat cancels rechecked candidate");
         Check(Geometry.TurnPixels(Geometry.Turn(10,350),3.2) == -64, "turn toward boss across north");
         CheckTurnLearning();
@@ -185,7 +186,7 @@ internal static partial class Program
         Check(BossOutcome.MayReview(1,.02,true,true,false,1600), "terminal HP permits review");
         Check(BossOutcome.MayReview(1,.25,true,true,false,1600), "last bar quarter boundary");
         Check(!BossOutcome.MayReview(1,.251,true,true,false,1600), "higher health needs separate verification");
-        Check(!BossOutcome.MayReview(1,.02,true,true,false,5401), "lost observation timeout");
+        Check(!BossOutcome.MayReview(1,.02,true,true,false,BossOutcome.ReviewMs), "lost observation timeout");
         Check(!BossOutcome.MayReview(2,.01,true,true,false,2000), "multi-bar transition excluded");
         Check(!BossOutcome.MayReview(0,null,true,true,false,2000), "unknown health excluded");
         Check(!BossOutcome.MayReview(1,.02,true,false,false,2000), "interrupted evidence excluded");
@@ -403,12 +404,15 @@ internal static partial class Program
         Check(SmeltPlan.Conflicts(survey.Smelters).SequenceEqual([9, 26]), "conflicting types require title checks before assignment");
         Check(SmeltPlan.Conflicts([("furnace", 11), ("furnace", 13), ("furnace", 9)]).SequenceEqual([9, 11, 13]),
             "an extra candidate must not displace the second furnace");
-        Check(!survey.ObserveRows("") && !survey.ObserveRows("") && !survey.ObserveRows("") &&
-            !survey.ObserveRows("row.25") && !survey.ObserveRows("row.25") && survey.ObserveRows("row.25") && survey.Complete,
-            "blank OCR does not signal end of inventory");
+        Check(!survey.ObserveRows(null, true) && !survey.ObserveRows(null, true) &&
+            !survey.ObserveRows("buildingBottom.21", false) && !survey.ObserveRows("buildingBottom.21", false) &&
+            !survey.ObserveRows(null, false) && !survey.ObserveRows("buildingBottom.21", true) &&
+            !survey.ObserveRows("buildingBottom.29", true) && survey.ObserveRows("buildingBottom.29", true) && survey.Complete,
+            "only consecutive matching terminal rows complete inventory");
         var savedSurvey = survey.Save(new HomeIndex(), DateTimeOffset.UnixEpoch);
         survey.Clear();
         Check(!survey.Complete && !survey.Smelters.Any() && survey.Numbers("mill").Length == 0, "a fresh harvest clears stale positions");
+        BuildingScrollChecks();
         Check(ReferenceEquals(savedSurvey, survey.Save(savedSurvey, DateTimeOffset.UtcNow)), "interrupted survey preserves complete inventory");
         survey.Restore(savedSurvey, DateTimeOffset.UnixEpoch.AddHours(1));
         Check(survey.Complete && survey.Scroll("hatch", 10) == 2 && survey.Numbers("mill").SequenceEqual([5]), "reuse inventory across tasks");
@@ -446,13 +450,13 @@ internal static partial class Program
         survey.Add("furnace.11", 4);
         survey.Add("bench.18", 11);
         survey.Add("foundry.26", 20);
-        for (int i = 0; i < 3; i++) survey.ObserveRows("row.29");
+        for (int i = 0; i < 2; i++) survey.ObserveRows("buildingBottom.29", true);
         var covered = survey.Save(firstVerified, now.AddMinutes(9));
         Check(survey.Numbers("bench").SequenceEqual([1, 18]) && survey.Numbers("furnace").SequenceEqual([9, 13]) &&
             survey.Scroll("furnace", 13) == 7 && covered.SmeltVerified == now, "covered cells preserve both order groups and exclude false NO.11");
         survey.Clear();
         survey.Add("pot.1", 0);
-        for (int i = 0; i < 3; i++) survey.ObserveRows("row.29");
+        for (int i = 0; i < 2; i++) survey.ObserveRows("buildingBottom.29", true);
         survey.Save(covered, now.AddHours(6));
         Check(survey.Numbers("bench").SequenceEqual([18]) && survey.Numbers("pot").SequenceEqual([1]) && !survey.Numbers("furnace").Any(),
             "positive readings override history and covered scans do not extend missing offsets");

@@ -231,24 +231,26 @@ public sealed partial class FarmEngine
             run.Log.Add("farmShiny.landingScan", "brake");
             return FarmStep.Running;
         }
-        bool fresh = FreshFix(now, 0);
-        if (fresh) scan.ObserveStop(_here, _lastFixAt);
+        var measured = MeasuredFrame;
+        bool fresh = scan.FreshStopFix(_lastFixAt, _lastStepAt, now);
+        if (fresh && measured != null) scan.ObserveStop(_here, _lastFixAt, measured.CaptureId);
         if (scan.Settled)
         {
-            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_route.Points[_index].Position):F2} gap={scan.GapMs}ms retries={scan.Rechecks}");
+            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_route.Points[_index].Position):F2} gap={scan.GapMs}ms drift={scan.DriftMeters:F2}m retries={scan.Rechecks}");
             return null;
         }
         if (!scan.TimedOut(now)) return FarmStep.Running;
         run.Release();
         _keys.Forget();
         double speed = _hasVelocity ? _velocity.DistanceTo(default) : 0;
-        bool brake = fresh && scan.Samples >= 2 && speed >= 3 && _game.Foreground;
-        string detail = $"point={_index + 1} samples={scan.Samples} gap={scan.GapMs}ms fresh={fresh} speed={speed:F1} brake={brake}";
+        bool brake = FreshFix(now, 0) && scan.Samples >= 2 && speed >= 3 && _game.Foreground;
+        string detail = $"point={_index + 1} samples={scan.Samples} gap={scan.GapMs}ms drift={scan.DriftMeters:F2}m " +
+            $"measured={measured != null} fresh={fresh && measured != null} age={now - _picture?.CapturedMs}ms process={now - _lastStepAt}ms speed={speed:F1} brake={brake}";
         if (!scan.Recheck(now, brake)) return Failed(run, "farmShiny.stopFailed", detail);
         // A missing measurement isn't motion. Only cancel locked forward flight
         // when two distinct fixes show drift, otherwise reacquire locally.
         if (brake) run.Send(Tap("backward", LandingScan.BrakeMs) with { ForegroundOnly = true });
-        else if (!fresh && _lastHere is { } hint) _position.ReacquireNear(hint);
+        else if (measured == null && _lastHere is { } hint) _position.ReacquireNear(hint);
         run.Stage(run.Live with { Status = "farmShiny.stopRecheck" }, $"retry={scan.Rechecks} {detail}");
         return FarmStep.Running;
     }
@@ -334,6 +336,7 @@ public sealed partial class FarmEngine
         _walkingEntry = false;
         if (_landTries > 0 && now - _landAt < 650) return FarmStep.Running;
         _landTries++;
+        run.Log.Add("farmShiny.landing", $"point={_index + 1} attempt={_landTries} flying={scene.Flying} mounted={scene.Mounted}");
         run.Send(Tap("mount", 55));
         _landAt = now + 55;
         _script.Wait(110);
