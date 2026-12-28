@@ -442,7 +442,7 @@ public sealed partial class GameSession : IDisposable
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
         bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
-        bool stationaryProbe = false, bool insideProduction = false)
+        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -564,6 +564,7 @@ public sealed partial class GameSession : IDisposable
                 return null;
             }
         }
+        if (WaitForBossIntro(run, scene, approachingBoss)) return null;
         if (pendingCard && (scene.Overlay == "ap.cost" || scene.CardReview == "matched"))
         {
             var decision = _card.Observe(run.NowMs, scene.FrameId, scene.CardReview == "matched");
