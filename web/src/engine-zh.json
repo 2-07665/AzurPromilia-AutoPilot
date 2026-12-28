@@ -18,6 +18,7 @@
   "egg.taken": "已确认获得奇波蛋",
   "egg.advance": "已完成当前巢点",
   "egg.closeCard": "已请求关闭奖励卡片",
+  "egg.exitMine": "已识别采矿场详情，正在退出并返回蛋巢",
   "egg.worldReady": "已确认返回主界面",
   "egg.skipped": "已跳过",
   "egg.noStart": "未找到可用的传送落点",

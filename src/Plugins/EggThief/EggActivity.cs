@@ -5,7 +5,7 @@ using Apap.Games.AzurPromilia.Base;
 
 namespace Apap.Plugins.EggThief;
 
-public sealed class EggActivity : IActivity
+public sealed partial class EggActivity : IActivity
 {
     public static readonly PluginSpec Spec = new("egg", "task.egg", "1.0.0",
         ["category", "targets", "rescan"], OutputField.Actions, OutputField.Skipped);
@@ -15,7 +15,7 @@ public sealed class EggActivity : IActivity
         job.Targets.All(t => !string.IsNullOrWhiteSpace(t) && t.Length <= 100) &&
         job.Targets.Distinct().Count() == job.Targets.Length);
 
-    private enum Stage { Depart, Travel, Center, Hover, Land, Ground, Reward }
+    private enum Stage { Depart, Travel, Center, Hover, Land, Ground, Reward, ExitMine }
     private const int MaxInteractions = 8, MaxScrolls = 5, MaxBlind = 4, BlindIntervalMs = 2400;
     private readonly GameSession _game;
     private readonly AtlasInfo _atlas;
@@ -29,7 +29,7 @@ public sealed class EggActivity : IActivity
     private readonly string _label;
     private int _index, _waypoint, _retries, _steps, _landings, _interactions;
     private bool _connect, _assigned, _jumped, _alternate, _closing;
-    private long _until, _deadline, _lastFrame = -1, _nextRead;
+    private long _until, _deadline, _lastFrame = -1, _nextRead, _recheckStarted;
     private int _discontinuity, _turns, _scrolls, _hoverPulseMs;
     private bool _groundChecked, _walkIn, _facingTapped, _pendingBlindStep;
     private int _pickupFallbacks, _blindAttempts, _lastBlindStep, _lastBlindTurns;
@@ -38,11 +38,10 @@ public sealed class EggActivity : IActivity
     private IRouteTravel? _travel;
     private EggLeg _leg = null!;
     private FineApproach _fine = null!;
+    private double? _inbound;
     private WorldPoint? _hint, _measured;
     private EggReceipt? _before;
-    private long _interactedAt, _menuUntil;
-    private sealed record PendingCard(long SeenMs, EggResult Result);
-    private PendingCard? _card;
+    private long _interactedAt, _menuUntil, _nextMineRead;
     private sealed record Skip(long Run, string Id);
     private Skip? _skip;
 
@@ -52,6 +51,7 @@ public sealed class EggActivity : IActivity
     public string Label => _label;
     public string MapId => _atlas.Id;
     private Nest Current => _plan[_index].Nest;
+    private bool AtMine => Current.Id == "promilia:101:egg:150215";
     private WorldPoint Aim => _stage is Stage.Center or Stage.Hover ? _leg.Route.Points[_waypoint - 1].Position : Current.At;
 
     public EggActivity(GameSession game, AtlasInfo atlas, EggStop[] plan, DateTime day, string label,
@@ -72,6 +72,7 @@ public sealed class EggActivity : IActivity
         _connect = false;
         _stage = Stage.Depart;
         _before = null;
+        _dismiss = null;
         _walking.Reset();
         _lastFrame = -1;
         _until = releasedAt + 240;
@@ -82,9 +83,13 @@ public sealed class EggActivity : IActivity
         var stop = _plan[_index];
         _leg = _connect ? stop.Preferred : _alternate ? stop.Alternate ?? stop.Direct : stop.Direct;
         _game.Spatial.Attach(null);
-        _travel = RouteMovement.Depart(_game, _atlas, _leg.Route, _leg.OriginZ);
+        var route = _leg.Route;
+        _inbound = FineApproach.Inbound(_atlas, route.Points);
+        bool direct = !_leg.SideEntry && route.Points[^1].Position == Current.At;
+        _travel = RouteMovement.Depart(_game, _atlas, route, _leg.OriginZ, direct || _retries == 0
+            ? (index, here) => FineApproach.BrakeForAlignment(_atlas, route.Points, index, here, direct) : null);
         _waypoint = _landings = _steps = _scrolls = 0;
-        _menuUntil = 0;
+        _menuUntil = _nextMineRead = 0;
         _walkIn = _leg.WalkFrom.HasValue;
         _facingTapped = false;
         _lastBlindStep = -1;
@@ -165,11 +170,14 @@ public sealed class EggActivity : IActivity
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
-        if (_closing)
+        if (_closing || _stage == Stage.ExitMine)
         {
-            // Never let the generic blank-area handler click through the card fade-out.
+            // Keep generic recovery out of the card or facility fade-out.
             if (run.NowMs >= _until + 5500)
             {
+                if (_stage == Stage.ExitMine) return Retry(run, "egg.interrupted");
+                if (_dismiss is { } pending)
+                    run.Stage("egg.check", $"{pending.Id} closeTimeout=True requests={pending.Requests} labelReads={pending.Reads}");
                 run.Status("egg.waitWorld");
                 return StepResult.Review;
             }
@@ -178,8 +186,17 @@ public sealed class EggActivity : IActivity
             _lastFrame = frame.Sequence;
             _nextRead = frame.CapturedMs + 160;
             var visible = await _game.ReadWorldAsync(frame, cancel).ConfigureAwait(false) != null;
+            if (visible) _dismiss = null;
+            else if (_closing && _dismiss is { } pendingClose)
+                await RecheckCard(pendingClose, frame, run, cancel).ConfigureAwait(false);
             if (!_walking.ConfirmCurrent(visible, frame.CapturedMs, 140)) return StepResult.Continue;
             _walking.Reset();
+            if (_stage == Stage.ExitMine)
+            {
+                run.Stage("egg.worldReady", $"{Current.Id} afterMine=true");
+                Settle(Stage.Ground, run, 12000);
+                return StepResult.Continue;
+            }
             _closing = false;
             run.Stage("egg.worldReady");
         }
@@ -223,10 +240,54 @@ public sealed class EggActivity : IActivity
         if (frame == null || frame.Sequence == _lastFrame || frame.CapturedMs < _until ||
             frame.CapturedMs < _nextRead || !Usable(frame, run)) return StepResult.Continue;
         _lastFrame = frame.Sequence;
+        // The facility hides the entire HUD. Check its title before world recognition or
+        // reward processing, then wait passively for the world without sending another Esc.
+        bool checkMine = AtMine && _stage is Stage.Land or Stage.Ground or Stage.Reward;
+        if (checkMine && frame.CapturedMs >= _nextMineRead)
+        {
+            _nextMineRead = frame.CapturedMs + 1000;
+            bool opened = await _reader.MineOpen(frame, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if (!Usable(frame, run)) return StepResult.Continue;
+            if (opened)
+            {
+                run.Release();
+                run.Send(new(InputKind.Tap, _game.Settings.Bindings["menu"], 55));
+                _stage = Stage.ExitMine;
+                _walking.Reset();
+                _before = null;
+                _until = run.NowMs + 500;
+                run.Stage(run.Live with { Status = "egg.exitMine" }, $"{Current.Id} frame={frame.Sequence}");
+                return StepResult.Continue;
+            }
+        }
         if (_stage == Stage.Reward) return await CheckReward(frame, run, cancel).ConfigureAwait(false);
-        var scene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+        var scene = await _game.ObserveAsync(frame, run, cancel, identifyingBuilding: checkMine).ConfigureAwait(false);
         if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
-        if (_game.Discontinuity != _discontinuity) return Retry(run, "egg.interrupted");
+        if (_game.Discontinuity != _discontinuity)
+        {
+            // An unrecognized HUD already released all input. Only the airborne
+            // alignment stages can resume in place, with an entirely new set of fixes.
+            if (_stage is not (Stage.Center or Stage.Hover) || _game.Discontinuity != _discontinuity + 1 ||
+                run.Live.Status != "session.waitPage" || _recheckStarted != 0 && run.NowMs - _recheckStarted > 1500)
+                return Retry(run, "egg.interrupted");
+            if (_recheckStarted == 0)
+            {
+                _recheckStarted = run.NowMs;
+                _fine = new(_atlas, true);
+                _hoverProgress.Reset();
+                run.Stage("egg.align", $"{Current.Id} {_stage} recheck=waitPage steps={_steps}");
+            }
+            if (scene == null) return StepResult.Continue;
+            if (scene is not { Page: "ap.world", Overlay: null, InCombat: false, Transition: false })
+                return Retry(run, "egg.interrupted");
+            // The minimap and flight indicator can reappear on different frames.
+            if (!scene.Flying || scene.MiniMap == null || !Usable(frame, run)) return StepResult.Continue;
+            _discontinuity = _game.Discontinuity;
+            run.Stage("egg.align", $"{Current.Id} {_stage} recheck=world waitMs={run.NowMs - _recheckStarted}");
+            _recheckStarted = 0;
+            run.Status("egg.align");
+        }
         if (scene is not { Page: "ap.world", Overlay: null, InCombat: false } || !Usable(frame, run))
         {
             _fine.Clear();
@@ -282,6 +343,7 @@ public sealed class EggActivity : IActivity
         _fine = new(_atlas, stage != Stage.Ground, justLanded: stage == Stage.Ground);
         _hoverProgress.Reset();
         _hoverPulseMs = 0;
+        _recheckStarted = 0;
         _discontinuity = _game.Discontinuity;
         _stage = stage;
         _steps = _turns = 0;
@@ -331,11 +393,14 @@ public sealed class EggActivity : IActivity
         // Keep scrolling, blind input and walking behind the three-fix check.
         if (stable is not { } here)
         {
-            if (ground && !fix.Ambiguous && fix.Score >= .60 && _atlas.DistanceMeters(p, Aim) <= 1.5 &&
+            if (ground && !AtMine && !fix.Ambiguous && fix.Score >= .60 && _atlas.DistanceMeters(p, Aim) <= 1.5 &&
                 _interactions < MaxInteractions && frame.CapturedMs >= _menuUntil &&
                 _reader.Prompt(frame) is { Selected: true } selected && Usable(frame, run))
             {
                 _measured = p;
+                if (!_groundChecked && _steps == 0 && _interactions == 0)
+                    run.Log.Add("egg.search", $"{Current.Id} quick=True d={_atlas.DistanceMeters(p, Aim):F2} " +
+                        $"bearing={Geometry.Bearing(p, Aim):F0} camera={scene.CameraDeg:F0} heading={scene.HeadingDeg:F0} score={fix.Score:F2}");
                 await StartPickup(frame, scene, run, selected, token).ConfigureAwait(false);
             }
             return StepResult.Continue;
@@ -346,7 +411,12 @@ public sealed class EggActivity : IActivity
         if (ground && _interactions >= MaxInteractions) return Miss(run, "egg.unverified");
         if (ground && distance <= .75) _walkIn = false;
         bool walkingIn = ground && _walkIn && _fine.WalkingIn(here, Current.At, _leg.WalkFrom);
-        var prompt = ground && distance <= 6 ? _reader.Prompt(frame) : default;
+        EggPrompt prompt = default;
+        if (ground && distance <= 6)
+        {
+            if (AtMine && frame.CapturedMs < _menuUntil) return StepResult.Continue;
+            prompt = AtMine ? await _reader.MinePrompt(frame, token).ConfigureAwait(false) : _reader.Prompt(frame);
+        }
         var cone = _game.Locator.ReadCamera(frame, scene, p, fix.Score);
         bool reliableView = cone is { Reliable: true } || scene.CameraDeg.HasValue;
         double? camera = cone is { Reliable: true } seen ? seen.Angle : scene.CameraDeg;
@@ -368,6 +438,18 @@ public sealed class EggActivity : IActivity
             }
         }
         if (!Usable(frame, run)) return StepResult.Continue;
+        bool direct = !ground && !_leg.SideEntry && Aim == Current.At;
+        if (!ground && _steps == 0 && _turns == 0 && _waypoint >= 2)
+        {
+            var from = _leg.Route.Points[_waypoint - 2].Position;
+            double? course = direct ? _inbound : from != Aim ? Geometry.Bearing(from, Aim) : null;
+            if (course is double inbound)
+            {
+                var (ahead, side) = _fine.Project(here, Aim, inbound);
+                run.Log.Add("egg.align", $"{Current.Id} {_stage} inbound={inbound:F0} ahead={ahead:F2} " +
+                    $"side={side:F2} heading={scene.HeadingDeg:F0} attempt={_retries + 1}");
+            }
+        }
         bool noPrompt = ground && prompt.Rows == 0 && !fix.Ambiguous && fix.Score >= .45 &&
             frame.CapturedMs >= _menuUntil;
         if (noPrompt && !_facingTapped && _steps == 0 && _turns == 0 && !walkingIn &&
@@ -377,12 +459,12 @@ public sealed class EggActivity : IActivity
             FaceOnFoot(scene, run, keys, distance, bearing, camera);
             return StepResult.Continue;
         }
-        bool blind = noPrompt && _blindAttempts < MaxBlind &&
+        bool blind = !AtMine && noPrompt && _blindAttempts < MaxBlind &&
             (_interactions == 0 || frame.CapturedMs - _interactedAt >= BlindIntervalMs) &&
             FineApproach.BlindOpportunity(_steps, _lastBlindStep,
                 _turns > _lastBlindTurns && yaw is >= -30 and <= 30, _steps >= limit) &&
             FineApproach.CanReachNest(distance, bearing, scene.HeadingDeg);
-        if (blind || prompt.TryPickup(_pickupFallbacks, _scrolls))
+        if (blind || (AtMine ? prompt.Selected : prompt.TryPickup(_pickupFallbacks, _scrolls)))
         {
             await StartPickup(frame, scene, run, prompt, token).ConfigureAwait(false);
             return StepResult.Continue;
@@ -403,15 +485,24 @@ public sealed class EggActivity : IActivity
         bool outerTurn = _stage == Stage.Center && _leg.LevelFinish && _waypoint == _leg.Route.Points.Length - 2;
         bool readyOutside = outerTurn && _steps >= 4 && !fix.Ambiguous && fix.Score >= .60 &&
             Math.Max(distance, _atlas.DistanceMeters(p, Aim)) <= .95;
-        if (_stage == Stage.Center && (readyOutside ||
-            distance <= (offsetDescent ? .4 : _leg.Narrow || _leg.SideEntry ? .65 : 1.1)))
+        bool facingIn = direct && FineApproach.FacingIn(_inbound, scene.HeadingDeg);
+        double error = Math.Max(distance, _atlas.DistanceMeters(p, Aim));
+        bool inZone = direct && _fine.InZone(here, p, Aim, _inbound);
+        if (_stage == Stage.Center)
         {
-            if (outerTurn)
-                run.Stage("egg.align", $"{Current.Id} entryError={distance:F2} steps={_steps} " +
-                    $"dropTo={_leg.Route.Points[_waypoint].HoldTarget?.Z:F2} levelFinish=True");
-            _stage = Stage.Travel;
-            _deadline = run.NowMs + 85000;
-            return StepResult.Continue;
+            if (direct ? FineApproach.CanDescend(error, _leg.Narrow, inZone)
+                : readyOutside || distance <= (offsetDescent ? .4 : .65))
+            {
+                if (outerTurn)
+                    run.Stage("egg.align", $"{Current.Id} entryError={distance:F2} steps={_steps} " +
+                        $"dropTo={_leg.Route.Points[_waypoint].HoldTarget?.Z:F2} levelFinish=True");
+                if (direct)
+                    run.Stage("egg.align", $"{Current.Id} descent=True d={distance:F2} inbound={_inbound:F0} " +
+                        $"heading={scene.HeadingDeg:F0} steps={_steps}");
+                _stage = Stage.Travel;
+                _deadline = run.NowMs + 85000;
+                return StepResult.Continue;
+            }
         }
         bool hover = _stage == Stage.Hover;
         bool exhausted = hover && (_steps >= limit || run.NowMs + 1600 >= _deadline);
@@ -425,10 +516,11 @@ public sealed class EggActivity : IActivity
                 distance) != StuckSeverity.None;
         }
         bool nearby = hover && !fix.Ambiguous && fix.Score >= .45 &&
-            FineApproach.CanDropNearby(Math.Max(distance, _atlas.DistanceMeters(p, Aim)),
-                offset, _steps, stalled, exhausted, perched);
+            (!direct || _fine.InZone(here, p, Aim, facingIn ? _inbound : null, core: .40, reach: .80)) &&
+            FineApproach.CanDropNearby(error, offset, _steps, stalled, exhausted, perched);
         // Re-read the camera after each bounded turn. Neither turn nor walk on a visible prompt.
-        bool faceNest = walkingIn || (_stage == Stage.Hover || ground && _steps == 0) &&
+        bool atCore = direct && hover && FineApproach.AtCore(error, !fix.Ambiguous && fix.Score >= .45);
+        bool faceNest = walkingIn || !atCore && (hover || direct || ground && _steps == 0) &&
             (offset ? distance <= .32 : distance is >= .18 and <= 1.6);
         if (faceNest && !perched && !nearby && _turns < (walkingIn ? 6 : 4) &&
             yaw is { } angle && Math.Abs(angle) > 30 &&
@@ -443,15 +535,38 @@ public sealed class EggActivity : IActivity
             return StepResult.Continue;
         }
         // Offset waypoints already account for dismount drift. Do not shorten this approach a second time.
-        bool aligned = _stage == Stage.Hover && !offset &&
-            _fine.AlignedLanding(distance, bearing, direction, scene.HeadingDeg, _leg.Narrow);
-        bool normalDrop = aligned || distance <= (precise ? .32 : .62) || perched && offset && distance <= .4 ||
-            !precise && _steps >= 9 && distance <= 1.4;
-        if (hover && (normalDrop || nearby))
+        bool aligned = hover && !offset &&
+            (!direct || inZone && facingIn && _fine.AlignedLanding(_atlas.DistanceMeters(p, Aim),
+                Geometry.Bearing(p, Aim), direction, scene.HeadingDeg, true)) &&
+            _fine.AlignedLanding(distance, bearing, direction, scene.HeadingDeg, direct || _leg.Narrow);
+        bool normalDrop = aligned || (direct ? atCore : distance <= (precise ? .32 : .62) ||
+            perched && offset && distance <= .4 || !precise && _steps >= 9 && distance <= 1.4);
+        double? arrow = hover && !offset && !normalDrop && !nearby && _retries == 0 &&
+            !perched && !stalled && !exhausted && !fix.Ambiguous && fix.Score >= .60 &&
+            reliableView && yaw is >= -30 and <= 30 && distance <= 1.6
+            ? _fine.HoverArrow(here, Aim) : null;
+        bool close = (!direct || inZone && facingIn) && arrow is double forward && _fine.CloseLanding(here, p, Aim, forward);
+        // With a reliable near view, turn the camera first and advance along it.
+        // Never steer toward a lateral offset just to improve the last few centimetres.
+        var aim = direct && distance > 1.6 ? _fine.LineUp(here, Aim, _inbound) :
+            hover && !offset && yaw is >= -30 and <= 30 && _steps < 8
+                ? _fine.Approach(here, Aim, _leg.Narrow) : Aim;
+        var pulse = _fine.Plan(here, aim, direction, _steps, precise && !walkingIn,
+            canFace && (ground || direct || hover && !offset && distance <= 1.6));
+        bool stopShort = direct && !close && _fine.HoldBeforeCrossing(here, p, Aim, _inbound, arrow, pulse);
+        if (hover && (normalDrop || nearby || close || stopShort))
         {
-            string reason = normalDrop ? "normal" : perched ? "perched" : exhausted ? "limit" : "stalled";
-            run.Stage("egg.land", $"{Current.Id} d={_atlas.DistanceMeters(here, Current.At):F2} releaseError={distance:F2} bearing={bearing:F0} camera={direction:F0} " +
-                $"heading={scene.HeadingDeg:F0} yaw={yaw:F0} aligned={aligned} reason={reason} steps={_steps} pulseMs={_hoverPulseMs}");
+            string reason = normalDrop ? "normal" : close ? "close" : stopShort ? "hold" : perched ? "perched" : exhausted ? "limit" : "stalled";
+            double toNest = _atlas.DistanceMeters(here, Current.At);
+            string forecast = "";
+            if (scene.HeadingDeg is double heading)
+            {
+                var predicted = FineApproach.Landing(toNest, bearing, heading);
+                forecast = $" ahead={predicted.Ahead:F2} side={predicted.Side:F2}";
+            }
+            run.Stage("egg.land", $"{Current.Id} d={toNest:F2} releaseError={distance:F2} bearing={bearing:F0} camera={direction:F0} " +
+                $"heading={scene.HeadingDeg:F0} yaw={yaw:F0} aligned={aligned} reason={reason} steps={_steps} pulseMs={_hoverPulseMs} " +
+                $"inbound={_inbound:F0} inZone={inZone}{forecast}");
             Dismount(scene, run);
             return StepResult.Continue;
         }
@@ -480,16 +595,15 @@ public sealed class EggActivity : IActivity
             _fine.Clear();
             return StepResult.Continue;
         }
-        var aim = _stage == Stage.Hover && !offset && yaw is >= -30 and <= 30 && _steps < 8
-            ? _fine.Approach(here, Aim, _leg.Narrow) : Aim;
-        var step = _fine.Step(here, aim, direction, _steps++, precise && !walkingIn,
-            canFace && (ground || _stage == Stage.Hover && !offset && distance <= 1.6));
+        var step = _fine.Apply(here, pulse);
+        _steps++;
         foreach (var key in step.Keys)
             run.Send(new(InputKind.Tap, _game.Settings.Bindings[key], step.Ms));
         if (hover) _hoverPulseMs += step.Ms;
         _until = run.NowMs + step.Ms + (ground ? 295 : 410);
         run.Stage("egg.adjust", $"{Current.Id} {_stage} d={distance:F2} score={fix.Score:F2} " +
-            $"camera={camera:F0} heading={scene.HeadingDeg:F0} source={source} yaw={yaw:F0} {string.Join('+', step.Keys)} {step.Ms}ms");
+            $"camera={camera:F0} heading={scene.HeadingDeg:F0} source={source} yaw={yaw:F0} " +
+            $"{string.Join('+', step.Keys)} {step.Ms}ms");
         return StepResult.Continue;
     }
 
@@ -580,7 +694,8 @@ public sealed class EggActivity : IActivity
         if (!Usable(frame, run)) return StepResult.Continue;
         if (receipt.ChangedFrom(_before!) is not { } area)
         {
-            if (_interactions >= MaxInteractions || frame.CapturedMs - _interactedAt < 1050) return StepResult.Continue;
+            // At the mine the next highlighted row can already be the facility.
+            if (AtMine || _interactions >= MaxInteractions || frame.CapturedMs - _interactedAt < 1050) return StepResult.Continue;
             // Herbs share the pickup icon. Keep the original reward baseline across the whole list.
             var prompt = _reader.Prompt(frame);
             bool pickup = prompt.TryPickup(_pickupFallbacks, _scrolls);
@@ -611,42 +726,6 @@ public sealed class EggActivity : IActivity
         _nextRead = frame.CapturedMs + 300;
         _card = new(frame.CapturedMs, Record(run, "egg.taken", confirmed, _reader.Name(receipt.Card)));
         return StepResult.Continue;
-    }
-
-    private async ValueTask<StepResult> CaptureCard(PendingCard card, Frame? frame, RunContext run, CancellationToken token)
-    {
-        if (run.NowMs - card.SeenMs > 1800)
-        {
-            // A stale or missing view is not safe to photograph or dismiss. Wait for the world.
-            run.Stage("egg.check", $"{Current.Id} photo=unavailable");
-            return CloseCard(run, card.Result);
-        }
-        if (frame == null || frame.Sequence == _lastFrame || frame.CapturedMs < _until ||
-            frame.CapturedMs < _nextRead || !Usable(frame, run)) return StepResult.Continue;
-        _lastFrame = frame.Sequence;
-        _nextRead = frame.CapturedMs + 250;
-        var (line, area) = await _reader.ReadCard(frame, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        if (line.Length == 0 || !Usable(frame, run)) return StepResult.Continue;
-        var name = _reader.Name(line, card.Result.EggName);
-        if (name == null && frame.CapturedMs - card.SeenMs < 800) return StepResult.Continue;
-
-        var jpeg = EggReader.Evidence(frame, area);
-        if (jpeg != null || name != card.Result.EggName)
-            _record(card.Result with { EggName = name }, jpeg);
-        var result = CloseCard(run, card.Result);
-        // Release the previous holds before sending one back key for a still-visible card.
-        run.Send(new(InputKind.Tap, _game.Settings.Bindings["menu"], 55));
-        run.Stage("egg.closeCard", $"{card.Result.Id} frame={frame.Sequence} photoDelayMs={frame.CapturedMs - card.SeenMs}");
-        return result;
-    }
-
-    private StepResult CloseCard(RunContext run, EggResult result)
-    {
-        run.Release();
-        _card = null;
-        _closing = true;
-        return AdvanceTarget(run, result);
     }
 
     public void Dispose()

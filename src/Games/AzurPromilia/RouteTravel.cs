@@ -13,12 +13,13 @@ public interface IRouteTravel
 public static partial class RouteMovement
 {
     // Known landing height from a verified TP or from a completed ground interaction.
-    public static IRouteTravel Depart(GameSession game, AtlasInfo atlas, Route route, double originZ)
+    public static IRouteTravel Depart(GameSession game, AtlasInfo atlas, Route route, double originZ,
+        Func<int, WorldPoint, bool>? readyForAlignment = null)
     {
         if (!double.IsFinite(originZ) || route.MapId != atlas.Id || !route.Flight ||
             route.FlightReference != FlightSpeed.ReferencePanel || route.Points is not [{ Kind: WaypointKind.Takeoff }, ..])
             throw new DataError("route.invalid");
-        return new TimedFlight(game, atlas, route, originZ);
+        return new TimedFlight(game, atlas, route, originZ) { ReadyForAlignment = readyForAlignment };
     }
 
     /// <summary>Open an ordinary checked route. Mixed visits and chest commands have dedicated entry points.</summary>
