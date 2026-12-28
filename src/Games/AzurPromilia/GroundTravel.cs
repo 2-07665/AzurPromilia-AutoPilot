@@ -223,7 +223,9 @@ public sealed partial class GroundTravel : IRouteTravel
         if (Spatial && target.Vertical != null && _goalZ == null) return Skip(run, "nav.heightUnavailable");
         var scene = await _game.ObserveAsync(frame, run, token, position: _return?.Pin == null ? _position : null,
             readingPin: _return?.Pin?.OnMap == true, waitingPin: _return?.Pin?.WaitingForHud(run.NowMs) == true,
-            lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact, checkParty: checkParty)
+            lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact, checkParty: checkParty,
+            approachingBoss: Mixed && target.Station?.Mode == "boss" && _return?.Pin == null && _return?.Point == null
+                ? target.Position : null)
             .ConfigureAwait(false);
         if (guardWalk && scene != null && frame != null && _game.ReviewMixedLock(frame, scene, run, token, leaving: false))
             scene = null;

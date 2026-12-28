@@ -7,7 +7,17 @@ internal sealed class PageRecovery
     private long? _firstSequence;
     private long _until;
 
-    public void Reset() => (_firstSequence, _until) = (null, 0);
+    private long? _bossUntil;
+
+    public void Reset() => (_firstSequence, _until, _bossUntil) = (null, 0, null);
+
+    // Interrupt clears the pose. Keep the original deadline across black and unknown frames.
+    public bool WaitForBoss(long now, bool approaching, bool hidden, double? distance)
+    {
+        if (!approaching || !hidden) _bossUntil = null;
+        else if (_bossUntil == null && distance is <= 35) _bossUntil = now + 30000;
+        return now < _bossUntil;
+    }
 
     public void Begin(long now, long sequence)
     {
