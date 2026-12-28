@@ -3,12 +3,12 @@ import { Activity, ChevronRight, FileInput, Scan } from 'lucide-react'
 import { desktop, request, useSnapshot } from './bridge'
 import type { Snapshot } from './model'
 import { elapsed, pointLabel, pointXY, t } from './text'
-import { Caption, Fact, IconButton, notify, useAction } from './ui'
+import { Caption, Fact, notify, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './jobs.css'
 
-export function ImportRoute({ compact = false, onImported, short = false }: {
-  compact?: boolean; onImported?: (id: string) => void; short?: boolean
+export function ImportRoute({ onImported, short = false }: {
+  onImported?: (id: string) => void; short?: boolean
 }) {
   const { refreshRoutes } = useWorkspace()
   const { busy, run } = useAction()
@@ -19,7 +19,6 @@ export function ImportRoute({ compact = false, onImported, short = false }: {
     onImported?.(next.id)
     notify(t('editor.imported'))
   })
-  if (compact) return <IconButton icon={FileInput} label={t('editor.import')} onClick={click} disabled={!desktop || busy} />
   return <button className="button" disabled={!desktop || busy} onClick={click} title={t('editor.import')}>
     <FileInput size={15} />{t(short ? 'editor.importShort' : 'editor.import')}</button>
 }

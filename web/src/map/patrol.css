@@ -25,12 +25,6 @@
 .state-info { gap: 4px; color: var(--dim); cursor: help; }
 .patrol-panel .route-list { min-height: 86px; padding: 0 10px 10px 12px; scrollbar-gutter: stable; overflow-x: hidden; }
 .route-wrap + .route-wrap { margin-top: 6px; }
-.route-group { display: flex; align-items: center; gap: 8px; padding: 1px 7px 4px 11px; color: var(--sub); font-size: 12px; }
-.route-group input[type=checkbox] { width: 16px; height: 16px; flex: none; }
-.route-group button { display: flex; align-items: center; flex: 1; min-width: 0; gap: 5px; font-weight: 500; padding-block: 4px; }
-.route-group button > span:first-child { margin-right: auto; }
-.route-group button > span + span { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 11px; }
-.route-group button:hover { color: var(--green-text); }
 .route-card {
   display: flex; align-items: stretch; gap: 7px; padding: 8px 10px; border: 1px solid var(--stroke); border-radius: 16px;
   background: var(--panel); min-height: 59px; align-content: center;
@@ -89,7 +83,6 @@
 @media (max-width: 1000px) {
   .map-workspace.patrol-view { grid-template-columns: minmax(0,1fr) 326px; }
   .route-card { padding-inline: 7px; }
-  .route-group { padding-left: 8px; }
   .route-title small { padding-inline: 5px; }
   .route-tools .icon-button { width: 16px; }
   .route-title { gap: 3px; }
@@ -97,3 +90,60 @@
 
 .route-tools .icon-button { width: 24px; height: 26px; }
 .route-tools .icon-button svg { width: 16px; height: 16px; }
+
+.patrol-panel .farm-heading { flex-wrap: wrap; row-gap: 6px; }
+.patrol-panel .farm-heading h2 { margin-right: auto; }
+.patrol-panel .farm-heading > .actions { margin-left: 3px; }
+.patrol-panel .farm-heading .button.compact {
+  height: 31px; padding: 4px 7px; gap: 5px; font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+.patrol-panel .route-manage {
+  display: inline-flex; align-items: center; gap: 3px; height: 30px; padding: 0 7px; border-radius: 8px;
+  color: var(--sub); font-size: 12px; white-space: nowrap;
+}
+.route-manage:hover, [popovertarget]:has(+ .route-actions-popup:popover-open) {
+  background: var(--active); color: var(--green-text);
+}
+.route-actions-popup {
+  position: fixed; inset: auto; margin: 0; padding: 5px; width: 155px; color: var(--ink);
+  position-anchor: auto; top: calc(anchor(bottom) + 4px); right: anchor(right); position-try-fallbacks: flip-block;
+  background: var(--panel); border: 1px solid var(--stroke); border-radius: 12px; box-shadow: var(--elevated);
+}
+@supports not (top: anchor(bottom)) {
+  .route-actions-popup { inset: 0; height: fit-content; margin: auto; }
+}
+.route-actions-popup > button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 0 10px; min-height: 34px;
+  font-size: 13px; font-weight: 450; border-radius: 8px; white-space: nowrap;
+}
+.route-actions-popup > button svg { width: 15px; height: 15px; }
+.route-actions-popup > button:not(:disabled):hover { background: var(--wash); color: var(--green-text); }
+.route-actions-popup > .route-delete { color: var(--red); }
+.route-actions-popup > .route-delete:not(:disabled):hover { background: var(--red-wash); color: var(--red); }
+.route-tools .route-hidden { color: var(--green-text); }
+@media (hover: hover) {
+  .route-card:not(:hover):not(:focus-within) .route-hide { opacity: 0; }
+  .farm-section-head:not(:hover):not(:focus-within) .icon-button { opacity: .65; }
+}
+.farm-section + .farm-section { margin-top: 10px; }
+.farm-group-target {
+  display: none; gap: 8px; align-items: center; min-height: 38px; padding: 6px 10px; margin-top: 8px;
+  border: 1px dashed var(--edge); border-radius: 10px; color: var(--sub);
+}
+.patrol-panel .route-list:has([data-sort-source]) .farm-group-target { display: flex; }
+.patrol-panel [data-sort-receive] {
+  background: var(--wash); border-radius: 12px; outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.patrol-panel [data-sort-receive] .route-group button, .farm-group-target[data-sort-receive] { color: var(--green-text); }
+.farm-section-head { display: flex; align-items: center; padding-bottom: 4px; }
+.farm-section-head .route-group { flex: 1; min-width: 0; padding-block: 0; }
+.farm-section-head .icon-button { width: 26px; height: 26px; }
+.farm-section-head .icon-button svg { width: 15px; height: 15px; }
+.farm-section-empty { margin: 4px 0 8px 36px; font-size: 12px; }
+.farm-group-dialog .dialog-body { display: grid; gap: 12px; }
+.farm-group-dialog .caption { justify-content: space-between; font-size: 13px; }
+.farm-group-members { max-height: min(38vh, 360px); overflow-y: auto; }
+.farm-group-members .check { display: flex; align-items: center; padding: 9px; gap: 9px; border-radius: 8px; }
+.farm-group-members .check:hover { background: var(--wash); }
+.farm-group-members .check span { flex: 1; min-width: 0; }
+.farm-group-members .check small { max-width: 32%; color: var(--sub); }

@@ -1,4 +1,5 @@
 import type { FarmOverrides, HomeOptions, Job, PartySlots, Snapshot, Summary } from './model'
+import { routesFor } from './routes.ts'
 import catalog from '../../src/Games/AzurPromilia/mapCatalog.json' with { type: 'json' }
 
 export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'home', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'worldLevel', 'shutdown'] as const
@@ -32,8 +33,9 @@ export type Row = {
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
   recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean; millUntilEmpty?: boolean
   sharedFarm?: boolean
-  lines?: string[]; intervalSec?: number
-  loopSource?: LoopSource
+  // Local selections can span maps. Imported playlist lines are a single, ordered engine batch.
+  routeIds?: string[]; lines?: string[]; intervalSec?: number
+  loopSource?: LoopSource | 'custom'
 }
 export type Plan = { id: string; name: string; rows: Row[] }
 export type Library = { plans: Plan[]; selected: string }
@@ -161,12 +163,13 @@ export function farmJobLoop(loop: FarmLoop, source: LoopSource): { rounds: numbe
   return { rounds: loop.rounds, intervalSec: loop.multi ? Math.round(loop.cooldownMin * 60) : 0 }
 }
 
-/** The farm batch: the lines checked on its page, one batch for each map that has checked lines. */
-export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string, source: LoopSource = 'task'): Job[] {
+/** Keep page combat settings even when a step owns the selection and the loop. */
+export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string,
+  source: LoopSource | Pick<Row, 'rounds' | 'intervalSec'> = 'task'): Job[] {
   const byMap = new Map<string, string[]>()
   for (const line of lines)
     if (!line.previewOnly && (!mapId || line.mapId === mapId)) byMap.set(line.mapId, [...(byMap.get(line.mapId) ?? []), line.id])
-  const { rounds, intervalSec } = farmJobLoop(loop, source)
+  const { rounds, intervalSec = 0 } = typeof source === 'string' ? farmJobLoop(loop, source) : source
   const jobs: Job[] = []
   for (const [farmMap, named] of byMap) {
     const job: Job = { plugin: 'farm_shiny', routeId: '', lines: named, farmMap, rounds, resume: false, category: 'daily' }
@@ -260,6 +263,8 @@ export function copyRows(rows: Row[]) {
   function clone(r: Row): Row {
     return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
       ...(r.lines && { lines: [...r.lines] }),
+      ...(r.routeIds && { routeIds: [...r.routeIds] }),
+      ...(r.farmRoutes && { farmRoutes: [...r.farmRoutes] }),
       ...(r.home && { home: structuredClone(r.home), recipes: [...r.recipes] }),
       ...(r.orders && { orders: r.orders.map(order => ({ ...order })) }),
       ...(r.alternate && { alternate: r.alternate.map(clone) }),
@@ -315,14 +320,17 @@ export function valid(data: Library): boolean {
       (r.kind === 'smelt' ? Array.isArray(r.orders) && r.orders.length === 12 && r.orders.every((o, index) =>
         o && range(o.recipe, -1, index < 8 ? 3 : 6) && range(o.quantity, 0, 500)) : r.orders === undefined) &&
       (r.kind !== 'farm' || (validFarmOptions(r) && (r.farmRoutes === undefined || routeList(r.farmRoutes)))) &&
-      (r.lines === undefined ? r.intervalSec === undefined : r.kind === 'farm_shiny' && routeList(r.lines) &&
-        r.lines.length > 0 && (r.intervalSec === undefined || range(r.intervalSec, 0, 86400))) &&
+      (r.routeIds === undefined || (r.kind === 'farm_shiny' || r.kind === 'patrol') && !r.sourcePack &&
+        !r.route && !r.map && !r.lines && routeList(r.routeIds) && r.routeIds.length > 0) &&
+      (r.lines === undefined || r.kind === 'farm_shiny' && routeList(r.lines) && r.lines.length > 0) &&
+      (r.intervalSec === undefined || (r.lines || r.loopSource === 'custom') && range(r.intervalSec, 0, 86400)) &&
       (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
       (r.millUntilEmpty === undefined || (r.kind === 'mill' && typeof r.millUntilEmpty === 'boolean' &&
         (!r.millUntilEmpty || (r.rounds === 1 && !r.bindings?.rounds && !(r.binding && r.target === 'rounds'))))) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
       (r.sharedFarm === undefined || r.kind === 'farm' && typeof r.sharedFarm === 'boolean') &&
-      (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') &&
+      (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow' ||
+        r.loopSource === 'custom' && r.kind === 'farm_shiny' && !r.lines && !r.sourcePack && r.rounds > 0) &&
       (r.kind !== 'egg' || r.rounds === 1 && !r.route && (!r.map || ['sprout-valley', 'felis'].includes(r.map))) &&
       (r.kind !== 'worldLevel' || r.rounds === 1 && !r.route && !r.resume &&
         worldLevels(r.map).includes(r.quantity) && !r.binding && !Object.keys(r.bindings ?? {}).length) &&
@@ -361,8 +369,23 @@ export function insert(list: Row[], item: Row, target = ''): Row[] {
 export function runnable(r: Row): boolean {
   return r.enabled && (!['loop','condition'].includes(r.kind) || r.body.some(runnable) || !!r.alternate?.some(runnable))
 }
-export function patrolSelection(r: Row, routes: Summary[], checked: Summary[]) {
-  return r.route ? routes.filter(s => s.id === r.route) : checked.filter(s => !r.map || s.mapId === r.map)
+export function fixedRoutes(r: Row) {
+  return r.routeIds ?? r.lines ?? (r.route ? [r.route] : undefined)
+}
+export function workflowSelection(r: Row, routes: Summary[], checked: Summary[]) {
+  const ids = fixedRoutes(r)
+  if (!ids && r.sourcePack) return []
+  if (!ids) return checked.filter(s => !r.map || s.mapId === r.map)
+  const catalog = new Map(routes.map(s => [s.id, s]))
+  return ids.map(id => catalog.get(id)).filter((s): s is Summary => !!s && !s.previewOnly)
+}
+export function routeIssue(r: Row, available: Summary[]) {
+  const fixed = fixedRoutes(r)
+  if (!fixed) return ''
+  if (!fixed.length) return 'wf.chooseRoutes'
+  if (fixed.length > 256) return 'wf.routeLimit'
+  if (new Set(fixed).size !== fixed.length) return 'wf.missingRoutes'
+  return workflowSelection(r, available, []).length === fixed.length ? '' : 'wf.missingRoutes'
 }
 // Older copies lost the batch. Never substitute the current page selection, even on export.
 function checkBatch(r: Row) {
@@ -375,7 +398,6 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
   const jobs: Job[] = []
   const workflow: Schedule = { plan: plan.id, name: plan.name, clock, shutdown: 0, groups: [] }
   function step(r: Row, path: Branch[]): Step {
-    const inherited = r.kind === 'patrol' && !r.route ? patrol.filter(j => !r.map || byId.get(j.routeId)?.mapId === r.map) : []
     if ([r.binding,r.when,...r.rules ?? [],...Object.values(r.bindings ?? {})].some(rule => rule && !available.has(rule.source))) throw new Error('wf.invalidVariable')
     if (r.kind !== 'wait') available.add(r.id)
     const first = jobs.length
@@ -404,18 +426,28 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
             ...(farmShiny?.loop.settings && { farmSettings: farmShiny.loop.settings }) })
           break
         }
-        // The farm batch is what its page has checked. It loops on its own settings unless the row says the
-        // workflow's loop is used: then it runs one round here and the workflow repeats it.
-        const batch = farmJobs(farmShiny?.lines ?? [], farmShiny?.loop ?? defaultFarmLoop, r.map, r.loopSource ?? 'task')
+        const page = farmShiny?.loop ?? defaultFarmLoop
+        const source = r.loopSource ?? 'task'
+        const lines = farmShiny?.lines ?? []
+        const catalog = r.routeIds ? routesFor(routes.length ? routes : lines, 'farm_shiny') : []
+        if (r.routeIds) {
+          const issue = routeIssue(r, catalog)
+          if (issue) throw new Error(issue)
+        }
+        const selected = r.routeIds ? workflowSelection(r, catalog, []) : lines
+        const batch = farmJobs(selected, page, r.map, source === 'custom' ? r : source)
         if (!batch.length) throw new Error('wf.noFarmShinyLines')
-        // An unbounded inner loop never finishes a step. The workflow's own repeats carry the looping.
-        if ((r.loopSource ?? 'task') === 'task' && (farmShiny?.loop ?? defaultFarmLoop).rounds === 0)
-          throw new Error('wf.farmShinyUnbounded')
+        if (batch.some(j => !j.rounds)) throw new Error('wf.farmShinyUnbounded')
         jobs.push(...batch)
         break
       }
       case 'patrol': {
-        const list: Job[] = r.route ? [{ ...base, plugin: 'patrol', routeId: r.route, resume: r.resume }] : inherited
+        if (r.routeIds) {
+          const issue = routeIssue(r, routesFor(routes, 'patrol'))
+          if (issue) throw new Error(issue)
+        }
+        const list: Job[] = fixedRoutes(r)?.map(routeId => ({ ...base, plugin: 'patrol', routeId, resume: r.resume }))
+          ?? patrol.filter(j => !r.map || byId.get(j.routeId)?.mapId === r.map)
         if (!list.length) throw new Error('wf.noRoute')
         jobs.push(...list.map(j => ({ ...j, rounds: r.rounds || j.rounds })))
         break
@@ -490,7 +522,7 @@ export function fromJob(job: Job): Row {
   const item = row(kind)
   return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
     ...(kind === 'farm_shiny' && (job.sourcePack ? { lines: job.lines?.slice(), intervalSec: job.intervalSec }
-      : { map: job.farmMap, loopSource: 'task' as const })),
+      : { ...(job.lines?.length ? { routeIds: [...job.lines] } : { map: job.farmMap }), loopSource: 'task' as const })),
     ...(job.sourcePack && { sourcePack: job.sourcePack }),
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'egg' && { map: job.category, targets: job.targets }),
@@ -505,11 +537,20 @@ export function fromJob(job: Job): Row {
 }
 
 export function appendJobs(data: Library, jobs: Job[]): Library {
-  // The page submits one selection split by map. A single dynamic row keeps its rounds together.
-  const items = jobs.length > 1 && jobs.every(job => job.plugin === 'farm_shiny' && !job.sourcePack)
-    ? [{ ...jobs[0], farmMap: undefined }] : jobs
+  // Only combine pieces of one page selection. Separate batches keep their own settings.
+  const combined = jobs.length > 1 && new Set(jobs.map(j => j.farmMap)).size === jobs.length &&
+    jobs.every(j => j.plugin === 'farm_shiny' && !j.sourcePack && j.farmMap && j.lines?.length &&
+      j.rounds === jobs[0].rounds && j.intervalSec === jobs[0].intervalSec) ? jobs.flatMap(j => j.lines!) : []
+  const items = combined.length && combined.length <= 256 ? [{ ...jobs[0], lines: combined, farmMap: undefined }] : jobs
   return { ...data, plans: data.plans.map(plan => plan.id !== data.selected ? plan : {
-    ...plan, rows: items.reduce((rows, job) => insert(rows, fromJob(job)), plan.rows)
+    ...plan, rows: items.reduce((rows, job) => {
+      const item = fromJob(job)
+      if (item.routeIds && job.rounds > 0) {
+        item.loopSource = 'custom'
+        item.intervalSec = job.intervalSec
+      }
+      return insert(rows, item)
+    }, plan.rows)
   }) }
 }
 
@@ -537,7 +578,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'home', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'home', 'routeIds', 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   for (const r of all) Reflect.deleteProperty(r, 'hard')

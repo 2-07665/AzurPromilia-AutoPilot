@@ -25,7 +25,7 @@ export function Portrait({ item }: { item: KiboSpecies }) {
 const none: KiboSite[] = []
 const emptyVisits: ReadonlySet<string> = new Set()
 
-function useSiteVisits(mapId?: string) {
+export function useSiteVisits(mapId: string | undefined, scanRings: boolean) {
   const { japanese, page } = useWorkspace()
   const choosingArchive = page === 'archive'
   const retention = useRetentionRevision()
@@ -41,7 +41,10 @@ function useSiteVisits(mapId?: string) {
       const day = scanStart()
       let delay = running ? 2000 : Infinity
       try {
-        const [ids, scans] = await Promise.all([request('visitedSites', { mapId }), request('observedSites', { mapId })])
+        const [ids, scans] = await Promise.all([
+          request('visitedSites', { mapId }),
+          scanRings ? request('observedSites', { mapId }) : [],
+        ])
         if (!live) return
         setSaved(old => old?.mapId === mapId && old.japanese === japanese &&
           old.visited.size === ids.length && ids.every(id => old.visited.has(id)) &&
@@ -59,12 +62,12 @@ function useSiteVisits(mapId?: string) {
     timer = window.setTimeout(refresh, running ? 0 : 200)
     document.addEventListener('visibilitychange', resume)
     return () => { live = false; window.clearTimeout(timer); document.removeEventListener('visibilitychange', resume) }
-  }, [mapId, japanese, running, retention, choosingArchive])
-  return saved?.mapId === mapId && saved?.japanese === japanese ? saved : { visited: emptyVisits, observed: emptyVisits }
+  }, [mapId, japanese, running, retention, choosingArchive, scanRings])
+  const current = saved?.mapId === mapId && saved?.japanese === japanese ? saved : undefined
+  return { visited: current?.visited ?? emptyVisits, observed: scanRings && current ? current.observed : emptyVisits }
 }
 
 export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
-  const { visited, observed } = useSiteVisits(mapId)
   const terrain = useRelief()
   const relief = field ?? terrain
   const [catalog, setCatalog] = useState<KiboCatalog>()
@@ -94,10 +97,11 @@ export function useKibo(mapId?: string, field?: ReturnType<typeof useRelief>) {
     return [...byId.values()].sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity)
       || a.name.localeCompare(b.name, 'zh-CN'))
   }, [sites])
-  return { sites, visited, observed, species, failure, ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
+  return { mapId, sites, species, failure, ready: !!catalog && catalog.mapId === mapId, retry: () => setVersion(n => n + 1) }
 }
 
 export function useCatalog(data: ReturnType<typeof useKibo>, settings: Layers, page: string) {
+  const visits = useSiteVisits(data.mapId, settings.scanRings)
   const [selected, setSelected] = useState<string[]>([])
   const [only, isolate] = useState(false)
   useEffect(() => { setSelected([]); isolate(false) }, [page])
@@ -110,7 +114,7 @@ export function useCatalog(data: ReturnType<typeof useKibo>, settings: Layers, p
   function pick(ids: string[], on: boolean) {
     setSelected(prev => on ? [...new Set([...prev, ...ids])] : prev.filter(id => !ids.includes(id)))
   }
-  return { ...data, chosen, visible, only, isolate, pick }
+  return { ...data, ...visits, chosen, visible, only, isolate, pick }
 }
 export type CatalogState = ReturnType<typeof useCatalog>
 

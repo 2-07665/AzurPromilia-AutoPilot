@@ -4,7 +4,7 @@ import type { EggPreview } from '../model'
 export type MapPage = 'patrol' | 'farm' | 'patrolEdit' | 'farmEdit' | 'discover' | 'history' | 'egg' | 'chest'
 
 export const sections = {
-  base: ['image', 'specialSites', 'eggSites', 'bossSites', 'tpSites'],
+  base: ['image', 'specialSites', 'eggSites', 'bossSites', 'tpSites', 'scanRings'],
   routes: ['path', 'points', 'otherRoutes', 'sweep', 'limits', 'features', 'nests', 'taken', 'chests'],
   live: ['player', 'measured', 'coverage', 'prediction', 'rejoin', 'target', 'cooldown'],
   discoveries: ['special', 'egg', 'suspect', 'farmShiny', 'manual'],
@@ -25,7 +25,7 @@ export const available: Record<MapPage, readonly Layer[]> = {
   farmEdit: [...fixed, ...route, ...edit, ...battle, ...finds],
   discover: [...fixed, 'player', ...finds],
   history: ['image', 'path', 'points', 'measured', 'coverage'],
-  egg: ['image', 'tpSites', 'eggSites', 'path', 'player', 'nests', 'taken'],
+  egg: ['image', 'tpSites', 'eggSites', 'scanRings', 'path', 'player', 'nests', 'taken'],
   chest: ['image', 'tpSites', 'path', 'player', 'points', 'chests'],
 }
 const enabled: Record<MapPage, readonly Layer[]> = {

@@ -9,24 +9,71 @@ import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
-import { copy, insert, levelNames, packLabel, patrolSelection, revisitModules, utilityKinds, worldLevels, worldMaps, type Row } from './workflowPlan'
+import { Dialog } from './ui'
+import { farmLoopSummary, WorkflowLoop, WorkflowRoutes } from './WorkflowRoutes'
+import { copy, fixedRoutes, insert, levelNames, packLabel, revisitModules, routeIssue, utilityKinds, workflowSelection, worldLevels, worldMaps, type Row } from './workflowPlan'
 
 export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, home: Factory, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, worldLevel: MapPinned, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
+  editTask: (item: Row) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
 }
-export function Settings({ r, patch, direct, compact, startOne }: {
+// Share the current catalogue among expanded rows on the same map. Keep only the segment ID in the plan.
+function useChestPlans(maps: string[]) {
+  const key = JSON.stringify([...new Set(maps)])
+  const [plans, setPlans] = useState<Record<string, DailyChestsPlan | null>>({})
+  useEffect(() => {
+    let live = true
+    const ids: string[] = JSON.parse(key)
+    for (const mapId of ids) void request('dailyChestsPlan', { mapId }).catch(() => null).then(plan => {
+      if (live) setPlans(old => ({ ...old, [mapId]: plan }))
+    })
+    return () => { live = false }
+  }, [key])
+  return plans
+}
+export function WorkflowTaskDialog({ item, adding, close, save }: {
+  item: Row; adding: boolean; close: () => void; save: (r: Row) => void
+}) {
+  const { farmShiny, patrol, home } = useWorkspace()
+  const [draft, setDraft] = useState<Row>(() => {
+    if (item.kind !== 'patrol' && item.kind !== 'farm_shiny') return item
+    if (adding) return { ...item, routeIds: [], rounds: 1, ...(item.kind === 'farm_shiny' && { loopSource: 'custom' }) }
+    if (item.lines) return { ...item, lines: undefined, routeIds: item.lines, loopSource: 'custom', map: undefined }
+    if (item.route) return { ...item, route: '', routeIds: [item.route], map: undefined, rounds: item.rounds || 1 }
+    return item
+  })
+  const map = draft.map || home?.atlas.id
+  const chests = useChestPlans(draft.kind === 'dailyChests' && map ? [map] : [])
+  const shiny = draft.kind === 'farm_shiny'
+  const issue = (shiny || draft.kind === 'patrol') && (routeIssue(draft, shiny ? farmShiny.catalog : patrol.catalog)
+    || shiny && (draft.loopSource ?? 'task') === 'task' && !farmShiny.loop.rounds && 'wf.farmShinyUnbounded'
+    || shiny && draft.loopSource === 'custom' && !draft.rounds && 'wf.specifyRounds')
+  return <Dialog title={t(adding ? 'wf.addTitle' : 'wf.editTitle', { name: t('task.' + draft.kind) })}
+    className="wf-task-dialog" focusBody close={close} footer={<>
+      {issue && <small role="status">{t(issue)}</small>}
+      <button className="button" onClick={close}>{t('common.cancel')}</button>
+      <button className="button primary" disabled={!!issue} onClick={() => save(draft)}>{t(adding ? 'wf.add' : 'common.apply')}</button>
+    </>}>
+    <fieldset><Settings r={draft} patch={edit => setDraft(old => ({ ...old, ...edit }))} configuring
+      chest={map ? chests[map] : undefined} /></fieldset>
+  </Dialog>
+}
+
+export function Settings({ r, patch, direct, compact, startOne, configuring, editTask, chest }: {
   direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void; startOne?: (item: Row) => void
+  configuring?: boolean; editTask?: (item: Row) => void; chest?: DailyChestsPlan | null
 }) {
   const { patrol, farmShiny, go, home, configure } = useWorkspace()
-  const lines = r.kind === 'patrol' ? patrolSelection(r, patrol.routes, patrol.checked) : []
-  const lineName = (id: string) => farmShiny.routes.find(s => s.id === id)?.name
+  const routeTask = r.kind === 'patrol' || r.kind === 'farm_shiny'
+  const page = r.kind === 'patrol' ? patrol : farmShiny
+  const lineName = (id: string) => farmShiny.catalog.find(s => s.id === id)?.name
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
-  const records = useFoundEvents()
+  const records = useFoundEvents(r.kind === 'farm_shiny' && !configuring)
   const loop = r.kind === 'loop'
   function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity' | 'intervalSec', min: number, max: number, key = 'wf.' + field) {
-    return <label>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] ?? min}
+    return <label key={key}>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] ?? min}
       onBlur={e => {
         const value = Math.min(max, Math.max(min, Math.trunc(Number(e.target.value))))
         e.target.value = String(value)
@@ -37,30 +84,31 @@ export function Settings({ r, patch, direct, compact, startOne }: {
     return <label><input type="checkbox" checked={!!r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
   }
   if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
+  if (routeTask && !r.sourcePack && !configuring) {
+    const lines = workflowSelection(r, page.catalog, page.checked)
+    const selected = new Set(lines.map(s => s.id))
+    const issue = routeIssue(r, page.catalog)
+    return <>
+      <button className="wf-configure" onClick={() => editTask?.(r)}>{t('wf.configureTask')}</button>
+      {r.kind === 'patrol' ? <>
+        <button onClick={() => go('map')}>{t('wf.configure')}</button>
+        <button onClick={() => configure('map')}>{t('wf.settings')}</button>
+      </> : <button onClick={() => go('farm_shiny')}>{t('wf.configureFarmShiny')}</button>}
+      {issue && <span className="warning">{t(issue)}</span>}
+      <small className="wf-hint wf-linked-lines">{lines.map(s => s.name).join(' · ') || t('wf.none')}</small>
+      {r.kind === 'farm_shiny' && <FarmShinyRecords records={{ ...records, events: records.events.filter(e => selected.has(e.line)) }}
+        limit={4} lineName={lineName} />}
+    </>
+  }
   const schedule = <>
     {number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
     {number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
     {!loop && check('skip', 'wf.skip')}
   </>
   return <>
-    {r.kind === 'patrol' && <>
-      <select aria-label={t('wf.map')} value={r.map || ''} onChange={e => patch({ map: e.target.value, route: '' })}>
-        <option value="">{t('wf.anyMap')}</option>
-        {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
-      </select>
-      <select aria-label={t('task.route')} value={r.route} onChange={e => patch({ route: e.target.value })}>
-        <option value="">{t('wf.fromMap')}</option>
-        {r.route && !lines.length && <option disabled value={r.route}>{t('queue.missing')}</option>}
-        {r.route && lines[0]?.previewOnly && <option disabled value={r.route}>{lines[0].name} · {t(lines[0].previewReason ?? 'route.previewOnly')}</option>}
-        {patrol.routes.filter(s => !s.previewOnly && (!r.map || r.map === s.mapId)).map(s => <option key={s.id} value={s.id}>{mapName(s.mapId)} · {s.name}</option>)}
-      </select>
-      <button onClick={() => go('map')}>{t('wf.configure')}</button>
-      <button onClick={() => configure('map')}>{t('wf.settings')}</button>{number('rounds', 0, 999)}
-      {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
-      {r.route && r.resume && <small className="wf-hint">{t('patrol.resumeHint')}</small>}
-      {!r.route && <small className="wf-hint">{t('wf.patrolHint')} {t(r.skip ? 'wf.skipRange' : 'wf.stopRange',
-        { n: lines.length })}</small>}
-    </>}
+    {routeTask && !r.sourcePack && <><WorkflowRoutes r={r} patch={patch} /><WorkflowLoop r={r} patch={patch} number={number} /></>}
+    {r.kind === 'patrol' && r.sourcePack && <>{number('rounds', 0, 999)}
+      {check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}</>}
     {r.kind === 'farm' && <>
       {!direct && <label><input type="checkbox" checked={!!r.sharedFarm}
         onChange={e => patch({ sharedFarm: e.target.checked })}/>{t('farm.sharedFarm')}</label>}
@@ -69,23 +117,12 @@ export function Settings({ r, patch, direct, compact, startOne }: {
       <small>{t('farm.help')}</small>
     </>}
     {r.kind === 'home' && r.home && <HomeSettings r={r} patch={patch} startOne={startOne} />}
-    {r.kind === 'farm_shiny' && (r.lines ? <>
+    {r.kind === 'farm_shiny' && r.sourcePack && (r.lines ? <>
       <small className="wf-hint">{r.lines.map(id => lineName(id) || t('queue.missing')).join(' → ')}</small>
       {number('rounds', 1, 999, 'task.rounds')}{number('intervalSec', 0, 86400, 'wf.loopGap')}
       <small className="wf-hint">{t('farmShiny.cooldownHint')}</small>
-    </> : r.sourcePack ? <small>{t('pack.routeUnavailable')}</small> : <>
-      <select aria-label={t('wf.map')} value={r.map || ''} onChange={e => patch({ map: e.target.value })}>
-        <option value="">{t('wf.anyFarmShinyMap')}</option>
-        {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
-      </select>
-      <select aria-label={t('wf.loopSource')} value={r.loopSource ?? 'task'}
-        onChange={e => patch({ loopSource: e.target.value as 'task' | 'workflow' })}>
-        <option value="task">{t('wf.loopOwn')}</option>
-        <option value="workflow">{t('wf.loopWorkflow')}</option>
-      </select>
-      <small className="wf-hint">{(r.loopSource ?? 'task') === 'task' ? t('wf.loopOwnHint') : t('wf.loopWorkflowHint')}</small>
-    </>)}
-    {r.kind === 'farm_shiny' && <>
+    </> : <small>{t('pack.routeUnavailable')}</small>)}
+    {r.kind === 'farm_shiny' && r.sourcePack && <>
       <button onClick={() => go('farm_shiny')}>{t('wf.configureFarmShiny')}</button>
       <FarmShinyRecords records={records} limit={4} lineName={lineName} />
     </>}
@@ -98,7 +135,23 @@ export function Settings({ r, patch, direct, compact, startOne }: {
       {r.targets ? <button className="link" onClick={() => patch({ targets: undefined })}>
         {t('egg.dynamic', { n: r.targets.length })}</button> : <small>{t('egg.auto')}</small>}
     </>}
-    {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
+    {r.kind === 'dailyChests' && <>
+      {!r.sourcePack && <>
+        <label>{t('wf.map')}<select value={r.map ?? ''} onChange={e => patch({ map: e.target.value || undefined, route: '' })}>
+          <option value="">{t('wf.activeMap')}</option>
+          {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+        </select></label>
+        <label>{t('wf.chestSegment')}<select value={r.route} disabled={!chest && !r.route} onChange={e => patch({ route: e.target.value,
+          map: e.target.value ? chest?.mapId : r.map })}>
+          <option value="">{t('dailyChests.all')}</option>
+          {r.route && !chest?.segments.some(s => s.id === r.route) && <option disabled value={r.route}>{r.route}</option>}
+          {chest?.segments.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
+        </select></label>
+        {!chest ? <small>{t(chest === null ? 'wf.chestLoadFailed' : 'common.loading')}</small> :
+          !chest.segments.length && <small>{t('dailyChests.empty')}</small>}
+      </>}
+      {check('resume', 'dailyChests.resume')}
+    </>}
     {r.kind === 'worldLevel' && <>
       <label>{t('wf.map')}<select value={r.map} onChange={e => {
         const map = e.target.value
@@ -112,8 +165,8 @@ export function Settings({ r, patch, direct, compact, startOne }: {
     </>}
     {r.kind !== 'egg' && r.kind !== 'worldLevel' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
-    {direct ? null : compact ? <details>
-      <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
+    {direct ? null : compact || configuring && r.kind !== 'wait' && r.loopSource !== 'workflow' ? <details className="wf-schedule">
+      <summary>{r.repeats === 1 && !r.gap && !r.skip ? t(configuring ? 'wf.repeatStep' : 'tools.advanced') :
         [t('wf.times', { n: r.repeats }), r.gap ? t('wf.interval', { n: r.gap }) : '', r.skip ? t('wf.skip') : ''].filter(Boolean).join(' · ')}</summary>
       {schedule}
     </details> : schedule}
@@ -122,16 +175,8 @@ export function Settings({ r, patch, direct, compact, startOne }: {
 export function WorkflowRows(props: Props) {
   const { list, set, open, toggle, locked, current, pick, out } = props
   const { home, patrol, farmShiny } = useWorkspace()
-  const [chests, setChests] = useState<DailyChestsPlan[]>([])
-  const mapsKey = JSON.stringify([...new Set(list.filter(r => r.kind === 'dailyChests' && r.route)
-    .map(r => r.map || home?.atlas.id || ''))])
-  useEffect(() => {
-    let live = true
-    const ids: string[] = JSON.parse(mapsKey)
-    if (ids.length) void Promise.all(ids.map(mapId => request('dailyChestsPlan', { mapId })))
-      .then(plans => { if (live) setChests(plans) }, () => { if (live) setChests([]) })
-    return () => { live = false }
-  }, [mapsKey])
+  const chests = useChestPlans(list.filter(r => r.kind === 'dailyChests' && (r.route || open.includes(r.id)))
+    .map(r => r.map || home?.atlas.id || ''))
   const count = list.filter(s => s.kind !== 'shutdown').length
   function move(from: number, to: number) {
     const next = list.slice()
@@ -140,26 +185,29 @@ export function WorkflowRows(props: Props) {
   }
   function summary(r: Row) {
     const chestMap = r.map || home?.atlas.id
-    const route = patrol.routes.find(s => s.id === r.route)
-    const routes = patrol.checked.filter(s => !r.map || r.map === s.mapId)
-    const maps = [...new Set(routes.map(s => mapName(s.mapId)))].join('、') || mapName(r.map || home?.atlas.id)
+    function routeSummary() {
+      const shiny = r.kind === 'farm_shiny'
+      const page = shiny ? farmShiny : patrol
+      if (shiny && r.sourcePack && !r.lines) return t('pack.routeUnavailable')
+      const fixed = fixedRoutes(r)
+      const routes = workflowSelection(r, r.sourcePack && home ? home.routes : page.catalog, page.checked)
+      const maps = [...new Set(routes.map(s => mapName(s.mapId)))].join('、') || (r.map ? mapName(r.map) : t('wf.anyFarmShinyMap'))
+      const names = fixed ? routes.slice(0, 2).map(s => s.name).join('、') + (routes.length > 2 ? '…' : '') : ''
+      const loop = shiny ? farmLoopSummary(r, farmShiny.loop) : t('task.roundCount', { n: r.rounds || (fixed ? 1 : patrol.rounds) })
+      return [fixed ? t('wf.pickOwn') : t(shiny ? 'wf.followFarm' : 'wf.followPatrol'),
+        fixed && fixed.length !== routes.length && t('wf.unavailableRoute'), maps,
+        t('wf.routes', { n: routes.length }), loop, r.confirm && t('wf.confirmPatrol'), names].filter(Boolean).join(' · ')
+    }
     const detail = r.kind === 'loop' ? t('wf.children', { n: r.body.filter(s => s.enabled).length, total: r.body.length, rounds: r.repeats })
       : r.kind === 'wait' || r.kind === 'shutdown' ? t('wf.duration', { n: r.seconds })
-      : r.kind === 'patrol' ? [r.route ? route?.name || t('queue.missing') : t('wf.fromMap'), r.route ? mapName(route?.mapId) : maps,
-        !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
-        r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
+      : r.kind === 'patrol' || r.kind === 'farm_shiny' ? routeSummary()
       : r.kind === 'egg' ? mapName(r.map || 'sprout-valley') + ' · ' + (r.targets ? t('egg.fixed', { n: r.targets.length }) : t('egg.auto'))
       : r.kind === 'worldLevel' ? mapName(r.map) + ' · ' + levelNames[r.quantity - 1]
-      : r.kind === 'dailyChests' && (r.route || r.map) ? [mapName(chestMap),
-        chests.find(p => p.mapId === chestMap)?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
-      : r.kind === 'farm_shiny' && r.lines ? t('wf.routes', { n: r.lines.length })
-      : r.kind === 'farm_shiny' && r.sourcePack ? t('pack.routeUnavailable')
-      : r.kind === 'farm_shiny' ? [r.map ? mapName(r.map) : t('wf.anyFarmShinyMap'),
-        t('wf.farmShinyLines', { n: farmShiny.checked.filter(s => !r.map || r.map === s.mapId).length }),
-        t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')
+      : r.kind === 'dailyChests' ? [r.map ? mapName(chestMap) : t('wf.activeMap'),
+        chests[chestMap ?? '']?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'home' ? [r.rescan && t('hub.scan'), r.home?.harvest && t('hub.harvest'),
         ...r.home?.modules.map(m => t('hub.' + m) + (revisitModules(r.home!).includes(m) ? ` (${t('hub.repeat')})` : '')) ?? []].filter(Boolean).join(' · ') : ''
-    return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
+    return [detail, r.kind !== 'patrol' && r.kind !== 'farm_shiny' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip'), packLabel(r.sourcePack)].filter(Boolean).join(' · ')
   }
   return <div data-sort-list="" className="wf-list">{list.map((r, i) => {
@@ -168,7 +216,7 @@ export function WorkflowRows(props: Props) {
     const title = t('task.' + r.kind)
     const text = summary(r)
     function patch(changes: Partial<Row>) { set(list.map(s => s === r ? { ...s, ...changes } : s)) }
-    return <article key={r.id} data-preview-route={r.route || undefined} data-sort-row={power ? undefined : i} id={'wf-' + r.id}
+    return <article key={r.id} data-preview-route={r.route || (r.routeIds?.length === 1 ? r.routeIds[0] : undefined)} data-sort-row={power ? undefined : i} id={'wf-' + r.id}
       className={'wf-row' + (loop || branch ? ' wf-loop' : '') + (current === r.id ? ' wf-current' : '')}>
       <div className="wf-line">
         {power ? <span className="wf-pin" title={t('wf.fixed')} /> :
@@ -181,7 +229,8 @@ export function WorkflowRows(props: Props) {
         </button>
       </div>
       {shown && <fieldset disabled={locked}>
-        {!branch && <Settings r={r} patch={patch} />}
+        {!branch && <Settings r={r} patch={patch} editTask={props.editTask}
+          chest={chests[r.map || home?.atlas.id || '']} />}
         {!loop && !power && <Variables r={r} patch={patch} />}
         <div className="wf-actions">
           {out ? <button onClick={() => out(r)}>{t('wf.out')}</button>
