@@ -110,7 +110,8 @@ foreach ($pair in $target.GetEnumerator()) {
     }
     $packages[$key] = @((@($packages[$key]) + @($entries)) | Where-Object { $_ } | Sort-Object -Unique)
 }
-$childHost = 'apap_child_session_host.exe'
+$childHostName = 'apap_child_session_host.exe'
+$childHost = "runtime/$childHostName"
 $withChild = $published -and (Test-Path -LiteralPath (Join-Path $publish $childHost) -PathType Leaf)
 if ($published) {
     $accounted = @{}
@@ -118,7 +119,7 @@ if ($published) {
         $license = Join-Path $repo '.local/session/source/LICENSE'
         if ((Get-FileHash $license).Hash -ne '0D96A4FF68AD6D4B6F1F30F713B18D5184912BA8DD389F86AA7710DB079ABCB0') { throw 'Invalid APAP host license' }
         $accounted[$childHost] = $true
-        $accounted['apap_child_session_host.dll'] = $true
+        $accounted['runtime/apap_child_session_host.dll'] = $true
     }
     foreach ($paths in $packages.Values) { foreach ($p in $paths) { $accounted[$p] = $true } }
     foreach ($paths in $files.Values) {
@@ -331,7 +332,7 @@ $build = @($inventory | Where-Object scope -eq 'build')
 $missing = @($vendor | Where-Object { !$_.included })
 $lines = @(
     if ($withChild) {
-        "$childHost + apap_child_session_host.dll (rebuilt for .NET 10; unused UuConsole excluded) - APAP contributors - AGPL-3.0-only (child-session/LICENSE.txt)"
+        "$childHostName + apap_child_session_host.dll (rebuilt for .NET 10; unused UuConsole excluded) - APAP contributors - AGPL-3.0-only (child-session/LICENSE.txt)"
         'https://github.com/xeKapw/Autopilot-AzurPromilia/tree/e0ef8532cfb42d5c50e0d99b64837c2761d1beb2/native/ApapChildSessionHost'
         'Modified by APAP NEXT contributors (2026-12-24): standalone host, compatibility checks, diagnostics, cancellation and desktop handoff. Complete corresponding source, version and build instructions: child-session/ (remove one .txt suffix; see Host.csproj and README.md).'
         ''

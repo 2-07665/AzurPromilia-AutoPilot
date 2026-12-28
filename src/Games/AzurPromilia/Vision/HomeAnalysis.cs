@@ -451,6 +451,14 @@ internal sealed partial class ScreenAnalysis
             hits["row." + first] = anchor.Value;
             if (HomeSchedule.AtListTop(first, (anchor.Value.Center.Y - Area("buildingList").Y) / scale))
                 hits["buildingTop"] = anchor.Value;
+            // At rest the final row is centred at 737. A covered label can be inferred from the row above.
+            int tail = y < content.Y + Px(580) ? y + Px(308) : y;
+            if (Math.Abs(tail - content.Y - Px(737)) <= Px(12) && BuildingBase(frame, 0, 749))
+            {
+                hits["buildingBottom." + (first + (tail == y ? 0 : 4))] = PointAt(content.Center.X, tail);
+                if (!BuildingBase(frame, 3, 749) && !BuildingBase(frame, 3, 761))
+                    hits["shortRow"] = anchor.Value;
+            }
             Cells(first, y);
             foreach (int direction in new[] { -1, 1 })
             {
@@ -492,6 +500,23 @@ internal sealed partial class ScreenAnalysis
                 if (kind != null) hits[$"{kind}.{first + col}"] = PointAt(x, y);
             }
         }
+    }
+
+    // A small strip on the left grass edge stays clear of badges and animated products.
+    internal static bool BuildingBase(Frame image, int column, int height)
+    {
+        double ratio = image.Content.Height / 1080d;
+        int y = image.Content.Y + (int)Math.Round(height * ratio);
+        int green = 0;
+        for (int dx = -98; dx <= -66; dx += 4)
+        {
+            int x = image.Content.Center.X + (int)Math.Round((-655 + column * 346 + dx) * ratio);
+            if (!image.Content.Contains(new(x, y))) return false;
+            int i = y * image.Stride + x * 4;
+            var pixels = image.Pixels;
+            if (pixels[i + 1] > pixels[i + 2] + 20 && pixels[i + 1] > pixels[i] + 30) green++;
+        }
+        return green >= 5;
     }
 
     private string? FacilityIcon(int x, int y)

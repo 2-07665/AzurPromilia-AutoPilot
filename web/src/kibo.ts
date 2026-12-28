@@ -26,6 +26,7 @@ declare module './model' {
   interface Commands {
     kiboCatalog: [{ mapId: string }, KiboCatalog]
     visitedSites: [{ mapId: string }, string[]]
+    observedSites: [{ mapId: string }, string[]]
     kiboDetail: [{ mapId: string; id: number }, KiboDetail]
   }
 }

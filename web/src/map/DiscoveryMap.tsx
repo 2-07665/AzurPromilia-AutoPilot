@@ -2,6 +2,7 @@ import { TerrainMap, useRelief } from './TerrainMap'
 import type { Relief } from './relief'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapControls } from './MapControls'
+import { FarmForms } from './FarmForms'
 import { LayerMenu } from './LayerMenu'
 import { useMapLayers } from './useMapLayers'
 import { ExploreControls, ExploreStatus, type ExploreMenu } from './ExploreControls'
@@ -72,7 +73,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
   }
   const [reveal, setReveal] = useState<number>()
   const [category, setCategory] = useState<CategoryFilter>('all')
-  const [menu, setMenu] = useState<'layers' | ExploreMenu>()
+  const [menu, setMenu] = useState<'layers' | 'forms' | ExploreMenu>()
   const [panel, open] = useState(true)
   const [selected, select] = useState<number>()
   const [details, expand] = useState<number>()
@@ -217,7 +218,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
     void deleting.run(async () => {
       const plan = await request('previewStorage', { scope: 'allPatrol', days: 0 })
       const history = plan.history
-      if (!history || !(history.batches + history.runs + history.discoveries)) return notify(t('storage.empty'))
+      if (!history || !(history.batches + history.runs + history.discoveries + history.archiveRows)) return notify(t('storage.empty'))
       setConfirmClear(false)
       setClearPlan(plan)
     })
@@ -328,6 +329,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
           </button>)}
         </div>
         <IconButton icon={RefreshCw} className="float" label={t('common.refresh')} onClick={today.refresh} />
+        <FarmForms open={menu === 'forms'} toggle={() => setMenu(menu === 'forms' ? undefined : 'forms')}/>
       </div>
       {(!atlas.hasImage || imageError) && <button className="float findings-warning"
         onClick={() => imageError ? retry(n => n + 1) : configure('map')}>
@@ -439,6 +441,7 @@ function MapView({ atlas, switchTo, source, setSource }: {
       </>}>
       <p>{t('find.clearCounts', { runs: clearPlan.history.runs, discoveries: clearPlan.history.discoveries,
         samples: clearPlan.history.samples })}</p>
+      {clearPlan.history.archiveRows > 0 && <p className="warning">{t('archive.purge', { n: clearPlan.history.archiveRows })}</p>}
       <p className={confirmClear ? 'warning' : undefined}>{t(confirmClear ? 'find.clearWarning' : 'find.clearScope')}</p>
     </Dialog>}
     {position && <MarkDialog position={position} close={() => setPosition(undefined)} mapId={atlas.id} />}

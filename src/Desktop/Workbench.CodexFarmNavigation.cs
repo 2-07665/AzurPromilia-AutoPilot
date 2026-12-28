@@ -549,11 +549,18 @@ internal sealed partial class Workbench
     }
 
     private static async Task<bool> IsKiboPickerOpenAsync(
-        Frame frame, ReadText ocr, string locale, CancellationToken cancel)
+        Frame frame, Mat? nextHouseTpl, ReadText ocr, string locale, CancellationToken cancel)
     {
         int w = frame.Width, h = frame.Height;
         var hdr = await ocr(frame, new PixelRect((int)(w * 0.14), (int)(h * 0.15), (int)(w * 0.20), (int)(h * 0.11)), locale, cancel).ConfigureAwait(false);
         string txt = string.Concat(hdr.Select(t => CompactText(t.Text)));
-        return txt.Contains(Program.Text("codex.term135"), StringComparison.Ordinal) || txt.Contains(Program.Text("codex.term136"), StringComparison.Ordinal);
+        if (txt.Contains(Program.Text("codex.term136"), StringComparison.Ordinal)) return true;
+        // Custom titles need not contain the default house name. Never use the
+        // fallback click position as evidence that the picker is actually open.
+        if (FindHouseButton(frame, nextHouseTpl) == null) return false;
+        var controls = await ocr(frame, new PixelRect((int)(w * .30), (int)(h * .13), (int)(w * .13), (int)(h * .09)),
+            locale, cancel).ConfigureAwait(false);
+        return string.Concat(controls.Select(t => CompactText(t.Text)))
+            .Contains(Program.Text("codex.term134"), StringComparison.Ordinal);
     }
 }

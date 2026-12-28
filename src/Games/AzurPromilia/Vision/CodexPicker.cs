@@ -5,6 +5,48 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public static class CodexPicker
 {
+    public static async Task<(int Number, string Title)[]> HouseRows(Frame frame, bool expanded,
+        ReadText read, string locale, CancellationToken cancel)
+    {
+        Pixel at = CodexCards.At(frame.Width, frame.Height, expanded ? 345 : 352, expanded ? 215 : 801);
+        Pixel size = CodexCards.At(frame.Width, frame.Height, expanded ? 292 : 275, expanded ? 588 : 55);
+        var hits = await read(frame, new(at.X, at.Y, size.X, size.Y), locale, cancel).ConfigureAwait(false);
+        var lines = new List<(int Number, string Title)>();
+        var sorted = hits.OrderBy(h => h.Bounds.Center.Y).ToArray();
+        for (int i = 0; i < sorted.Length;)
+        {
+            int start = i, y = sorted[i++].Bounds.Center.Y;
+            while (i < sorted.Length && sorted[i].Bounds.Center.Y - y < frame.Height * .018) i++;
+            string text = string.Concat(sorted[start..i].OrderBy(h => h.Bounds.X).Select(h => h.Text));
+            if (CodexHouses.ReadTitle(text) is { } entry) lines.Add(entry);
+        }
+        return lines.ToArray();
+    }
+
+    // Keep only the title and four rows of nameplates. The selection glow
+    // and animated sprites above them otherwise invalidate the same house.
+    public static byte[] HouseStamp(Frame frame)
+    {
+        using var image = frame.View();
+        using var small = new Mat();
+        var stamp = new byte[5 * CodexHouses.RowBytes];
+        Sample(.18, .17, .10, .065, 64, 10, 0);
+        for (int row = 0; row < 4; row++)
+        for (int col = 0; col < 5; col++)
+            Sample((146 + 195 * col) / 2560d, (461 + 195 * row) / 1440d, 94 / 2560d, 22 / 1440d,
+                16, 8, (row + 1) * CodexHouses.RowBytes + col * 128);
+        return stamp;
+
+        void Sample(double x, double y, double w, double h, int cols, int rows, int offset)
+        {
+            using var crop = image.Crop(new((int)(frame.Width * x), (int)(frame.Height * y),
+                Math.Max(1, (int)(frame.Width * w)), Math.Max(1, (int)(frame.Height * h))));
+            Cv2.Resize(crop, small, new Size(cols, rows), 0, 0, InterpolationFlags.Area);
+            using var gray = small.Gray();
+            gray.AsSpan<byte>().CopyTo(stamp.AsSpan(offset));
+        }
+    }
+
     // System OCR often merges three-digit numbers and the adjacent badge into one line.
     // Prefer the existing local reader for card text only. Keep the system reader as fallback.
     public static ReadText CardReader(GameVision vision) => (frame, area, locale, token) =>
@@ -36,56 +78,28 @@ public static class CodexPicker
             Light(1651, 944, 26, 24) + 35 < Light(1696, 944, 26, 24);
     }
 
-    // Restrict the work to the character drawer. The protagonist can change hair and
-    // clothing colours, so compare outlines instead of portrait colours for that slot.
-    public static (Pixel Pos, double Score, bool Alternate)? Character(Frame frame, Mat? portrait,
-        bool protagonist, Mat? alternateEdges)
+    public static (Pixel Pos, double Score)? Character(Frame frame, Mat? portrait)
     {
+        if (portrait == null || portrait.Empty()) return null;
         int x = (int)(frame.Width * .03), y = (int)(frame.Height * .16);
         using var image = frame.View();
         using var region = image.Crop(new(x, y, (int)(frame.Width * .40), (int)(frame.Height * .69)));
         using var search = new Mat();
-        if (protagonist) Outline(region, search);
-        else Cv2.CvtColor(region, search, ColorConversionCodes.BGRA2BGR);
-
-        (Pixel Pos, double Score, bool Alternate)? best = null;
-        if (portrait != null && !portrait.Empty())
+        Cv2.CvtColor(region, search, ColorConversionCodes.BGRA2BGR);
+        (Pixel Pos, double Score)? best = null;
+        foreach (double scale in new[] { frame.Width / 1920d, .55, .65, .72, .78, .85, .92, 1, 1.1, 1.22 }.Distinct())
         {
-            using var outline = new Mat();
-            if (protagonist) Outline(portrait, outline);
-            Match(protagonist ? outline : portrait, false);
+            int w = (int)(portrait.Cols * scale), h = (int)(portrait.Rows * scale);
+            if (w < 16 || h < 16 || w >= search.Cols || h >= search.Rows) continue;
+            using var resized = new Mat();
+            Cv2.Resize(portrait, resized, new Size(w, h), 0, 0, InterpolationFlags.Area);
+            using var scores = new Mat();
+            Cv2.MatchTemplate(search, resized, scores, TemplateMatchModes.CCoeffNormed);
+            Cv2.MinMaxLoc(scores, out _, out double score, out _, out Point pos);
+            if (score > (best?.Score ?? 0))
+                best = (new Pixel(x + pos.X + w / 2, y + pos.Y + h / 2), score);
         }
-        // The alternate template is a face-only gradient, without clothes, rank or element badge.
-        if (protagonist && alternateEdges != null && !alternateEdges.Empty()) Match(alternateEdges, true);
         return best;
-
-        void Match(Mat pattern, bool alternate)
-        {
-            foreach (double scale in new[] { frame.Width / 1920d, .55, .65, .72, .78, .85, .92, 1, 1.1, 1.22 }.Distinct())
-            {
-                int w = (int)(pattern.Cols * scale), h = (int)(pattern.Rows * scale);
-                if (w < 16 || h < 16 || w >= search.Cols || h >= search.Rows) continue;
-                using var resized = new Mat();
-                Cv2.Resize(pattern, resized, new Size(w, h), 0, 0, InterpolationFlags.Area);
-                using var scores = new Mat();
-                Cv2.MatchTemplate(search, resized, scores, TemplateMatchModes.CCoeffNormed);
-                Cv2.MinMaxLoc(scores, out _, out double score, out _, out Point pos);
-                if (score > (best?.Score ?? 0) && (!alternate || score >= .55))
-                    best = (new Pixel(x + pos.X + w / 2, y + pos.Y + h / 2), score, alternate);
-            }
-        }
-    }
-
-    private static void Outline(Mat image, Mat edges)
-    {
-        using var gray = image.Gray();
-        using var gx = new Mat();
-        using var gy = new Mat();
-        Cv2.Sobel(gray, gx, MatType.CV_32F, 1, 0);
-        Cv2.Sobel(gray, gy, MatType.CV_32F, 0, 1);
-        using var magnitude = new Mat();
-        Cv2.Magnitude(gx, gy, magnitude);
-        magnitude.ConvertTo(edges, MatType.CV_8U);
     }
 
     // Both grid layouts use the same badge, with a tighter crop in the picker.

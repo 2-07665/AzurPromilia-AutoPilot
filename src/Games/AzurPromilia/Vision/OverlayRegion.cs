@@ -4,6 +4,16 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public static class OverlayRegion
 {
+    public static PixelRect UidBounds(PixelRect content)
+    {
+        // Cover both width-scaled and height-scaled HUDs on ultrawide clients.
+        double sx = content.Width / 1920d, sy = content.Height / 1080d;
+        int left = (int)(104 * Math.Min(sx, sy));
+        int right = Math.Min(content.Width, (int)Math.Ceiling(336 * Math.Max(sx, sy)));
+        int height = (int)Math.Ceiling(content.Height * 38d / 1080);
+        return new(content.X + left, content.Bottom - height, right - left, height);
+    }
+
     // Called only while a teleport is outstanding. Loading artwork can also
     // trigger the generic panel shape test. Named overlays retain their owners.
     internal static bool LoadingView(string page, string? overlay, bool minimap, bool danger, bool loading = false) =>

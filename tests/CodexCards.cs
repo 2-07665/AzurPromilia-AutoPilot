@@ -7,6 +7,44 @@ internal static partial class Program
 {
     private static void CodexCardChecks()
     {
+        var houses = new CodexHouses();
+        var room = houses.Add([11, 21], "A");
+        var other = houses.Add([11, 90], "A");
+        Check(houses.Find([12, 21]) == room && houses.Find([11, 90]) == other && houses.Find([70, 33]) == null,
+            "house titles need not be unique and unknown views cannot be skipped");
+        var eligible = new HashSet<string> { "A", "B" };
+        room.ObserveTop(["A"], more: true);
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Read, "recheck a cached target before selecting");
+        eligible.Remove("A");
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Scroll, "inspect a previously unseen lower half");
+        room.ObserveBottom(["B"]);
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Scroll, "seek a remaining lower target");
+        eligible.Remove("B");
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Skip &&
+            other.Plan(eligible.Contains) == CodexHouses.Search.Read, "pass completed houses and stop at the first unknown one");
+        room.ObserveTop(null, more: false);
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Read, "a failed name read is not an empty house");
+        houses.Clear();
+        Check(houses.Find([11, 21]) == null, "a fresh search does not reuse stale house contents");
+
+        Check(CodexHouses.ReadTitle("０１   常用") == (1, "常用") &&
+            CodexHouses.ReadTitle("20 房2") == (20, "房2") && CodexHouses.ReadTitle("21") == null,
+            "house number is a separate leading field, not a suffix in a custom name");
+        for (int i = 1; i <= 20; i++) houses.Record(i, i is 6 or 7 ? "same" : $"room{i}");
+        Check(houses.NumberFor("same") == 0 && houses.NumberFor("same", 7) == 7,
+            "a duplicate house title needs a known adjacent number");
+        for (int i = 1; i <= 3; i++) houses.Add([(byte)(10 * i)], $"room{i}").ObserveTop([], false);
+        var seen = new HashSet<int> { 2 };
+        Check(houses.Steps(2, seen, eligible.Contains) == 2, "seek the first unread room beyond an exhausted page");
+        houses.Add([50], "room19").ObserveTop(["target"], false);
+        Check(houses.Steps(2, seen, n => n == "target") == -3 && CodexHouses.Advance(2, -3) == 19,
+            "prefer a known candidate and take the shorter route across 01 and 20");
+        Check(houses.Steps(2, seen, eligible.Contains) == 2 && CodexHouses.Advance(19, 3) == 2,
+            "eligibility changes invalidate a cached target without erasing the directory");
+        houses.Clear();
+        Check(houses.NumberFor("room19") == 19 && houses.Steps(2, seen, eligible.Contains) == 1,
+            "a full recheck retains numbering and discards negative search results");
+
         var ids = Enumerable.Range(1, 32).Select(i => $"NO.{i}").ToList();
         ids.Insert(12, "NO.12A");
         ids.Add("NO.32A");

@@ -169,7 +169,7 @@ pwsh -File .\tools\build.ps1 -Installer
 
 `build.bat` 固定构建带宿主的完整版。`dev.bat` 及 `start.bat` 找不到已有产物时的自动构建使用本机版。要预览子会话，请先构建完整版，再用 `start.bat` 打开最近一次构建。
 
-首次还原和收集第三方声明需要联网。发布脚本在 `artifacts\<时间>\` 生成独立目录、ZIP 和 SHA-256，并校验目录与压缩包。复查指定产物用 `pwsh -File .\tools\verify.ps1 -Path <目录或ZIP路径>`，完整版加 `-WithChild` 核对宿主是否齐全。
+首次还原和收集第三方声明需要联网。发布脚本在 `artifacts\<时间>\` 生成独立目录、ZIP 和 SHA-256，并校验目录与压缩包。复查指定产物用 `pwsh -File .\tools\verify.ps1 -Path <目录或ZIP路径>`，完整版加 `-WithChild` 核对宿主是否齐全。发布目录根下只有工作台、本体与第三方程序集以及 `content/`、`web/`、`notices/`、`docs/`，随包 .NET 运行时（含语言资源）与子会话宿主集中在 `runtime/`。
 
 打包前在 `Directory.Build.props` 设置三段 `Version` 和 `ReleaseStage`（`alpha`、`beta`、`rc` 或 `stable`）。发布标签必须与包内 `release-tag.txt` 一致，如 `alpha-v0.1.1` 或 `v0.1.1`。发布时上传原名 `APAP-NEXT-0.1.1-win-x64.zip` 和对应的 `.zip.sha256`。客户端优先使用 Release 资产的 SHA-256 摘要，缺失时读取同名校验文件。
 

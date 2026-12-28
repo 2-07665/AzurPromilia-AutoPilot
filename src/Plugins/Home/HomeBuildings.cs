@@ -8,9 +8,32 @@ public sealed partial class HomeBuildings
     private readonly Dictionary<(string Kind, int Number), int> _positions = [];
     private readonly Dictionary<int, int> _cells = [];
     private readonly Dictionary<int, DateTimeOffset> _covered = [];
-    private int _scrolls, _stationary;
-    private string? _lastRows;
+    private int _scrolls;
+    private string? _anchor;
+    private int _anchorY, _stalled;
+    private string? _bottom;
+    private long _scanFrame = -1;
+    internal bool NewScanFrame(long frame)
+    {
+        if (frame == _scanFrame) return false;
+        _scanFrame = frame;
+        return true;
+    }
+
     public bool Complete { get; private set; }
+    internal void ObservePosition(string row, int y, int tolerance)
+    {
+        if (_anchor == row && Math.Abs(y - _anchorY) <= tolerance)
+        {
+            _stalled++;
+            return;
+        }
+        if (_anchor != null) _scrolls++;
+        _anchor = row;
+        _anchorY = y;
+        _stalled = 0;
+    }
+
     public void Restore(HomeIndex index, DateTimeOffset now)
     {
         Clear();
@@ -103,8 +126,11 @@ public sealed partial class HomeBuildings
     public void Clear()
     {
         Complete = false;
-        _scrolls = _stationary = 0;
-        _lastRows = null;
+        _scrolls = 0;
+        _anchor = null;
+        _stalled = 0;
+        _bottom = null;
+        _scanFrame = -1;
         _positions.Clear();
         _cells.Clear();
         _covered.Clear();
@@ -123,11 +149,16 @@ public sealed partial class HomeBuildings
         else if (Known(kind)) _positions.TryAdd((kind, id), scroll);
     }
 
-    public bool ObserveRows(string rows)
+    public bool ObserveRows(string? bottom, bool endEvidence)
     {
-        _stationary = rows.Length > 0 && rows == _lastRows ? _stationary + 1 : 0;
-        _lastRows = rows;
-        Complete = _stationary >= 2;
-        return Complete || _scrolls >= 36;
+        Complete = ReachedEnd(ref _bottom, bottom, endEvidence);
+        return Complete || _scrolls >= 36 || _stalled >= 8;
+    }
+
+    internal static bool ReachedEnd(ref string? previous, string? row, bool endEvidence)
+    {
+        bool reached = endEvidence && row != null && row == previous;
+        previous = row;
+        return reached;
     }
 }

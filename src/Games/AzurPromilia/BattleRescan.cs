@@ -12,11 +12,12 @@ public sealed partial class GameSession
         if (_watchedBoss is not { } boss || _station is not { Station: { } area } anchor) return;
         var fix = Locator?.LocateMini(frame, scene, boss, false, cancel);
         if (fix?.Position is not { } position || fix.Ambiguous || !IsCurrent(frame) || run.NowMs >= _reviewUntil) return;
-        if (!area.AtBoss(position, boss, _sites)) return;
+        if (!area.AtBoss(position, boss, _sites) ||
+            area.Limit(anchor.Position, position, _battleFences) != StationLimit.Inside) return;
         cancel.ThrowIfCancellationRequested();
         if (!FaceBoss(scene, run, position, boss, ref _faceTurns)) return;
         Act(run, scene, new(InputKind.Click, "middle", 60, frame.Content.Center), 330);
-        _lockCheckAfter = run.NowMs + 330;
+        _boss.Probe(run.NowMs);
         run.Log.Add("farm.relock");
     }
 
@@ -59,7 +60,18 @@ public sealed partial class GameSession
         return move.Ms;
     }
 
-    public bool SpawnVisible(Frame frame) => IsCurrent(frame) && BossBar.Read(frame, bossSite: true) is { Ratio: > 0 };
+    public bool SpawnVisible(Frame frame) => IsCurrent(frame) && BossBar.Read(frame, bossSite: true).HasValue;
+
+    // Consult this only when the boss panel is missing. A separate floating
+    // bar can still signal danger. A red patch in the slot needs corroboration.
+    public bool OtherCombat(Frame frame, Scene scene)
+    {
+        if (!scene.Hits.TryGetValue("combat", out var contour)) return false;
+        var rect = frame.Content;
+        if (!BossReading.AtSlot((contour.X - rect.X) * 1920d / rect.Width,
+            (contour.Center.Y - rect.Y) * 1080d / rect.Height)) return true;
+        return BossMarks(frame) is { Locked: true } or { Combo: true };
+    }
 
     public void ProbeBoss(Frame frame, Scene scene, RunContext run, Waypoint anchor, WorldPoint[][]? fences,
         WorldPoint position, WorldPoint boss, ref int turns, bool probe, CancellationToken cancel)
@@ -98,23 +110,18 @@ public sealed partial class GameSession
 
     private bool AcquireInBattle(Frame frame, Scene scene, RunContext run, CancellationToken cancel, bool searching = false)
     {
-        if (!searching && (!BossInView || !_bossFought) || _watchedBoss is not { } site ||
+        if (!searching && (!BossInView || !_boss.Fought) || _watchedBoss is not { } site ||
             _station is not { Station: { } area } anchor) return false;
         (bool Locked, bool Combo)? evidence = FarmView.Prepare(frame) && FarmView.Locked
             ? (true, false) : BossMarks(frame);
         if (evidence is not { } marks) return false;
-        // Keep positive lock evidence for the kill review, but recheck live targeting.
+        // Search-only stars never supply a boss lock for the kill review.
         long now = frame.CapturedMs;
         if (marks.Locked || marks.Combo)
         {
             _lockMissing = _retryLockAt = 0;
             if (_returnSteps > 0) run.Release();
             _relockTurns = _returnSteps = 0;
-            if (marks.Locked)
-            {
-                _bossLocked = true;
-                if (BossInView && _measuredAt == now && _lastBoss is { } hp) _bossContact.Observe(now, hp, true);
-            }
             return false;
         }
         if (_lockMissing == 0) _lockMissing = now;
@@ -280,7 +287,9 @@ public sealed partial class GameSession
 
     internal void ConfirmMobClear(Frame frame, long at)
     {
-        if (ClearView(frame)) _mobClearedAt = at;
+        if (!ClearView(frame)) return;
+        _mobClearedAt = at;
+        if (_watch != null) Farming.Cleared();
     }
 
     private void ClearRescan()

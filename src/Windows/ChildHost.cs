@@ -10,7 +10,7 @@ namespace Apap.Windows;
 public sealed class ChildHost : IAsyncDisposable
 {
     const string HostName = "apap_child_session_host.exe";
-    static string HostPath => Path.Combine(AppContext.BaseDirectory, HostName);
+    static string HostPath => RuntimeDirectory.Locate(AppContext.BaseDirectory, HostName);
 
     // Keep the entire self-contained entry point locked through the handshake.
     internal sealed class VerifiedHost : IDisposable
@@ -23,9 +23,10 @@ public sealed class ChildHost : IAsyncDisposable
             using var reader = new StreamReader(manifest);
             try
             {
+                var directory = Path.GetDirectoryName(HostPath)!;
                 while (reader.ReadLine() is { } line)
                 {
-                    var path = Path.Combine(AppContext.BaseDirectory, line[66..]);
+                    var path = Path.Combine(directory, line[66..]);
                     if (!File.Exists(path)) throw new FileNotFoundException("session.hostMissing", path);
                     var file = File.OpenRead(path);
                     files.Add(file);
@@ -66,7 +67,7 @@ public sealed class ChildHost : IAsyncDisposable
         if (HostRunning()) throw new InvalidOperationException("session.busy");
         using var process = Process.Start(new ProcessStartInfo(HostPath, "--restore-startup")
         {
-            WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true
+            WorkingDirectory = Path.GetDirectoryName(HostPath)!, UseShellExecute = false, CreateNoWindow = true
         }) ?? throw new IOException("session.hostStart");
         if (process.WaitForExit(15000)) return process.ExitCode == 0;
 

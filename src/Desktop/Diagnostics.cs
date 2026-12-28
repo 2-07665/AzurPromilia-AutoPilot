@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.EggThief;
 using OpenCvSharp;
 
@@ -277,6 +278,7 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
         using var raw = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
         using var bgr = new Mat();
         Cv2.CvtColor(raw, bgr, ColorConversionCodes.BGRA2BGR);
+        UidMask.Paint(bgr, frame.Content);
         return lossless
             ? bgr.ToBytes(".png", [new ImageEncodingParam(ImwriteFlags.PngCompression, 1)])
             : bgr.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, HdJpegQuality)]);
@@ -322,6 +324,10 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
         Cv2.Resize(raw, small, new Size(width, Math.Max(1, width * frame.Height / frame.Width)), 0, 0, InterpolationFlags.Area);
         using var bgr = new Mat();
         Cv2.CvtColor(small, bgr, ColorConversionCodes.BGRA2BGR);
+        var content = frame.Content;
+        UidMask.Paint(bgr, new(content.X * width / frame.Width, content.Y * bgr.Height / frame.Height,
+            (int)Math.Ceiling(content.Width * (double)width / frame.Width),
+            (int)Math.Ceiling(content.Height * (double)bgr.Height / frame.Height)));
         var jpeg = bgr.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, 80)]);
         lock (_gate)
         {

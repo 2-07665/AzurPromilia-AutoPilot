@@ -17,3 +17,19 @@ export function patrolTotal(lines: { id: string }[], rounds: number, estimates: 
   }
   return { durationMs, rough }
 }
+
+// The 25 slots are shared by both maps. A slot is one manual check, not a discovery.
+export type FormChecks = { day: number; slots: number[] }
+export function readFormChecks(value: unknown, day: number): FormChecks {
+  const parsed = value as Partial<FormChecks> | null
+  const slots = parsed?.day === day && Array.isArray(parsed.slots)
+    ? parsed.slots.filter(n => Number.isInteger(n) && n >= 0 && n < 25) : []
+  return { day, slots: [...new Set(slots)] }
+}
+
+export function markForm(state: FormChecks, day: number, slot: number, checked: boolean): FormChecks {
+  const slots = new Set(state.day === day ? state.slots : [])
+  if (checked) slots.add(slot)
+  else slots.delete(slot)
+  return { day, slots: [...slots] }
+}

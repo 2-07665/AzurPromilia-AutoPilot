@@ -122,10 +122,9 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
     }
 
     // A battle alert has its own evidence budget. It never enters the triangulation survey.
-    public Task EncounterAsync(Frame frame, PixelRect region, IconHit hit, WorldPoint? position, int goal)
+    public Task EncounterAsync(Frame frame, PixelRect region, IconHit hit, WorldPoint? position, int goal, string track)
     {
         var now = DateTimeOffset.Now;
-        string track = Guid.NewGuid().ToString("N");
         if (position is { } p && !atlas.Contains(p)) position = null;
         var proof = new DiscoveryProof(track, [], frame.CapturedMs, frame.CapturedMs, null, null,
             Origin: position, Unlocated: !position.HasValue);
