@@ -6,6 +6,17 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed partial class GameSession
 {
+    private bool WaitForBossIntro(RunContext run, Scene scene, WorldPoint? boss)
+    {
+        bool hidden = scene.Overlay == null && !scene.Hits.ContainsKey("danger") &&
+            (scene.Transition || scene.Page is "ap.unknown" or "ap.loading" || scene.Page == "ap.world" && scene.MiniMap == null);
+        double? distance = boss is { } site && run.Live.Pose is { } here ? Spatial.DistanceMeters(here, site) : null;
+        if (!_pageRecovery.WaitForBoss(run.NowMs, boss.HasValue, hidden, distance)) return false;
+        Interrupt(run, "farmShiny.waitHud");
+        _waitUntil = run.NowMs + 180;
+        return true;
+    }
+
     private (int Dots, int Band)? _previousBar;
     private WorldPoint? _watchedBoss;
     private readonly BossEncounter _boss = new();
