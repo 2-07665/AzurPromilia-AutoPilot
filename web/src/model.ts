@@ -262,6 +262,7 @@ export type Snapshot = {
   farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
+  childLetterbox?: boolean
   activeLine?: string
   discoveryRevision?: number
   takenNests?: Record<string, string[]>
@@ -321,6 +322,7 @@ export type Snapshot = {
     inputErrors: number
     heldCount: number
     captureId?: number
+    content?: { x: number; y: number; width: number; height: number } | null
   }
   spatial?: SpatialFix | null
   heightObservation?: {

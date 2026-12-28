@@ -14,6 +14,10 @@ internal sealed partial class Workbench
     private int _loginPending = 1;
     private bool _interactive;
     internal volatile bool PreviewRequested;
+    private sealed record ChildGameView(string Path, long WindowId, bool Letterboxed);
+    private volatile ChildGameView? _childGame;
+
+    private ChildGameView? ChildGame => _childGame is { } game && game.Path == _settings.GameExe ? game : null;
 
     private bool SessionIdle => !_closed && !_updating && !_installingOcr &&
         !Automating && _engine.WhenStopped().IsCompleted;
@@ -68,9 +72,22 @@ internal sealed partial class Workbench
                 if (gameWindow == null || Environment.TickCount64 < nextCheck) continue;
                 try
                 {
-                    var result = gameWindow.Check(_settings.GameExe, out var dimensions);
+                    string game = _settings.GameExe;
+                    using var frame = _local.Acquire();
+                    var result = gameWindow.Check(game, frame, resize =>
+                    {
+                        lock (_control)
+                        {
+                            if (_interactive || _homeSuspended || _maintaining || !SessionIdle ||
+                                _commands != 0 || _changes.CurrentCount == 0 ||
+                                token.IsCancellationRequested || game != _settings.GameExe) return;
+                            resize();
+                        }
+                    }, out var dimensions, out var pictureEvent);
+                    _childGame = gameWindow.WindowId == 0 ? null : new(game, gameWindow.WindowId, gameWindow.LetterboxedWindow != 0);
                     nextCheck = Environment.TickCount64 + (result == false ? 30000 : 1000);
                     if (result.HasValue) RecordSession($"game.borderless={result.Value} {dimensions}", !result.Value);
+                    if (pictureEvent is { } picture) _log.Add(picture.Key, picture.Detail);
                 }
                 catch (Exception error)
                 {

@@ -139,7 +139,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"), logSession) {
             Classify = Diagnostics.Classify,
-            SessionFilter = key => key is "session.event" or "session.stop.disconnect" or "session.blocked" or "session.blackTimeout" or "session.unknownTimeout" || key.StartsWith("device.capture", StringComparison.Ordinal)
+            SessionFilter = key => key is "session.event" or "session.stop.disconnect" or "session.blocked" or "session.blackTimeout" or "session.unknownTimeout" ||
+                key.StartsWith("device.capture", StringComparison.Ordinal) || key.StartsWith("game.letterbox", StringComparison.Ordinal)
                 || key.StartsWith("diagnostics.blocked", StringComparison.Ordinal) || key.StartsWith("cloud.", StringComparison.Ordinal)
         };
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId} child={child} backend={_log.BackendId}");
@@ -361,7 +362,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             DisplaySize = device.Capture == CaptureMode.Cloud ? _cloud?.StreamSize :
                 device.State == "device.idle" ? _idleSize :
                 device.Width > 0 && device.Height > 0 ? new GameDisplaySize(device.Width, device.Height) : null,
-            Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
+            Device = device, ChildLetterbox = ChildGame is { Letterboxed: true } game && device.WindowId == game.WindowId,
+            FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Cloud = _cloud is null ? null : CloudStatus(),
             CloudDelay = DelayStatus(state),
             Logs = logs?.Lines, LogIssues = logs?.Issues, LogSession = logs?.Session, LogFocus = logs?.Focus, Preview = settings.ShowPreview && frame != null ? preview : ""
@@ -399,9 +401,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed || _maintaining) return;
             _previewRequested = preview && _settings.ShowPreview || _cloud is null && HomeVisitDue;
-            if (_previewRequested && !Automating)
+            if ((_previewRequested || ChildGame != null) && !Automating)
             {
-                if (_cloud is null) _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
+                if (_cloud is null) BindIdle();
                 _deviceBound = true;
                 _exploration = null;
             }

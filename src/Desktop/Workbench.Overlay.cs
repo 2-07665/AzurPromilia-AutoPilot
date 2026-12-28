@@ -240,10 +240,22 @@ internal sealed partial class Workbench
     }
 
     private bool OverlayCapture => _overlayOptions.Enabled || _overlayOptions.Combat?.Enabled == true;
-    private void BindIdle() => _device.Configure(OverlayCapture || _previewRequested
-          ? _settings.Device : new DeviceOptions(StopKey: _settings.Device.StopKey),
-          previewOnly: _previewRequested && !OverlayCapture,
-          overlayOnly: !_previewRequested && !Automating && _overlayOptions.Enabled && _overlayOptions.Combat?.Enabled != true);
+    private void BindIdle()
+    {
+        var settings = _settings;
+        if (!_previewRequested && !OverlayCapture && ChildGame is { } game)
+        {
+            _local.SetOverlayInterval(500);
+            _device.Configure(settings.Device with
+            {
+                WindowId = game.WindowId, ProcessName = Path.GetFileNameWithoutExtension(game.Path)
+            }, previewOnly: true, overlayOnly: true);
+            return;
+        }
+        _device.Configure(OverlayCapture || _previewRequested ? settings.Device : new DeviceOptions(StopKey: settings.Device.StopKey),
+            previewOnly: _previewRequested && !OverlayCapture,
+            overlayOnly: !_previewRequested && !Automating && _overlayOptions.Enabled && _overlayOptions.Combat?.Enabled != true);
+    }
 
     private void LoadOverlay()
     {

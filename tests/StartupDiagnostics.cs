@@ -1,3 +1,4 @@
+using Apap.Core;
 using Apap.Windows;
 using System.Text.Json;
 
@@ -5,6 +6,36 @@ namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void ChildPictureDiagnostics()
+    {
+        var picture = new ChildPictureFit();
+        PixelRect square = new(420, 0, 1080, 1080), full = new(0, 0, 1920, 1080), cinema = new(0, 120, 1920, 840);
+        ChildPictureChange Observe(PixelRect content, long nowMs, long? capturedMs = null) =>
+            picture.Observe(1920, 1080, content, capturedMs ?? nowMs, nowMs);
+
+        Check(Observe(full, 0) == ChildPictureChange.None && Observe(cinema, 500) == ChildPictureChange.None &&
+            !picture.CanRefresh(500, 500), "normal and cinematic geometry need no refresh");
+        Check(Observe(square, 1000) == ChildPictureChange.None && Observe(square, 2900, 1000) == ChildPictureChange.None &&
+            Observe(square, 3100, 1000) == ChildPictureChange.None && !picture.Letterboxed,
+            "a retained frame cannot confirm persistent black bars");
+        Check(Observe(square, 3300) == ChildPictureChange.None && Observe(square, 5400) == ChildPictureChange.None,
+            "a gap between frames restarts confirmation");
+        picture.NoPicture();
+        Check(Observe(square, 7000) == ChildPictureChange.None && !picture.CanRefresh(7000, 7000) &&
+            Observe(square, 8000) == ChildPictureChange.None &&
+            Observe(square, 9000) == ChildPictureChange.Letterboxed && picture.CanRefresh(9000, 9000),
+            "loss of visibility restarts black bar confirmation");
+        picture.Refreshing(9000);
+        Check(Observe(full, 10100) == ChildPictureChange.None && Observe(full, 11100, 10999) == ChildPictureChange.None &&
+            Observe(cinema, 11200) == ChildPictureChange.None && picture.Letterboxed,
+            "only fresh frames captured after settling can confirm recovery");
+        Check(Observe(square, 11300) == ChildPictureChange.None && Observe(square, 12300) == ChildPictureChange.None &&
+            Observe(square, 13300) == ChildPictureChange.StillLetterboxed && !picture.CanRefresh(13300, 13300),
+            "one refresh per game window");
+        Check(Observe(full, 14300) == ChildPictureChange.Recovered && !picture.Letterboxed,
+            "new full-size content clears the warning");
+    }
+
     private static void StartupDiagnostics()
     {
         Check(ChildDialogRule.Title("kmenureg.exe - Application Error") &&
@@ -36,6 +67,10 @@ internal static partial class Program
         Check(Enumerable.Range(0, 8).All(_ => fit.Observe(false) == WindowFit.Adjust) &&
             fit.Observe(false) == WindowFit.Exhausted && fit.Observe(false) == WindowFit.Adjust,
             "ten unsuccessful corrections signal backoff without permanently disabling fitting");
+        Check(!fit.SizeStable(1280, 720, 1920, 1080, 0) && !fit.SizeStable(1280, 720, 1920, 1080, 1900) &&
+            !fit.SizeStable(1440, 810, 1920, 1080, 2000) && fit.SizeStable(1440, 810, 1920, 1080, 4000) &&
+            !fit.SizeStable(1440, 810, 1600, 900, 4100), "client and desktop size changes restart the settling interval");
+        ChildPictureDiagnostics();
         var missing = new ChildSlot(2, 0, 0);
         Check(missing.Recheck(uint.MaxValue, missing) == null && missing.Recheck(3, missing) == "session.slotChanging" &&
             missing.Recheck(2, missing) == "session.staleSlot", "the last slot read supersedes old enumerations");
