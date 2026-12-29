@@ -33,6 +33,8 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
     private KiboSite? _boss;
     private WorldPoint? BossSite => _boss == null ? null : new(_boss.X, _boss.Y);
     private long _bossDue, _probeAt;
+    private readonly RespawnView _respawnView = new();
+    private bool _campLanding;
     private int _faceTurns;
     private bool _begun, _healing;
     private long _waitLeft, _waitFrom, _finishedFrame = -1;
@@ -146,6 +148,16 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
         var (action, point) = _commands[_cursor];
         if (!_started && action.Kind == "s" && _bossDue != 0)
         {
+            if (_campLanding)
+            {
+                var landing = await engine.Step(frame, run, cancel).ConfigureAwait(false);
+                if (landing is not (FarmStep.Done or FarmStep.ReenterStation)) return landing;
+                _campLanding = false;
+                _finishedFrame = frame?.Sequence ?? -1;
+                _probeAt = 0;
+                run.Update(run.Live with { Status = "farm.respawn", WaitUntilMs = _bossDue });
+                return FarmStep.Running;
+            }
             long now = run.NowMs;
             if (run.Live.WaitUntilMs != _bossDue)
             {
@@ -154,15 +166,38 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 _probeAt = 0;
                 run.Update(run.Live with { Status = "farm.respawn", WaitUntilMs = _bossDue });
             }
-            if (now < _probeAt || frame == null || _boss == null) return FarmStep.Running;
+            if (now < _probeAt || _boss == null) return FarmStep.Running;
             _probeAt = now + (now < _bossDue - 2000 ? 650 : 300);
             int revivals = game.Revivals;
             var scene = await game.ObserveAsync(frame, run, cancel, checkParty: true).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if (Recovery(run, revivals, action.Kind) is { } recovery) return recovery;
             if (game.BlockedReason is { } blocked) { run.Fail(blocked); return FarmStep.Failed; }
-            if (scene is not { Page: "ap.world", Overlay: null, Mounted: false, Transition: false } ||
-                scene.MiniMap == null || !game.IsCurrent(frame)) return FarmStep.Running;
+            if (frame == null || scene is not { Page: "ap.world", Overlay: null, Transition: false } || !game.IsCurrent(frame))
+            {
+                _respawnView.Interrupt();
+                return FarmStep.Running;
+            }
+            switch (_respawnView.Observe(frame.CapturedMs, _bossDue, scene.MiniMap != null, scene.Mounted || scene.Flying))
+            {
+                case CampView.Wait:
+                    return FarmStep.Running;
+                case CampView.Land:
+                    _campLanding = true;
+                    _finishedFrame = frame.Sequence;
+                    run.Stage("farmShiny.landing", $"point={Reached + 1} phase=respawn mounted={scene.Mounted} flying={scene.Flying}");
+                    run.Update(run.Live with { WaitUntilMs = 0 });
+                    engine.BeginStation(run, Reached, false, _flight.Rotation);
+                    return FarmStep.Running;
+                case CampView.StillMounted:
+                    run.Release();
+                    run.Fail("farmShiny.dismountFailed", $"point={Reached + 1} phase=respawn");
+                    return FarmStep.FlightFailed;
+                case CampView.MissingMap:
+                    run.Release();
+                    run.Fail("nav.locationFailed", $"point={Reached + 1} phase=respawn minimap=false");
+                    return FarmStep.Failed;
+            }
             bool seen = game.SpawnVisible(frame);
             if (!seen && !game.OtherCombat(frame, scene))
             {
@@ -178,11 +213,13 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
                 }
                 run.Stage("farm.noRespawn", _boss.Label);
                 run.Update(run.Live with { WaitUntilMs = 0 });
+                _respawnView.Reset();
                 _bossDue = 0;
                 return FinishCommand(frame, run, cancel);
             }
             // An unrelated fight also needs attention, but proves no respawn.
             if (seen) run.Stage("farm.respawned", _boss.Label);
+            _respawnView.Reset();
             _bossDue = 0;
         }
         if (!_started)
@@ -544,6 +581,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
 
     public void Reset(long releasedAt, bool resume)
     {
+        _respawnView.Interrupt();
         _refreshAt = null;
         if (_healing) game.ResumeHealing(releasedAt);
         if (_normal != null) _normal.Reset(releasedAt);

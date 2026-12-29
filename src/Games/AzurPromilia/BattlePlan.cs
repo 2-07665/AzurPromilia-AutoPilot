@@ -37,6 +37,8 @@ public sealed class BattlePlan
     private readonly Dictionary<(int Slot, string Skill), int> _recovery = [];
 
     public bool Enabled(string key) => !_disabled.Contains(key);
+    internal string OutputSummary => Smart ? $"smart slots={string.Join(',', Slots)} main={Main} pull={PullSlot}"
+        : $"axis steps={Axis.Length} delay={Delay}ms pull={PullSlot}";
     internal static int DefaultRecoveryMs(string key) => key switch { "E" => 2000, "R" => 5000, _ => 0 };
     public int RecoveryMs(int slot, string key) => _recovery.GetValueOrDefault((slot, key), DefaultRecoveryMs(key));
 

@@ -106,6 +106,11 @@ internal static partial class Program
             FarmGuard.PullStepMs(1, false, false, false, true) == 0 &&
             FarmGuard.PullStepMs(4, false, false, false, false) == 0,
             "stationary first shot and at most one step per retry, never high, circling or at a fence");
+        Check(FarmGuard.LastShotPending(true, 1349, 1000, 1400, 6000) &&
+            !FarmGuard.LastShotPending(true, 1350, 1000, 1400, 6000) &&
+            !FarmGuard.LastShotPending(false, 1000, 1000, 1050, 6000) &&
+            !FarmGuard.LastShotPending(true, 1050, 1000, 1100, 1100),
+            "only a surviving lock gets final shot grace within the existing pull budget");
         Check(!FarmGuard.PullComplete(80, true, 0, 1000, 0, null, null) &&
             !FarmGuard.PullComplete(80, true, 1, 1239, 1240, null, null) &&
             FarmGuard.PullComplete(80, true, 1, 1240, 1240, null, null),
@@ -135,6 +140,10 @@ internal static partial class Program
             !FarmGuard.AboveView(960, 160) && !FarmGuard.AboveView(1800, 420) && !FarmGuard.AboveView(960, 951),
             "high stars stop forward steps even outside the narrower jump window");
         static Target Bar(int dx, int y, int total = 100) => new(960 + dx, y, 1, 1, 50, total);
+        Check(FarmGuard.FinishLockCheck(5000, 1, Bar(0, 400)) && FarmGuard.FinishLockCheck(5499, 2, Bar(0, 400)) &&
+            !FarmGuard.FinishLockCheck(5500, 1, Bar(0, 400)) && !FarmGuard.FinishLockCheck(5200, 0, null) &&
+            !FarmGuard.FinishLockCheck(5200, 1, Bar(0, 50) with { FixedBar = true }),
+            "finish a late lock check only for a matching floating bar within the half-second grace");
         Check(Target.LockedBar([Bar(0, 563)], 960, 550) == null &&
             Target.LockedBar([Bar(3, 562)], 960, 550) == Bar(3, 562) &&
             Target.LockedBar([Bar(0, 800), Bar(6, 472)], 960, 550) == Bar(6, 472),
@@ -376,6 +385,10 @@ internal static partial class Program
         Check(LockSweep.Decide(4, 290, false, false, false, 0, cameraReady: true) == SweepDecision.Turn &&
             LockSweep.Decide(4, 290, false, false, false, 0) == SweepDecision.Empty,
             "only verify the last turn when its movement can be measured, never request a fifth probe");
+        Check(LockSweep.Decide(4, 360, false, false, false, 0, sinceStar: 110) == SweepDecision.Wait &&
+            LockSweep.Decide(4, 420, true, false, false, 0, sinceStar: 170) == SweepDecision.Engage &&
+            LockSweep.Decide(4, 491, false, false, false, 0, sinceStar: 241) == SweepDecision.Empty,
+            "a flickering lock can recover on the same heading but a lone star cannot hold the sweep");
         var search = new LockSearch();
         Check(FarmGuard.StarRadiusSquared(960, 555) == 0 && FarmGuard.StarRadiusSquared(1620, 555) == 1 &&
             FarmGuard.StarRadiusSquared(960, 159) > 1, "v92 edge loss uses a 660 by 395 ellipse");
@@ -401,6 +414,10 @@ internal static partial class Program
         search.Start();
         Check(Probe(10, true) == LockAction.Wait && Probe(5010) == LockAction.Leave,
             "Never toggle an expired lock back on");
+        search.Start();
+        Check(Probe(0, true) == LockAction.Wait && Probe(5050, true, true) == LockAction.Engage &&
+            Probe(5070, false, true) == LockAction.Leave && Probe(5090, true, true, true) == LockAction.Unlock,
+            "live lock plus target survives a late sample without reviving stale locks or exhausted spots");
         search.Start();
         Probe(10, true);
         search.Delay(2000);

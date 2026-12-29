@@ -47,6 +47,7 @@ public sealed partial class FarmEngine
         var search = Mixed ? point.Station!.SearchStep() : "rotate";
         _rotate = search == "rotate" && _game.FullSearch;
         _quickOpening = _rotate && !_bossPoint;
+        run.Log.Add("farm.begin", $"point={_index + 1} S search={search} full={_game.FullSearch} output={_outputPlan?.OutputSummary ?? "builtin"}");
         _sweepLock.Reset();
         (_mode, _origin) = (Mode.Fight, _located && search == "sweep" ? _here : point.Position);
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
@@ -264,10 +265,13 @@ public sealed partial class FarmEngine
             {
                 double delta = Geometry.Turn(_scanYaw, yaw);
                 if (delta > 0 && delta <= 135) _turned += delta;
-                // A camera that did not follow two turns in a row is locked: one middle click frees it.
+                // A pinned camera may already be tracking a live target. Only
+                // release an unsupported lock, never toggle off a matching bar.
                 _lockedStreak = !_unlockedOnce && Math.Abs(delta) < 5 ? _lockedStreak + 1 : 0;
                 if (_lockedStreak >= 2 && _vision.Locked)
                 {
+                    if (_bossPoint ? _bossBar.HasValue : _vision.Enemy(matchStar: true).HasValue)
+                        return BeginLoop(run, now);
                     (_lockedStreak, _unlockedOnce) = (0, true);
                     run.Send(new(InputKind.Press, "middle", 55));
                     _script.Wait(90);
@@ -538,9 +542,13 @@ public sealed partial class FarmEngine
         }
         else
         {
-            // Nothing confirmed the fight yet: keep attacking, but not for more than five seconds.
+            // A matching bar can first appear on the timeout frame. Let the
+            // existing three-frame check finish without firing another shot.
             if (now - _fightStartedAt >= 5000)
             {
+                if (!_bossPoint && _vision.Locked &&
+                    FarmGuard.FinishLockCheck(now - _fightStartedAt, _hpFrames, _vision.Enemy(matchStar: true)))
+                    return FarmStep.Running;
                 if (_clearedRounds == 0 && _vision.Locked)
                     run.Send(new(InputKind.Press, "middle", 55));
                 return LeaveFight(run, FightExit.NoTarget);
@@ -579,7 +587,12 @@ public sealed partial class FarmEngine
             _checkingBoss = _lockedBoss = false;
             _lowMobAt = null;
         }
-        if (exit == FightExit.NoTarget) _failedEngages++;
+        if (exit == FightExit.NoTarget)
+        {
+            _failedEngages++;
+            run.Log.Add("farmShiny.noHit", $"point={_index + 1} attempt={_failedEngages} star={_vision.Star} " +
+                $"hp={_bar?.FillText ?? "-"} confirmed={_confirmed} combo={_everSawCombo}");
+        }
         switch (FarmGuard.AfterFight(exit, _clearedRounds, _failedEngages))
         {
             case FollowUp.Residual:
@@ -627,7 +640,6 @@ public sealed partial class FarmEngine
         {
             SpotsSkipped++;
             if (exit == null) run.Log.Add("farmShiny.spotEmpty");
-            else if (exit == FightExit.NoTarget) run.Log.Add("farmShiny.noHit");
         }
         if (Mixed) return EndStation(run);
         _game.Farming.Leave(exit is null or FightExit.Cleared);

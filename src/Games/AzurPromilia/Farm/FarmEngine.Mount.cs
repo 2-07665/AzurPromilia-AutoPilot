@@ -321,6 +321,7 @@ public sealed partial class FarmEngine
         if (decision == LandingDecision.Wait) return FarmStep.Running;
         string detail = $"point={_index + 1} attempt={_settle.Attempts} phase={decision} " +
             $"mounted={scene.Mounted} flying={scene.Flying} visible={worldVisible} located={_located} " +
+            $"staleFlightHint={scene.Hits.ContainsKey("staleFlightHint")} " +
             $"afterAttempt={(decision == LandingDecision.Dismount ? _settle.Attempts - 1 : _settle.Attempts)} age={now - capturedMs}ms";
         if (decision == LandingDecision.StillMounted) return Failed(run, "farmShiny.dismountFailed", detail);
         if (decision == LandingDecision.Timeout) return Failed(run, "farmShiny.landingTimeout", detail);

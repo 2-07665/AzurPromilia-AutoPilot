@@ -173,7 +173,9 @@ export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string,
   const jobs: Job[] = []
   for (const [farmMap, named] of byMap) {
     const job: Job = { plugin: 'farm_shiny', routeId: '', lines: named, farmMap, rounds, resume: false, category: 'daily' }
-    if (loop.settings && lines.some(line => line.mapId === farmMap && !line.previewOnly && (line.purpose === 'farm_mixed' || line.farmStations)))
+    // MixedRoute.Upgrade also executes spatial S lines as mixed stations.
+    if (loop.settings && lines.some(line => line.mapId === farmMap && !line.previewOnly &&
+      (line.purpose === 'farm_mixed' || line.farmStations || (line.purpose === 'farm_shiny' && line.spatialVersion === 1))))
       job.farmSettings = loop.settings
     else if (loop.settings?.findAction || loop.settings?.fullSearch === false || loop.settings?.verifyTeam)
       job.farmSettings = {

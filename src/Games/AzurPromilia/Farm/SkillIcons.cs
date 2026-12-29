@@ -33,12 +33,54 @@ internal static unsafe class SkillIcons
             Ring(hsv, Buttons[2], width, height, originX, originY), true, brightness);
     }
 
+    private static int LabelHalf(int height) => Math.Max(3, (int)Math.Round(height * .0075));
+    private static int LabelY(int height) => (int)Math.Round(height * .965);
+    private static bool Ink(Vec3b pixel) => pixel.Item2 >= 200 && pixel.Item1 <= 55;
+
+    // A mount can have two or three controls overlapping the skill labels.
+    // Require the extra leftmost key, its neighbour and a separate right key.
+    internal static bool OnFootControls(Mat frame)
+    {
+        int width = frame.Cols, height = frame.Rows;
+        if (width < 640 || height < 360) return false;
+        int half = LabelHalf(height), cy = LabelY(height), left = (int)(width * .79);
+        using var strip = frame.SubMat(cy - half, cy + half + 1, left, width);
+        using var hsv = new Mat();
+        Cv2.CvtColor(strip, hsv, ColorConversionCodes.BGR2HSV);
+
+        bool Label(double xRatio)
+        {
+            int cx = (int)Math.Round(width * xRatio) - left;
+            if (cx < half || cx + half >= width - left) return false;
+            int rows = 0;
+            for (int y = 0; y <= 2 * half; y++)
+            {
+                // A wing crossing the label position has one bright edge. A
+                // white stroke must have darker backing on both sides.
+                var row = (Vec3b*)hsv.Ptr(y);
+                bool backing = false, stroke = false;
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    if (row[x].Item2 < 190)
+                    {
+                        if (stroke) { rows++; break; }
+                        backing = true;
+                    }
+                    else if (backing && Ink(row[x])) stroke = true;
+                }
+                if (rows >= half) return true;
+            }
+            return false;
+        }
+        return Label(.808) && Label(Buttons[0].X) && (Label(Buttons[1].X) || Label(Buttons[2].X));
+    }
+
     private static bool LettersVisible(Mat hsv, int width, int height, int originX, int originY)
     {
         // A full-screen flash can light up the entire corner. Require compact
         // white strokes on the darker key caps at two distinct label positions.
-        int half = Math.Max(3, (int)Math.Round(height * .0075));
-        int cy = (int)Math.Round(height * .965) - originY;
+        int half = LabelHalf(height);
+        int cy = LabelY(height) - originY;
         int labels = 0;
         foreach (var button in Buttons)
         {
@@ -50,7 +92,7 @@ internal static unsafe class SkillIcons
                 var row = (Vec3b*)hsv.Ptr(y);
                 for (int x = cx - half; x <= cx + half; x++)
                 {
-                    if (row[x].Item2 >= 200 && row[x].Item1 <= 55) white++;
+                    if (Ink(row[x])) white++;
                     if (row[x].Item2 < 202) dark++;
                 }
             }
