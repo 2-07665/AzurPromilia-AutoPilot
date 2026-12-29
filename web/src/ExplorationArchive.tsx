@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react'
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { ArrowLeft, CheckCheck, ChevronLeft, ChevronRight, Clock3, Egg, MapPin, Plus, RefreshCw, Sparkles } from 'lucide-react'
 import { request, useActive } from './bridge'
 import { scanStart } from './map/patrolTime'
@@ -28,9 +28,20 @@ const findKinds = [
 const findViews = ['stacked', 'calendar', 'bubbles'] as const
 type FindView = typeof findViews[number]
 type FindChartView = { view: FindView; month?: string }
+type RouteChartView = { view: FindView | 'ranking'; month?: string; calendarRoute?: string }
 type FindKind = typeof findKinds[number]
 type FindDay = ExplorationReport['findDays'][number] & { total: number }
 type FindMark = (row: FindDay, kind?: FindKind) => ButtonHTMLAttributes<HTMLButtonElement>
+type ChartDay = { day: string; total: number }
+type ChartColumn = {
+  key: string; total: number; parts: { key: string; count: number }[]; caption: ReactNode
+  mark?: ButtonHTMLAttributes<HTMLButtonElement>; label?: string
+}
+const chartViews = findViews.map(key => ({ key, title: t('archive.findChart.' + key) }))
+const routeOutcomes = [
+  { key: 'done', label: 'archive.routeDone' }, { key: 'partial', label: 'archive.routePartial' },
+  { key: 'failed', label: 'archive.routeFailed' }, { key: 'other', label: 'archive.routeOther' },
+] as const
 function dates(days: number) {
   const start = scanStart() + 8 * 3600000
   return { from: days ? new Date(start - (days - 1) * 86400000).toISOString().slice(0, 10) : null, to: null }
@@ -64,10 +75,15 @@ function timeTick(ms: number) {
 function routeKey(route: Route) {
   return JSON.stringify([route.map, route.plugin, route.route, route.version, route.legacy, route.route ? '' : route.label])
 }
+function routeName(route: Route) {
+  return route.label || route.route || t('task.' + route.plugin)
+}
+function routeContext(route: Route) {
+  const version = route.version.split(':').at(-1)?.slice(0, 7) || t('archive.unknownVersion')
+  return [mapName(route.map), t('task.' + route.plugin), version, ...(route.legacy ? [t('archive.legacy')] : [])].join(' · ')
+}
 function RouteLabel({ route }: { route: Route }) {
-  return <><strong>{route.label || route.route || t('task.' + route.plugin)}</strong>
-    <small>{mapName(route.map)} · {t('task.' + route.plugin)} · {route.version.split(':').at(-1)?.slice(0, 7) || t('archive.unknownVersion')}
-      {route.legacy && <> · {t('archive.legacy')}</>}</small></>
+  return <><strong>{routeName(route)}</strong><small>{routeContext(route)}</small></>
 }
 function RouteChart({ routes, choice, select }: {
   routes: Route[]; choice: RouteMetric; select: (choice: RouteMetric) => void
@@ -89,7 +105,7 @@ function RouteChart({ routes, choice, select }: {
   const peak = rows.reduce((max, row) => Math.max(max, row.value), 0)
   const step = percentage ? 25 : timing ? timeChartStep(peak) : chartStep(peak)
   const items = Object.keys(routeChartMetrics) as RouteMetric[]
-  return <div className="archive-visual archive-route-chart">
+  return <>
     <header className="archive-visual-head">
       <Segments label={t('archive.chartMetric')} items={items.map(key => ({ key, title: t(routeChartMetrics[key]) }))}
         value={choice} onChange={metric => {
@@ -114,14 +130,23 @@ function RouteChart({ routes, choice, select }: {
         <span className="archive-route-value"><b>{label}</b><small>{detail}</small></span>
       </li>)}
     </ul> : <small>{t('archive.chartUnavailable')}</small>}
-  </div>
+  </>
 }
-function RouteTable({ routes, choice, select }: {
-  routes: Route[]; choice: RouteMetric; select: (choice: RouteMetric) => void
+function RouteTable({ routes, today, filter, chart, changeChart, choice, select, selectDay }: {
+  routes: Route[]; today: string; filter: ArchiveFilter; chart: RouteChartView
+  changeChart: (chart: RouteChartView) => void; choice: RouteMetric; select: (choice: RouteMetric) => void
+  selectDay: (day: string) => void
 }) {
   return <section className="archive-panel">
     <h2>{t('archive.routes')}</h2>
-    {routes.length > 0 && <RouteChart routes={routes} choice={choice} select={select}/>}
+    <div className="archive-visual archive-route-chart">
+      <Segments<RouteChartView['view']> label={t('archive.findChartType')}
+        items={[...chartViews, { key: 'ranking', title: t('archive.chartRanking') }]}
+        value={chart.view} onChange={view => changeChart({ ...chart, view })}/>
+      {routes.length > 0 && (chart.view === 'ranking' ? <RouteChart routes={routes} choice={choice} select={select}/>
+        : <RouteVisual routes={routes} today={today} filter={filter} chart={chart}
+            changeChart={changeChart} selectDay={selectDay}/>)}
+    </div>
     <p>{t('archive.method')}</p>
     <div className="archive-table"><table>
       <thead><tr>{['line', 'attempts', 'efficiency', 'first', 'final', 'median', 'p90', 'exceptions'].map(k =>
@@ -174,7 +199,7 @@ function FindChart({ days, today, filter, chart, changeChart, select }: {
         {rows.length > 0 && <small>{selectedDay ? t('archive.findChartSelected', { day: selectedDay })
           : t(view === 'bubbles' ? 'archive.findBubblesHint' : 'archive.dailyFindsHint')}</small>}
       </div>
-      <Segments label={t('archive.findChartType')} items={findViews.map(key => ({ key, title: t('archive.findChart.' + key) }))}
+      <Segments label={t('archive.findChartType')} items={chartViews}
         value={view} onChange={choice => { setHovered(undefined); setFocused(undefined); changeChart({ ...chart, view: choice }) }}/>
     </header>
     {rows.length ? <>
@@ -189,7 +214,7 @@ function FindChart({ days, today, filter, chart, changeChart, select }: {
       </div>
       <div className="archive-find-view">
         {view === 'stacked' ? <FindStack rows={rows} mark={mark}/> : view === 'calendar'
-          ? <FindCalendar rows={rows} start={start} end={end} mark={mark}
+          ? <ArchiveCalendar rows={rows} start={start} end={end} mark={mark} scale="archive.findHeatScale"
               chosenMonth={month} setMonth={choice => changeChart({ ...chart, month: choice })}/>
           : <FindBubbles rows={rows} mark={mark}/>}
       </div>
@@ -202,53 +227,76 @@ function FindDate({ day, showYear }: { day: string; showYear: boolean }) {
 }
 
 function FindStack({ rows, mark }: { rows: FindDay[]; mark: FindMark }) {
-  const step = chartStep(rows.reduce((peak, row) => Math.max(peak, row.total), 0))
   const showYear = rows[0].day.slice(0, 4) !== rows.at(-1)?.day.slice(0, 4)
+  return <ArchiveStack columns={rows.map(row => ({ key: row.day, total: row.total,
+    parts: findKinds.map(({ key }) => ({ key, count: row[key] })), mark: mark(row),
+    caption: <FindDate day={row.day} showYear={showYear}/>,
+  }))}/>
+}
+
+function ArchiveStack({ columns }: { columns: ChartColumn[] }) {
+  const step = chartStep(columns.reduce((peak, column) => Math.max(peak, column.total), 0))
   return <div className="archive-find-plot">
     <div className="archive-find-axis" aria-hidden="true">
       {[4, 3, 2, 1, 0].map(i => <span key={i}>{i * step}</span>)}
     </div>
     <div className="archive-find-scroll">
-      <div className="archive-find-columns" style={{ minWidth: 'calc(' + rows.length + ' * var(--day-width))' }}
+      <div className="archive-find-columns" style={{ minWidth: 'calc(' + columns.length + ' * var(--day-width))' }}
         role="group" aria-label={t('archive.findChart.stacked')}>
-        {rows.map(row => <button key={row.day} {...mark(row)}>
-          <span className="archive-find-slot" aria-hidden="true">
-            <span className="archive-find-column" style={{ height: 25 * row.total / step + '%' }}>
-              <b>{row.total}</b>
-              <span className="archive-find-stack">
-                {findKinds.filter(({ key }) => row[key] > 0).map(({ key }) =>
-                  <i key={key} className={'archive-' + key} style={{ flexGrow: row[key] }}/>)}</span>
-            </span>
-          </span>
-          <FindDate day={row.day} showYear={showYear}/>
-        </button>)}
+        {columns.map(({ key, total, parts, caption, mark, label }) => {
+          const contents = <>
+            <span className="archive-find-slot" aria-hidden="true">
+              <span className="archive-find-column" style={{ height: 25 * total / step + '%' }}>
+                <b>{total}</b>
+                <span className="archive-find-stack">
+                  {parts.filter(part => part.count > 0).map(part =>
+                    <i key={part.key} className={'archive-' + part.key} style={{ flexGrow: part.count }}/>)}</span>
+              </span>
+            </span>{caption}</>
+          return mark ? <button key={key} className="archive-stack-entry" {...mark}>{contents}</button>
+            : <div key={key} className="archive-stack-entry" role="img" aria-label={label} title={label}>{contents}</div>
+        })}
       </div>
     </div>
   </div>
 }
 
-function FindCalendar({ rows, start, end, chosenMonth, setMonth, mark }: {
-  rows: FindDay[]; start: string; end: string; chosenMonth?: string; setMonth: (month: string) => void; mark: FindMark
-}) {
+function chartMonth(start: string, end: string, latest: string, chosenMonth?: string) {
   const first = start.slice(0, 7), last = end.slice(0, 7)
-  const month = chosenMonth && chosenMonth >= first && chosenMonth <= last ? chosenMonth : rows.at(-1)!.day.slice(0, 7)
+  const month = chosenMonth && chosenMonth >= first && chosenMonth <= last ? chosenMonth : latest.slice(0, 7)
+  return { first, last, month }
+}
+
+function MonthControls({ range: { first, last, month }, setMonth }: {
+  range: ReturnType<typeof chartMonth>; setMonth: (month: string) => void
+}) {
+  const [year, number] = month.split('-').map(Number)
+  function moveMonth(offset: number) {
+    setMonth(new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7))
+  }
+  return <div className="archive-calendar-month">
+    <IconButton icon={ChevronLeft} label={t('archive.findPreviousMonth')} disabled={month <= first} onClick={() => moveMonth(-1)}/>
+    <strong aria-live="polite">{t('archive.findMonth', { year, month: number })}</strong>
+    <IconButton icon={ChevronRight} label={t('archive.findNextMonth')} disabled={month >= last} onClick={() => moveMonth(1)}/>
+  </div>
+}
+
+function ArchiveCalendar<Row extends ChartDay>({ rows, start, end, chosenMonth, setMonth, mark, scale }: {
+  rows: Row[]; start: string; end: string; chosenMonth?: string; setMonth: (month: string) => void
+  mark: (row: Row) => ButtonHTMLAttributes<HTMLButtonElement>; scale: string
+}) {
+  const range = chartMonth(start, end, rows.at(-1)!.day, chosenMonth)
+  const { month } = range
   const [year, number] = month.split('-').map(Number)
   const firstDay = new Date(Date.UTC(year, number - 1, 1))
   const before = (firstDay.getUTCDay() + 6) % 7
   const days = new Date(Date.UTC(year, number, 0)).getUTCDate()
   const peak = rows.reduce((max, row) => Math.max(max, row.total), 0)
   const byDay = new Map(rows.map(row => [row.day, row]))
-  function moveMonth(offset: number) {
-    setMonth(new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7))
-  }
   return <div className="archive-calendar">
     <div className="archive-calendar-head">
-      <div className="archive-calendar-month">
-        <IconButton icon={ChevronLeft} label={t('archive.findPreviousMonth')} disabled={month <= first} onClick={() => moveMonth(-1)}/>
-        <strong aria-live="polite">{t('archive.findMonth', { year, month: number })}</strong>
-        <IconButton icon={ChevronRight} label={t('archive.findNextMonth')} disabled={month >= last} onClick={() => moveMonth(1)}/>
-      </div>
-      <div className="archive-calendar-scale" role="img" aria-label={t('archive.findHeatScale', { n: peak })}>
+      <MonthControls range={range} setMonth={setMonth}/>
+      <div className="archive-calendar-scale" role="img" aria-label={t(scale, { n: peak })}>
         <small>0</small>{[0, 1, 2, 3, 4].map(level => <i key={level} data-heat={level} aria-hidden="true"/>)}<small>{peak}</small>
       </div>
     </div>
@@ -280,9 +328,8 @@ function FindBubbles({ rows, mark }: { rows: FindDay[]; mark: FindMark }) {
         {rows.map(row => <div className="archive-bubble-column" key={row.day}>
           {findKinds.map(kind => {
             const count = row[kind.key]
-            const diameter = Math.max(8, 38 * Math.sqrt(count / peak))
             return count ? <button key={kind.key} className={'archive-' + kind.key} {...mark(row, kind)}>
-              <i style={{ width: diameter, height: diameter }} aria-hidden="true"/>
+              <Bubble count={count} peak={peak}/>
             </button> : <span key={kind.key} aria-hidden="true"/>
           })}
           <FindDate day={row.day} showYear={showYear}/>
@@ -290,6 +337,112 @@ function FindBubbles({ rows, mark }: { rows: FindDay[]; mark: FindMark }) {
       </div>
     </div>
   </div>
+}
+
+function Bubble({ count, peak }: { count: number; peak: number }) {
+  const diameter = Math.max(8, 38 * Math.sqrt(count / peak))
+  return <i className="archive-bubble" style={{ width: diameter, height: diameter }} aria-hidden="true"/>
+}
+
+function RouteStack({ routes }: { routes: Route[] }) {
+  const columns = routes.map(route => {
+    const total = route.days.reduce((sum, day) => sum + day.runs, 0)
+    const counts = { done: route.done, partial: route.partial, failed: route.failed, other: total - route.settled }
+    return { key: routeKey(route), total, counts,
+      caption: <span className="archive-route-caption"><RouteLabel route={route}/></span>,
+      parts: routeOutcomes.map(({ key }) => ({ key, count: counts[key] })),
+      label: t('archive.routeResultCount', { route: routeName(route) + ' · ' + routeContext(route), ...counts }) }
+  }).sort((a, b) => b.total - a.total)
+  return <div className="archive-route-stack">
+    <div className="archive-find-legend">
+      {routeOutcomes.map(({ key, label }) => <span key={key} className={'archive-' + key}>
+        <i aria-hidden="true"/>{t(label)}<b>{columns.reduce((sum, column) => sum + column.counts[key], 0)}</b>
+      </span>)}
+    </div>
+    <ArchiveStack columns={columns}/>
+  </div>
+}
+
+function RouteBubbles({ routes, month, mark }: {
+  routes: Route[]; month: string; mark: (row: ChartDay, route?: Route) => ButtonHTMLAttributes<HTMLButtonElement>
+}) {
+  const days = new Set<string>()
+  let peak = 0
+  const rows = routes.flatMap(route => {
+    const counts = new Map<string, number>()
+    for (const { day, runs } of route.days) {
+      if (!day.startsWith(month)) continue
+      counts.set(day, runs)
+      days.add(day)
+      peak = Math.max(peak, runs)
+    }
+    return counts.size ? [{ route, counts }] : []
+  })
+  if (!rows.length) return <small>{t('archive.routeMonthEmpty')}</small>
+  const columns = [...days].sort()
+  return <div className="archive-route-bubbles" tabIndex={0} aria-label={t('archive.findChart.bubbles')}>
+    <table>
+      <thead><tr><th scope="col">{t('archive.line')}</th>{columns.map(day => <th key={day} scope="col">
+        <FindDate day={day} showYear={false}/>
+      </th>)}</tr></thead>
+      <tbody>{rows.map(({ route, counts }) => <tr key={routeKey(route)}>
+        <th scope="row"><RouteLabel route={route}/></th>
+        {columns.map(day => {
+          const total = counts.get(day)
+          return <td key={day}>{total && <button {...mark({ day, total }, route)}>
+            <Bubble count={total} peak={peak}/>
+          </button>}</td>
+        })}
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
+function RouteVisual({ routes, today, filter, chart, changeChart, selectDay }: {
+  routes: Route[]; today: string; filter: ArchiveFilter; chart: RouteChartView
+  changeChart: (chart: RouteChartView) => void; selectDay: (day: string) => void
+}) {
+  if (chart.view === 'stacked') return <>
+    <small>{t('archive.routeStackHint')} {t('archive.routeChartUnit')}</small>
+    <RouteStack routes={routes}/>
+  </>
+  const calendar = chart.view === 'calendar'
+  const selected = calendar ? routes.find(route => routeKey(route) === chart.calendarRoute) : undefined
+  const counts = new Map<string, number>()
+  for (const route of selected ? [selected] : routes) {
+    for (const { day, runs } of route.days) counts.set(day, (counts.get(day) ?? 0) + runs)
+  }
+  const days = [...counts.keys()].sort()
+  const rows = days.map(day => ({ day, total: counts.get(day)! }))
+  const latest = days.at(-1) ?? today
+  const start = filter.from ?? days[0] ?? today
+  const end = filter.to ?? (latest > today ? latest : today)
+  const range = chartMonth(start, end, latest, chart.month)
+  function setMonth(month: string) { changeChart({ ...chart, month }) }
+  function mark({ day, total }: ChartDay, route?: Route): ButtonHTMLAttributes<HTMLButtonElement> {
+    const current = filter.from === day && filter.to === day
+    const count = t('archive.routeDayCount', { day, n: total })
+    const label = route ? routeName(route) + ' · ' + count : count
+    return { type: 'button', disabled: current, 'aria-current': current ? 'date' : undefined,
+      title: label, 'aria-label': label, onClick: () => selectDay(day) }
+  }
+  return <>
+    <div className="archive-visual-head archive-route-days-head">
+      <small>{t(calendar ? 'archive.routeCalendarHint' : 'archive.routeBubblesHint')} {t('archive.routeChartUnit')}</small>
+      {calendar && <select aria-label={t('archive.routeChartScope')} value={selected ? routeKey(selected) : ''}
+        onChange={e => changeChart({ ...chart, calendarRoute: e.target.value, month: undefined })}>
+        <option value="">{t('archive.routeChartAll')}</option>
+        {routes.map(route => <option key={routeKey(route)} value={routeKey(route)}>
+          {routeName(route)} · {routeContext(route)}
+        </option>)}
+      </select>}
+    </div>
+    {calendar ? <ArchiveCalendar rows={rows} start={start} end={end} chosenMonth={chart.month}
+      setMonth={setMonth} mark={mark} scale="archive.routeHeatScale"/> : <>
+      <MonthControls range={range} setMonth={setMonth}/>
+      <RouteBubbles routes={routes} month={range.month} mark={mark}/>
+    </>}
+  </>
 }
 
 function ScanPanel({ scans }: { scans: ExplorationReport['scans'] }) {
@@ -304,8 +457,6 @@ function ScanPanel({ scans }: { scans: ExplorationReport['scans'] }) {
       <span>{t('archive.flight')}<b>{scans.activeMs > 0 ? metric(scans.flightMeters) : t('archive.unmeasured')}</b></span>
       <span>{t('archive.hits')}<b>{rate(scans.hits, scans.specialSites)}</b></span>
       <span>{t('archive.eggSites')}<b>{scans.frames ? t('archive.scanTimes', { n: scans.eggSites }) : t('common.empty')}</b></span>
-      <span>{t(scans.hits ? 'archive.open' : 'archive.noHit')}
-        <b>{scans.specialSites ? t('archive.scanTimes', { n: scans.openSearch }) : t('common.empty')}</b></span>
     </div>
     <small>{t('archive.scansHint')}</small>
     {scans.unmatched > 0 && <small>{t('archive.scanUnmatched', { n: scans.unmatched })}</small>}
@@ -351,6 +502,7 @@ export default function ExplorationArchive() {
   const [previousRange, setPreviousRange] = useState<DateRange>()
   const [tab, setTab] = useState<Tab>('overview')
   const [routeMetric, setRouteMetric] = useState<RouteMetric>('final')
+  const [routeChart, setRouteChart] = useState<RouteChartView>({ view: 'stacked' })
   const [findChart, setFindChart] = useState<FindChartView>({ view: 'stacked' })
   const [data, setData] = useState<ExplorationReport>()
   const [error, setError] = useState('')
@@ -361,12 +513,18 @@ export default function ExplorationArchive() {
     setFilter(current => ({ ...current, page: 1, farmPage: 1,
       farmGroup: 'map' in patch || 'plugin' in patch || 'unassigned' in patch ? '' : current.farmGroup, ...patch }))
   }
+  function updateFindKind(patch: Partial<ArchiveFilter> & Pick<ArchiveFilter, 'kind'>) {
+    setPreviousRange(current => current?.kind === undefined ? current : {
+      period: current.period, from: current.from, to: current.to,
+    })
+    update(patch)
+  }
   function details(patch: Partial<ArchiveFilter>) {
     if (patch.from) {
       setPreviousRange(undefined)
       setPeriod(-1)
     }
-    update({ state: '', kind: '', ...patch })
+    updateFindKind({ state: '', kind: '', ...patch })
     setTab('details')
   }
   function changeRange({ period: nextPeriod, ...range }: DateRange, previous?: DateRange) {
@@ -374,7 +532,7 @@ export default function ExplorationArchive() {
     setPeriod(nextPeriod)
     update(range)
   }
-  function openFindDay(day: string, kind = filter.kind) {
+  function openChartDay(day: string, kind = filter.kind) {
     const previous = previousRange ?? { period, from: filter.from, to: filter.to }
     changeRange({ period: -1, from: day, to: day, kind },
       kind === filter.kind ? previous : { kind: filter.kind, ...previous })
@@ -400,7 +558,7 @@ export default function ExplorationArchive() {
       setNewName(undefined)
       setData(undefined)
       setTab('overview')
-      update({ unassigned: false, state: '', kind: '' })
+      updateFindKind({ unassigned: false, state: '', kind: '' })
     })
   }
   function annotate(row: Find, claim: boolean) {
@@ -422,7 +580,7 @@ export default function ExplorationArchive() {
       </select>
       <IconButton icon={Plus} label={t('archive.create')} disabled={active || busy || loading} onClick={() => setNewName('')}/>
       <button className="link" onClick={() => { setTab(filter.unassigned ? 'overview' : 'details')
-        update({ unassigned: !filter.unassigned, state: '', kind: '', plugin: '', map: '' }) }}>
+        updateFindKind({ unassigned: !filter.unassigned, state: '', kind: '', plugin: '', map: '' }) }}>
         {t(filter.unassigned ? 'archive.return' : 'archive.loose')}</button>
       <span className="fill"/>
       {data && <small>{t('archive.updated', { time: time(data.updated) })}</small>}
@@ -479,14 +637,15 @@ export default function ExplorationArchive() {
         {!filter.plugin.startsWith('farm') && <ScanPanel scans={data.scans}/>}
         {data.days.length ? <Overview data={data} select={details}/> : <p>{t('archive.none')}</p>}
       </>}
-      {tab === 'routes' && <RouteTable routes={data.routes} choice={routeMetric} select={setRouteMetric}/>}
+      {tab === 'routes' && <RouteTable routes={data.routes} today={data.today} filter={filter}
+        chart={routeChart} changeChart={setRouteChart} choice={routeMetric} select={setRouteMetric} selectDay={openChartDay}/>}
       {tab === 'farm' && <FarmArchive data={data.farm} filter={filter} update={update} duration={duration}/>}
       {filter.unassigned && data.farm.earlierClears > 0 && <small>{t('farmLog.earlier', { n: data.farm.earlierClears })}</small>}
       {tab === 'details' && <section className="archive-panel">
         <div className="archive-controls">
           <h2>{t(filter.unassigned ? 'archive.loose' : 'archive.details')} · {data.finds.total}</h2>
           <span className="fill"/>
-          <select value={filter.kind} aria-label={t('archive.kinds')} onChange={e => update({ kind: e.target.value })}>
+          <select value={filter.kind} aria-label={t('archive.kinds')} onChange={e => updateFindKind({ kind: e.target.value })}>
             <option value="">{t('archive.kinds')}</option>
             {['special', 'egg', 'manual'].map(k => <option key={k} value={'discovery.' + k}>{t(k === 'manual' ? 'archive.manual' : 'discovery.' + k)}</option>)}
           </select>
@@ -496,7 +655,7 @@ export default function ExplorationArchive() {
           </select>
         </div>
         <FindChart days={data.findDays} today={data.today} filter={filter} chart={findChart}
-          changeChart={setFindChart} select={openFindDay}/>
+          changeChart={setFindChart} select={openChartDay}/>
         {data.finds.items.map(row => {
           const d = row.discovery
           return <div className="archive-find" key={d.id}>

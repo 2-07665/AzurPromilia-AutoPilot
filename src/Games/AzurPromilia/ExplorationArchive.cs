@@ -9,10 +9,11 @@ public sealed record ExplorationTotals(int Specials, int Eggs, int Caught, int M
 public sealed record ExplorationPlace(string Map, ExplorationTotals Totals);
 public sealed record ExplorationDay(DateOnly Day, ExplorationTotals Totals);
 public sealed record ExplorationFindDay(DateOnly Day, int Specials, int Eggs, int Manual);
+public sealed record ExplorationRouteDay(DateOnly Day, int Runs);
 public sealed record ExplorationRoute(string Plugin, string Map, string Route, string Label, string Version,
     bool Legacy, int Attempts, int Settled, int FirstDone, int Done, int Failed, int Partial, int Stopped,
     int Unavailable, int Interrupted, int Running, long? Median, long? P90, long FailureMs, int Timed,
-    int Scans, double? ScansPerHour);
+    int Scans, double? ScansPerHour, ExplorationRouteDay[] Days);
 public sealed record ExplorationFind(MappedDiscovery Discovery, string State, long Timestamp, int? Searches);
 public sealed record ExplorationReport(string Name, string[] Names, DateOnly Today, DateOnly? Earliest,
     DateTimeOffset Updated, ExplorationTotals Total, ExplorationPlace[] Maps, ExplorationDay[] Days,
@@ -52,11 +53,13 @@ public sealed partial class KiboResources
         long? p90 = durations.Length == 0 ? null : durations[(int)Math.Ceiling(durations.Length * .9) - 1];
         long scanMs = trips.Sum(t => t.ScanMs);
         int scans = trips.Sum(t => t.Scans);
+        var days = trips.GroupBy(t => GameDay.Of(t.First.Started)).OrderBy(g => g.Key)
+            .Select(g => new ExplorationRouteDay(g.Key, g.Count())).ToArray();
         return new(run.Plugin, run.Map, run.Route, run.Label, run.Version, trips[0].Legacy,
             trips.Sum(t => t.Attempts), done + failed + partial, trips.Count(t => t.FirstDone && t.Status == "task.done"),
             done, failed, partial, Count("task.stopped"), Count("task.unavailable"), Count("task.interrupted"),
             Count("task.running"), median, p90, trips.Where(t => t.Status is "task.failed" or "task.partial").Sum(t => t.Duration),
-            durations.Length, scans, scanMs > 0 ? scans * 3600000d / scanMs : null);
+            durations.Length, scans, scanMs > 0 ? scans * 3600000d / scanMs : null, days);
     }
 
     public ExplorationReport Archive(RunJournal journal, ArchiveFilter filter, Func<string, KiboMap> catalog,

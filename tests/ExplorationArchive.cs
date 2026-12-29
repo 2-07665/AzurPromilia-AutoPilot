@@ -38,6 +38,11 @@ internal static partial class Program
         Check(report.Routes.Length == 3 && route is { Settled: 4, Attempts: 7, Done: 2, FirstDone: 1,
             Partial: 2, Stopped: 1, Unavailable: 1, Median: 2000, P90: 3000 },
             "archive groups retries across reset, isolates versions and separates legacy attempts");
+        var routeDays = Report(filter with { To = day.AddDays(1) }).Routes
+            .Single(r => r.Version == "v1" && !r.Legacy).Days;
+        Check(route.Days.SequenceEqual([new(day, 6)]) && routeDays.SequenceEqual([new(day, 6), new(day.AddDays(1), 1)]) &&
+            Report(filter with { From = day.AddDays(1), To = null }).Routes.Single().Days.SequenceEqual([new(day.AddDays(1), 1)]),
+            "route chart counts each retried trip once on its starting game day and honors the date filter");
         Check(report.Total is { Attempts: 9, Specials: 2, Eggs: 1, Caught: 1, Missed: 1, Pending: 1, Manual: 1 } &&
             report.Days.Single().Day == day && report.Maps.Single().Totals == report.Total,
             "archive totals exclude false positives and suspects, separating unreviewed and manual finds");
@@ -83,11 +88,11 @@ internal static partial class Program
                 new(3, day, "1", 1000, 1, 100, true, [Visit("a", 7000), Visit("c", 7000)])]
         };
         var scans = resources.Summarize(history, filter, _ => map);
-        Check(scans.Scans is { SpecialSites: 3, Hits: 1, OpenSearch: 1, FlightMeters: 6 } &&
+        Check(scans.Scans is { SpecialSites: 3, Hits: 1, FlightMeters: 6 } &&
             scans.Finds.Items.Single().Searches == 2 && scans.Routes.Single().Scans == 4,
-            "per-day sites, retry coverage, matched intervals and remaining observed misses");
+            "per-day sites, retry coverage and matched intervals");
         history.Finds.Clear();
-        Check(resources.Summarize(history, filter, _ => map).Scans is { Hits: 0, OpenSearch: 3 },
+        Check(resources.Summarize(history, filter, _ => map).Scans is { Hits: 0, SpecialSites: 3 },
             "revoking a hit restores its valid negative observation");
 
         var farm = new ArchiveData("", [""], [Attempt(1, "task.done") with { Plugin = "farm_shiny" },

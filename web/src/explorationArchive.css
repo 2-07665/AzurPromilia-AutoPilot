@@ -80,6 +80,21 @@
 }
 .archive-route-value { text-align: end; }
 .archive-route-value b { font-weight: 650; }
+.archive-route-stack { --plot-height: clamp(120px, 21vh, 200px); --day-width: 7.5rem; min-width: 0; }
+.archive-route-stack .archive-find-scroll { direction: ltr; }
+.archive-route-stack .archive-find-legend { margin-bottom: 4px; }
+.archive-route-stack .archive-stack-entry:hover { background: color-mix(in srgb, var(--active) 45%, transparent); }
+.archive-route-caption { min-width: 0; max-width: 100%; padding: 7px 5px 3px; text-align: center; }
+.archive-route-caption :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-route-caption strong { font-size: 12px; }
+.archive-route-caption small { font-size: 11px; }
+.archive-route-days-head { align-items: baseline; }
+.archive-route-days-head small { flex: 1 1 28rem; }
+.archive-route-days-head select { width: min(100%, 16rem); }
+.archive-done { --archive-series: var(--accent); }
+.archive-partial { --archive-series: #d89b38; }
+.archive-failed { --archive-series: #c85a64; }
+.archive-other { --archive-series: var(--dim); }
 .archive-find-chart { --plot-height: clamp(140px, 21vh, 200px); --day-width: 3.35rem; }
 .archive-find-view { min-width: 0; }
 .archive-find-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
@@ -123,7 +138,7 @@
   background: repeating-linear-gradient(to top, var(--chart-grid) 0 1px, transparent 1px 25%);
   pointer-events: none;
 }
-.archive-find-columns button { display: grid; grid-template-rows: var(--plot-height) auto; justify-items: center; border-radius: 8px; }
+.archive-stack-entry { display: grid; grid-template-rows: var(--plot-height) auto; justify-items: center; border-radius: 8px; }
 .archive-find-columns button[data-preview="true"] { background: color-mix(in srgb, var(--active) 72%, transparent); }
 .archive-find-columns button[aria-current="date"] { opacity: 1; cursor: default; }
 .archive-find-columns button:focus-visible, .archive-route-plot:focus-visible { outline-offset: -2px; }
@@ -166,7 +181,8 @@
 }
 .archive-calendar-day[data-heat] { box-shadow: inset 0 0 0 1px var(--chart-grid); }
 .archive-calendar-day:not([data-heat]) { opacity: .48; }
-.archive-calendar-day b { color: var(--ink); font-size: 13px; }
+button.archive-calendar-day { color: var(--ink); }
+.archive-calendar-day b { font-size: 13px; }
 .archive-calendar [data-heat] { background: color-mix(in srgb, var(--accent) var(--heat-tint, 0%), var(--muted)); }
 .archive-calendar [data-heat="1"] { --heat-tint: 14%; }
 .archive-calendar [data-heat="2"] { --heat-tint: 24%; }
@@ -201,12 +217,44 @@
 .archive-bubble-column button { display: grid; place-items: center; border-radius: 8px; }
 .archive-bubble-column:has(button[data-preview="true"]) { background: color-mix(in srgb, var(--active) 44%, transparent); }
 .archive-bubble-column button:hover, .archive-bubble-column button:focus-visible { background: var(--active); }
-.archive-bubble-column button i {
+.archive-bubble {
   border-radius: 50%;
   background: radial-gradient(circle at 28% 24%, color-mix(in srgb, var(--archive-series) 70%, white), var(--archive-series) 76%);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--archive-series) 75%, var(--ink));
 }
-.archive-calendar button:focus-visible, .archive-bubble-column button:focus-visible { outline-offset: -2px; }
+.archive-route-bubbles {
+  --archive-series: var(--accent);
+  max-height: 335px;
+  overflow: auto;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.archive-route-bubbles table { width: 100%; border-spacing: 0; }
+.archive-route-bubbles :is(th, td) { padding: 3px; border-bottom: 1px solid var(--stroke); }
+.archive-route-bubbles th { background: var(--panel); }
+.archive-route-bubbles thead th { position: sticky; top: 0; z-index: 2; padding-block: 9px; color: var(--sub); font-size: 12px; }
+.archive-route-bubbles tr > th:first-child {
+  position: sticky;
+  left: 0;
+  width: clamp(7rem, 22cqw, 14rem);
+  min-width: 7rem;
+  max-width: 14rem;
+  border-inline-end: 1px solid var(--stroke);
+  padding-inline: 10px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.archive-route-bubbles thead th:first-child { z-index: 3; }
+.archive-route-bubbles tbody th { z-index: 1; font-size: 12px; }
+.archive-route-bubbles tbody small { display: block; margin-top: 3px; font-weight: 400; }
+.archive-route-bubbles td { min-width: 3.35rem; height: 48px; }
+.archive-route-bubbles tr:last-child :is(th, td) { border-bottom: 0; }
+.archive-route-bubbles td button { width: 100%; height: 40px; display: grid; place-items: center; border-radius: 8px; }
+.archive-route-bubbles td button:is(:hover, :focus-visible) { background: var(--active); }
+.archive-route-bubbles td button[aria-current="date"] { opacity: 1; cursor: default; }
+.archive-calendar button:focus-visible, .archive-bubble-column button:focus-visible,
+.archive-route-bubbles :focus-visible { outline-offset: -2px; }
 .archive-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .archive-table { overflow-x: auto; }
 .archive-table table { border-collapse: collapse; width: 100%; text-align: left; white-space: nowrap; }
