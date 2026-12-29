@@ -8,6 +8,7 @@ public sealed record ExplorationTotals(int Specials, int Eggs, int Caught, int M
     int Attempts, long Duration, int MissingDuration);
 public sealed record ExplorationPlace(string Map, ExplorationTotals Totals);
 public sealed record ExplorationDay(DateOnly Day, ExplorationTotals Totals);
+public sealed record ExplorationFindDay(DateOnly Day, int Specials, int Eggs, int Manual);
 public sealed record ExplorationRoute(string Plugin, string Map, string Route, string Label, string Version,
     bool Legacy, int Attempts, int Settled, int FirstDone, int Done, int Failed, int Partial, int Stopped,
     int Unavailable, int Interrupted, int Running, long? Median, long? P90, long FailureMs, int Timed,
@@ -15,7 +16,8 @@ public sealed record ExplorationRoute(string Plugin, string Map, string Route, s
 public sealed record ExplorationFind(MappedDiscovery Discovery, string State, long Timestamp, int? Searches);
 public sealed record ExplorationReport(string Name, string[] Names, DateOnly Today, DateOnly? Earliest,
     DateTimeOffset Updated, ExplorationTotals Total, ExplorationPlace[] Maps, ExplorationDay[] Days,
-    ExplorationRoute[] Routes, ResultPage<ExplorationFind> Finds, int Retained, ScanSummary Scans, FarmReport Farm);
+    ExplorationRoute[] Routes, ResultPage<ExplorationFind> Finds, ExplorationFindDay[] FindDays,
+    int Retained, ScanSummary Scans, FarmReport Farm);
 
 public sealed partial class KiboResources
 {
@@ -115,12 +117,16 @@ public sealed partial class KiboResources
         cancel.ThrowIfCancellationRequested();
         var detail = snapshot with { Rows = finds.Where(d => (filter.Kind.Length == 0 || filter.Kind == d.Kind) &&
             (filter.State.Length == 0 || filter.State == State(d))).ToArray() };
+        var detailDays = detail.Rows.GroupBy(d => GameDay.Of(d.Time)).OrderByDescending(group => group.Key)
+            .Select(group => new ExplorationFindDay(group.Key,
+                group.Count(d => d.Kind == "discovery.special"), group.Count(d => d.Kind == "discovery.egg"),
+                group.Count(d => d.Kind == "discovery.manual"))).ToArray();
         var scans = CountScans(snapshot, finds, attempts, attempts.Keys.SelectMany(id => periods[id]).ToArray(), catalog);
         var page = MapPage(detail, filter.Page, 25, catalog);
         var items = page.Items.Select(d => new ExplorationFind(d, CaptureState(d.Kind, d.Review, data.Missed.Contains(d.Id)),
             d.Time.ToUnixTimeMilliseconds(), scans.Intervals.TryGetValue(d.Id, out int n) ? n : null)).ToArray();
         return new(data.Name, data.Names, GameDay.Today, days.LastOrDefault()?.Day, DateTimeOffset.Now,
-            Totals(trips, finds), maps, days, routes, new(page.Total, items),
+            Totals(trips, finds), maps, days, routes, new(page.Total, items), detailDays,
             trips.Where(t => t.Retained).Sum(t => t.Attempts) + finds.Count(d => d.Id < 0), scans.Summary,
             FarmArchive.Build(data, filter, snapshot, catalog));
     }

@@ -478,6 +478,7 @@ export type ExplorationReport = {
     median?: number; p90?: number; failureMs: number; timed: number; scans: number; scansPerHour?: number
   }[]
   finds: PageResult<{ discovery: Discovery; state: string; timestamp: number; searches?: number }>
+  findDays: { day: string; specials: number; eggs: number; manual: number }[]
   scans: {
     activeMs: number; flightMeters: number; frames: number; specialSites: number; eggSites: number
     hits: number; unmatched: number; openSearch: number; skipped: number; since?: string

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { CheckCheck, Clock3, Egg, MapPin, Plus, RefreshCw, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, CheckCheck, Clock3, Egg, MapPin, Plus, RefreshCw, Sparkles } from 'lucide-react'
 import { request, useActive } from './bridge'
 import { scanStart } from './map/patrolTime'
 import type { ArchiveFilter, ExplorationReport } from './model'
@@ -13,6 +13,17 @@ const modes = ['patrol', 'explore', 'farm', 'farm_shiny']
 const tabs = ['overview', 'routes', 'details', 'farm'] as const
 type Tab = typeof tabs[number]
 type Find = ExplorationReport['finds']['items'][number]
+type Route = ExplorationReport['routes'][number]
+type DateRange = Pick<ArchiveFilter, 'from' | 'to'> & { period: number }
+const routeChartMetrics = {
+  final: 'archive.final', first: 'archive.first', median: 'archive.chartMedian', p90: 'archive.chartP90',
+  efficiency: 'archive.chartEfficiency',
+}
+type RouteMetric = keyof typeof routeChartMetrics
+const findKinds = [
+  { key: 'specials', label: 'discovery.special' }, { key: 'eggs', label: 'discovery.egg' },
+  { key: 'manual', label: 'archive.manual' },
+] as const
 function dates(days: number) {
   const start = scanStart() + 8 * 3600000
   return { from: days ? new Date(start - (days - 1) * 86400000).toISOString().slice(0, 10) : null, to: null }
@@ -22,20 +33,95 @@ function duration(ms: number | null | undefined) {
   if (ms < 3600000) return elapsed(ms)
   return t('archive.hours', { h: Math.floor(ms / 3600000), m: Math.floor(ms / 60000) % 60 })
 }
-function rate(n: number, total: number) {
-  return total ? Math.round(n * 1000 / total) / 10 + '% · ' + n + '/' + total : t('common.empty')
+function percent(value: number) {
+  return Math.round(value * 10) / 10 + '%'
 }
-function RouteTable({ routes }: { routes: ExplorationReport['routes'] }) {
+function rate(n: number, total: number) {
+  return total ? percent(n * 100 / total) + ' · ' + n + '/' + total : t('common.empty')
+}
+function chartStep(peak: number) {
+  const target = Math.max(peak / 4, 1)
+  const order = 10 ** Math.floor(Math.log10(target))
+  return ([1, 2, 5].find(step => step * order >= target) ?? 10) * order
+}
+function timeChartStep(peakMs: number) {
+  const target = peakMs / 4000
+  const seconds = [1, 2, 5, 10, 15, 30, 60, 120, 180, 300, 600, 900, 1800, 3600].find(step => step >= target)
+  return (seconds ?? Math.ceil(target / 3600) * 3600) * 1000
+}
+function timeTick(ms: number) {
+  if (ms && ms % 3600000 === 0) return t('archive.chartHours', { n: ms / 3600000 })
+  if (ms && ms % 60000 === 0) return t('archive.chartMinutes', { n: ms / 60000 })
+  return ms ? duration(ms) : t('unit.sec', { n: 0 })
+}
+function routeKey(route: Route) {
+  return JSON.stringify([route.map, route.plugin, route.route, route.version, route.legacy, route.route ? '' : route.label])
+}
+function RouteLabel({ route }: { route: Route }) {
+  return <><strong>{route.label || route.route || t('task.' + route.plugin)}</strong>
+    <small>{mapName(route.map)} · {t('task.' + route.plugin)} · {route.version.split(':').at(-1)?.slice(0, 7) || t('archive.unknownVersion')}
+      {route.legacy && <> · {t('archive.legacy')}</>}</small></>
+}
+function RouteChart({ routes, choice, select }: {
+  routes: Route[]; choice: RouteMetric; select: (choice: RouteMetric) => void
+}) {
+  const plot = useRef<HTMLUListElement>(null)
+  const percentage = choice === 'first' || choice === 'final'
+  const timing = choice === 'median' || choice === 'p90'
+  const rows = routes.flatMap(route => {
+    if (percentage) {
+      if (!route.settled || (choice === 'first' && route.legacy)) return []
+      const done = choice === 'first' ? route.firstDone : route.done
+      const value = done * 100 / route.settled
+      return [{ route, value, label: percent(value), detail: done + ' / ' + route.settled }]
+    }
+    const value = timing ? route[choice] : route.scansPerHour
+    return value == null ? [] : [{ route, value, label: timing ? duration(value) : value.toFixed(1),
+      detail: timing ? t('archive.timed', { n: route.timed }) : t('archive.scanCount', { n: route.scans }) }]
+  }).sort((a, b) => timing ? a.value - b.value : b.value - a.value)
+  const peak = rows.reduce((max, row) => Math.max(max, row.value), 0)
+  const step = percentage ? 25 : timing ? timeChartStep(peak) : chartStep(peak)
+  const items = Object.keys(routeChartMetrics) as RouteMetric[]
+  return <div className="archive-visual archive-route-chart">
+    <header className="archive-visual-head">
+      <Segments label={t('archive.chartMetric')} items={items.map(key => ({ key, title: t(routeChartMetrics[key]) }))}
+        value={choice} onChange={metric => {
+          if (metric === choice) return
+          plot.current?.scrollTo({ top: 0 })
+          select(metric)
+        }}/>
+      {rows.length > 0 && <small>{t('archive.chartRouteCount', { n: rows.length })}</small>}
+    </header>
+    {rows.length ? <ul ref={plot} className="archive-route-plot" tabIndex={0} aria-label={t(routeChartMetrics[choice])}>
+      <li className="archive-route-axis" aria-hidden="true">
+        <div>{[0, 1, 2, 3, 4].map(i => {
+          const tick = i * step
+          return <span key={i} style={{ left: i * 25 + '%' }}>
+            {percentage ? percent(tick) : timing ? timeTick(tick) : tick}
+          </span>
+        })}</div>
+      </li>
+      {rows.map(({ route, value, label, detail }) => <li key={routeKey(route)} className="archive-route-chart-row">
+        <span className="archive-chart-route"><RouteLabel route={route}/></span>
+        <span className="archive-route-track" aria-hidden="true"><i style={{ width: 25 * value / step + '%' }}/></span>
+        <span className="archive-route-value"><b>{label}</b><small>{detail}</small></span>
+      </li>)}
+    </ul> : <small>{t('archive.chartUnavailable')}</small>}
+  </div>
+}
+function RouteTable({ routes, choice, select }: {
+  routes: Route[]; choice: RouteMetric; select: (choice: RouteMetric) => void
+}) {
   return <section className="archive-panel">
     <h2>{t('archive.routes')}</h2>
+    {routes.length > 0 && <RouteChart routes={routes} choice={choice} select={select}/>}
     <p>{t('archive.method')}</p>
     <div className="archive-table"><table>
       <thead><tr>{['line', 'attempts', 'efficiency', 'first', 'final', 'median', 'p90', 'exceptions'].map(k =>
         <th key={k}>{t('archive.' + k)}</th>)}</tr></thead>
-      <tbody>{routes.map((r, i) => <tr key={i}>
-        <td><strong>{r.label || r.route || t('task.' + r.plugin)}</strong>
-          <small>{mapName(r.map)} · {t('task.' + r.plugin)} · {r.version.split(':').at(-1)?.slice(0, 7) || t('archive.unknownVersion')}</small></td>
-        <td>{r.attempts}{r.legacy && <small>{t('archive.legacy')}</small>}</td>
+      <tbody>{routes.map(r => <tr key={routeKey(r)}>
+        <td><RouteLabel route={r}/></td>
+        <td>{r.attempts}</td>
         <td>{r.scansPerHour == null ? t('common.empty') : r.scansPerHour.toFixed(1)}
           {r.scansPerHour != null && <small>{t('archive.scanCount', { n: r.scans })}</small>}</td>
         <td>{r.legacy ? t('common.empty') : rate(r.firstDone, r.settled)}</td><td>{rate(r.done, r.settled)}</td>
@@ -50,20 +136,79 @@ function RouteTable({ routes }: { routes: ExplorationReport['routes'] }) {
   </section>
 }
 
+function FindChart({ days, selectedDay, select }: {
+  days: ExplorationReport['findDays']; selectedDay: string | null; select: (day: string) => void
+}) {
+  const [hovered, setHovered] = useState<string>()
+  const [focused, setFocused] = useState<string>()
+  const rows = [...days].reverse().map(row => ({ ...row, total: row.specials + row.eggs + row.manual }))
+  const step = chartStep(rows.reduce((peak, row) => Math.max(peak, row.total), 0))
+  const showYear = rows[0]?.day.slice(0, 4) !== rows.at(-1)?.day.slice(0, 4)
+  const preview = rows.find(row => row.day === (hovered ?? focused ?? selectedDay))
+  return <div className="archive-visual archive-find-chart">
+    <header className="archive-visual-head">
+      <div><h3>{t('archive.dailyFinds')}</h3>
+        <small>{selectedDay ? t('archive.findChartSelected', { day: selectedDay }) : t('archive.dailyFindsHint')}</small>
+      </div>
+      <div className="archive-find-legend">
+        <small>{preview ? preview.day : t('archive.findChartRange')}</small>
+        {findKinds.map(({ key, label }) => {
+          const count = preview?.[key] ?? rows.reduce((total, row) => total + row[key], 0)
+          return <span key={key} className={'archive-' + key} data-empty={count === 0}>
+            <i aria-hidden="true"/>{t(label)}<b>{count}</b>
+          </span>
+        })}
+      </div>
+    </header>
+    <div className="archive-find-plot">
+      <div className="archive-find-axis" aria-hidden="true">
+        {[4, 3, 2, 1, 0].map(i => <span key={i}>{i * step}</span>)}
+      </div>
+      <div className="archive-find-scroll">
+        <div className="archive-find-columns" onPointerLeave={() => setHovered(undefined)}
+          style={{ minWidth: 'calc(' + rows.length + ' * var(--day-width))' }}
+          role="group" aria-label={t('archive.dailyFinds')}>
+          {rows.map(row => {
+            const dayLabel = row.day.slice(5).replace('-', '/')
+            return <button type="button" key={row.day} disabled={row.day === selectedDay}
+              aria-current={row.day === selectedDay ? 'date' : undefined}
+              data-preview={preview?.day === row.day} aria-label={t('archive.showFindDay', row)}
+              onClick={() => select(row.day)} onPointerEnter={() => setHovered(row.day)}
+              onFocus={() => { setHovered(undefined); setFocused(row.day) }} onBlur={() => setFocused(undefined)}>
+              <span className="archive-find-slot" aria-hidden="true">
+                <span className="archive-find-column" style={{ height: 25 * row.total / step + '%' }}>
+                  <b>{row.total}</b>
+                  <span className="archive-find-stack">
+                    {findKinds.filter(({ key }) => row[key] > 0).map(({ key }) =>
+                      <i key={key} className={'archive-' + key} style={{ flexGrow: row[key] }}/>)}</span>
+                </span>
+              </span>
+              <time dateTime={row.day}>{dayLabel}{showYear && <small>{row.day.slice(0, 4)}</small>}</time>
+            </button>
+          })}
+        </div>
+      </div>
+    </div>
+  </div>
+}
+
 function ScanPanel({ scans }: { scans: ExplorationReport['scans'] }) {
   if (!scans.since) return <small>{t('archive.noScans')}</small>
   return <section className="archive-panel">
     <div className="archive-controls"><h2>{t('archive.measured')}</h2>
-      <small>{t('archive.scope', { day: scans.since, frames: scans.frames, skipped: scans.skipped })}</small>
+      <small>{t('archive.scope', { day: scans.since })}</small>
+      {scans.skipped > 0 && <small>{t('archive.scanSkipped', { n: scans.skipped })}</small>}
     </div>
     <div className="archive-scans">
       <span>{t('archive.movement')}<b>{scans.activeMs > 0 ? duration(scans.activeMs) : t('archive.unmeasured')}</b></span>
       <span>{t('archive.flight')}<b>{scans.activeMs > 0 ? metric(scans.flightMeters) : t('archive.unmeasured')}</b></span>
       <span>{t('archive.hits')}<b>{rate(scans.hits, scans.specialSites)}</b></span>
-      <span>{t('archive.eggSites')}<b>{scans.frames ? scans.eggSites : t('common.empty')}</b></span>
-      <span>{t(scans.hits ? 'archive.open' : 'archive.noHit')}<b>{scans.specialSites ? scans.openSearch : t('common.empty')}</b></span>
+      <span>{t('archive.eggSites')}<b>{scans.frames ? t('archive.scanTimes', { n: scans.eggSites }) : t('common.empty')}</b></span>
+      <span>{t(scans.hits ? 'archive.open' : 'archive.noHit')}
+        <b>{scans.specialSites ? t('archive.scanTimes', { n: scans.openSearch }) : t('common.empty')}</b></span>
     </div>
-    <small>{t('archive.scansHint', { n: scans.unmatched })}</small>
+    <small>{t('archive.scansHint')}</small>
+    {scans.unmatched > 0 && <small>{t('archive.scanUnmatched', { n: scans.unmatched })}</small>}
   </section>
 }
 
@@ -103,7 +248,9 @@ export default function ExplorationArchive() {
   const [filter, setFilter] = useState<ArchiveFilter>(() => ({ ...dates(30), plugin: '', map: '', unassigned: false,
     state: '', kind: '', page: 1, farmPage: 1, farmGroup: '' }))
   const [period, setPeriod] = useState(30)
+  const [previousRange, setPreviousRange] = useState<DateRange>()
   const [tab, setTab] = useState<Tab>('overview')
+  const [routeMetric, setRouteMetric] = useState<RouteMetric>('final')
   const [data, setData] = useState<ExplorationReport>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -114,9 +261,17 @@ export default function ExplorationArchive() {
       farmGroup: 'map' in patch || 'plugin' in patch || 'unassigned' in patch ? '' : current.farmGroup, ...patch }))
   }
   function details(patch: Partial<ArchiveFilter>) {
-    if (patch.from) setPeriod(-1)
+    if (patch.from) {
+      setPreviousRange(undefined)
+      setPeriod(-1)
+    }
     update({ state: '', kind: '', ...patch })
     setTab('details')
+  }
+  function changeRange({ period: nextPeriod, ...range }: DateRange, previous?: DateRange) {
+    setPreviousRange(previous)
+    setPeriod(nextPeriod)
+    update(range)
   }
   function refresh() { update(period < 0 ? {} : dates(period)) }
   useEffect(() => {
@@ -170,17 +325,22 @@ export default function ExplorationArchive() {
     <div className="archive-controls">
       <select aria-label={t('archive.period')} value={period} onChange={e => {
         const value = Number(e.target.value)
-        setPeriod(value)
-        if (value >= 0) update(dates(value))
+        if (value >= 0) changeRange({ period: value, ...dates(value) })
+        else setPeriod(value)
       }}>
         {[1, 7, 30, 0, -1].map(n => <option key={n} value={n}>{t('archive.period' + n)}</option>)}
       </select>
       {period < 0 && <>
         <input type="date" aria-label={t('archive.from')} value={filter.from ?? ''} min="1970-01-01"
-          onChange={e => update({ from: e.target.value || null })}/>
+          onChange={e => changeRange({ period, from: e.target.value || null, to: filter.to })}/>
         <input type="date" aria-label={t('archive.to')} value={filter.to ?? ''} min={filter.from ?? '1970-01-01'}
-          onChange={e => update({ to: e.target.value || null })}/>
+          onChange={e => changeRange({ period, from: filter.from, to: e.target.value || null })}/>
       </>}
+      {previousRange && <button type="button" className="button compact archive-range-back"
+        onClick={() => changeRange(previousRange)}>
+        <ArrowLeft size={14}/>{previousRange.period < 0 ? t('archive.restoreRange')
+          : t('archive.restorePeriod', { range: t('archive.period' + previousRange.period) })}
+      </button>}
       <select aria-label={t('archive.maps')} value={filter.map} onChange={e => update({ map: e.target.value })}>
         <option value="">{t('archive.maps')}</option>
         {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
@@ -213,7 +373,7 @@ export default function ExplorationArchive() {
         {!filter.plugin.startsWith('farm') && <ScanPanel scans={data.scans}/>}
         {data.days.length ? <Overview data={data} select={details}/> : <p>{t('archive.none')}</p>}
       </>}
-      {tab === 'routes' && <RouteTable routes={data.routes}/>}
+      {tab === 'routes' && <RouteTable routes={data.routes} choice={routeMetric} select={setRouteMetric}/>}
       {tab === 'farm' && <FarmArchive data={data.farm} filter={filter} update={update} duration={duration}/>}
       {filter.unassigned && data.farm.earlierClears > 0 && <small>{t('farmLog.earlier', { n: data.farm.earlierClears })}</small>}
       {tab === 'details' && <section className="archive-panel">
@@ -229,6 +389,8 @@ export default function ExplorationArchive() {
             {['pending', 'caught', 'missed', 'manual'].map(k => <option value={k} key={k}>{t('archive.' + k)}</option>)}
           </select>
         </div>
+        {data.findDays.length > 0 && <FindChart days={data.findDays} selectedDay={filter.from === filter.to ? filter.from : null}
+          select={day => changeRange({ period: -1, from: day, to: day }, { period, from: filter.from, to: filter.to })}/>}
         {data.finds.items.map(row => {
           const d = row.discovery
           return <div className="archive-find" key={d.id}>

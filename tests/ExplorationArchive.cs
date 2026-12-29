@@ -19,8 +19,8 @@ internal static partial class Program
         var reset = GameDay.Start(day.AddDays(1));
         ArchiveAttempt Attempt(long id, string status) => new(id, reset.AddMinutes(-1), "patrol", "line", "felis",
             "line", "v1", status, 1000, 10, 10, id, 0, 1, 0, false);
-        DiscoveryMeasurement Find(long id, string kind, string? review = null) =>
-            new(new(id, reset.AddSeconds(-1), kind, new(10 * id, 5), "felis", "patrol:1", "", review, "patrol"), 0, null);
+        DiscoveryMeasurement Find(long id, string kind, string? review = null, DateTimeOffset? at = null) =>
+            new(new(id, at ?? reset.AddSeconds(-1), kind, new(10 * id, 5), "felis", "patrol:1", "", review, "patrol"), 0, null);
         var data = new ArchiveData("", [""], [
             Attempt(1, "task.failed"),
             Attempt(2, "task.done") with { Batch = 1, Retry = 1, Started = reset, Duration = 2000 },
@@ -44,6 +44,17 @@ internal static partial class Program
         Check(Report(filter with { From = day.AddDays(1), To = null }).Total.Attempts == 1 &&
             Report(filter with { State = "missed" }).Finds.Items.Single().Discovery.Id == 2 &&
             Report(filter with { Map = "charlulu" }).Days.Length == 0, "archive date, review and map filters");
+        var chartData = data with
+        {
+            Finds = [.. data.Finds, .. Enumerable.Range(20, 26)
+                .Select(id => Find(id, "discovery.manual", at: reset))]
+        };
+        var chartPage = resources.Summarize(chartData,
+            filter with { To = day.AddDays(1), Page = 2, Kind = "discovery.manual" }, map => new(map, "", []));
+        Check(Report(filter with { State = "missed" }).FindDays.Single() == new ExplorationFindDay(day, 1, 0, 0) &&
+            chartPage.Finds.Total == 27 && chartPage.Finds.Items.Count == 2 && chartPage.FindDays.SequenceEqual([
+                new(day.AddDays(1), 0, 0, 26), new(day, 0, 0, 1)
+            ]), "find chart follows detail filters across the game-day boundary and counts all pages");
 
         static KiboSite Site(string id, double x, string kind = "special") => new(id, kind, "", "", x, 100, 1, false, null, []);
         var map = new KiboMap("felis", "1", [Site("a", 100), Site("b", 130), Site("c", 160), Site("egg", 110, "egg")]);
