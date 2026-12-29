@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Archive, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Archive, BellRing, Check, Cloud as CloudIcon, FolderOpen, HardDrive, Info, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import AboutPanel from './AboutPanel'
+import NotificationSettings from './NotificationSettings'
 import { partyIssue, patrolLimits, PatrolOptions } from './PatrolOptions'
 import SpecialAlertSettings from './SpecialAlertSettings'
 import { receive, request, useActive, useSnapshot } from './bridge'
@@ -22,6 +23,7 @@ const tabs = [
   { key: 'keys', title: t('settings.keys'), icon: Keyboard },
   { key: 'map', title: t('settings.map'), icon: Map },
   { key: 'storage', title: t('storage.title'), icon: HardDrive },
+  { key: 'notify', title: t('settings.notify'), icon: BellRing },
   { key: 'appearance', title: t('settings.appearance'), icon: Palette },
   { key: 'general', title: t('settings.general'), icon: Settings2 },
   { key: 'about', title: t('settings.about'), icon: Info },
@@ -698,12 +700,12 @@ export default function Preferences({ appearance }: { appearance: AppearanceProp
     })
   }
   const Section = { device: Device, cloud: Cloud, keys: Keys, map: Calibration, storage: Storage, general: General,
-    appearance: null, about: null }[tab]
+    notify: null, appearance: null, about: null }[tab]
   return <div className="page preferences">
     <div className="toolbar">
       <Segments label={t('settings.tabs')} items={tabs} value={tab} onChange={setTab} />
     </div>
-    {tab === 'about' ? <AboutPanel appearance={appearance.value} /> :
+    {tab === 'about' ? <AboutPanel appearance={appearance.value} /> : tab === 'notify' ? <NotificationSettings /> :
       !Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
         {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}
