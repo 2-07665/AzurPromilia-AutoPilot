@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CheckCheck, Clock3, Egg, MapPin, Plus, RefreshCw, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react'
+import { ArrowLeft, CheckCheck, ChevronLeft, ChevronRight, Clock3, Egg, MapPin, Plus, RefreshCw, Sparkles } from 'lucide-react'
 import { request, useActive } from './bridge'
 import { scanStart } from './map/patrolTime'
 import type { ArchiveFilter, ExplorationReport } from './model'
@@ -14,16 +14,23 @@ const tabs = ['overview', 'routes', 'details', 'farm'] as const
 type Tab = typeof tabs[number]
 type Find = ExplorationReport['finds']['items'][number]
 type Route = ExplorationReport['routes'][number]
-type DateRange = Pick<ArchiveFilter, 'from' | 'to'> & { period: number }
+type DateRange = Pick<ArchiveFilter, 'from' | 'to'> & { period: number; kind?: string }
 const routeChartMetrics = {
   final: 'archive.final', first: 'archive.first', median: 'archive.chartMedian', p90: 'archive.chartP90',
   efficiency: 'archive.chartEfficiency',
 }
 type RouteMetric = keyof typeof routeChartMetrics
 const findKinds = [
-  { key: 'specials', label: 'discovery.special' }, { key: 'eggs', label: 'discovery.egg' },
-  { key: 'manual', label: 'archive.manual' },
+  { key: 'specials', label: 'discovery.special', filter: 'discovery.special' },
+  { key: 'eggs', label: 'discovery.egg', filter: 'discovery.egg' },
+  { key: 'manual', label: 'archive.manual', filter: 'discovery.manual' },
 ] as const
+const findViews = ['stacked', 'calendar', 'bubbles'] as const
+type FindView = typeof findViews[number]
+type FindChartView = { view: FindView; month?: string }
+type FindKind = typeof findKinds[number]
+type FindDay = ExplorationReport['findDays'][number] & { total: number }
+type FindMark = (row: FindDay, kind?: FindKind) => ButtonHTMLAttributes<HTMLButtonElement>
 function dates(days: number) {
   const start = scanStart() + 8 * 3600000
   return { from: days ? new Date(start - (days - 1) * 86400000).toISOString().slice(0, 10) : null, to: null }
@@ -136,20 +143,41 @@ function RouteTable({ routes, choice, select }: {
   </section>
 }
 
-function FindChart({ days, selectedDay, select }: {
-  days: ExplorationReport['findDays']; selectedDay: string | null; select: (day: string) => void
+function FindChart({ days, today, filter, chart, changeChart, select }: {
+  days: ExplorationReport['findDays']; today: string; filter: ArchiveFilter; chart: FindChartView
+  changeChart: (chart: FindChartView) => void; select: (day: string, kind?: string) => void
 }) {
   const [hovered, setHovered] = useState<string>()
   const [focused, setFocused] = useState<string>()
+  const { view, month } = chart
   const rows = [...days].reverse().map(row => ({ ...row, total: row.specials + row.eggs + row.manual }))
-  const step = chartStep(rows.reduce((peak, row) => Math.max(peak, row.total), 0))
-  const showYear = rows[0]?.day.slice(0, 4) !== rows.at(-1)?.day.slice(0, 4)
+  const selectedDay = filter.from === filter.to ? filter.from : null
   const preview = rows.find(row => row.day === (hovered ?? focused ?? selectedDay))
+  const lastDay = rows.at(-1)?.day ?? today
+  const start = filter.from ?? rows[0]?.day ?? today
+  const end = filter.to ?? (lastDay > today ? lastDay : today)
+  function mark(row: FindDay, kind?: FindKind) {
+    const selected = row.day === selectedDay && (!kind || kind.filter === filter.kind)
+    const label = kind ? t('archive.showFindKindDay', { day: row.day, kind: t(kind.label), n: row[kind.key] })
+      : t('archive.showFindDay', row)
+    return {
+      type: 'button' as const, disabled: selected, 'aria-current': selected ? 'date' as const : undefined,
+      'data-preview': preview?.day === row.day, 'aria-label': label, title: label,
+      onClick: () => select(row.day, kind?.filter), onPointerEnter: () => setHovered(row.day),
+      onPointerLeave: () => setHovered(undefined),
+      onFocus: () => { setHovered(undefined); setFocused(row.day) }, onBlur: () => setFocused(undefined),
+    }
+  }
   return <div className="archive-visual archive-find-chart">
     <header className="archive-visual-head">
       <div><h3>{t('archive.dailyFinds')}</h3>
-        <small>{selectedDay ? t('archive.findChartSelected', { day: selectedDay }) : t('archive.dailyFindsHint')}</small>
+        {rows.length > 0 && <small>{selectedDay ? t('archive.findChartSelected', { day: selectedDay })
+          : t(view === 'bubbles' ? 'archive.findBubblesHint' : 'archive.dailyFindsHint')}</small>}
       </div>
+      <Segments label={t('archive.findChartType')} items={findViews.map(key => ({ key, title: t('archive.findChart.' + key) }))}
+        value={view} onChange={choice => { setHovered(undefined); setFocused(undefined); changeChart({ ...chart, view: choice }) }}/>
+    </header>
+    {rows.length ? <>
       <div className="archive-find-legend">
         <small>{preview ? preview.day : t('archive.findChartRange')}</small>
         {findKinds.map(({ key, label }) => {
@@ -159,34 +187,106 @@ function FindChart({ days, selectedDay, select }: {
           </span>
         })}
       </div>
-    </header>
-    <div className="archive-find-plot">
-      <div className="archive-find-axis" aria-hidden="true">
-        {[4, 3, 2, 1, 0].map(i => <span key={i}>{i * step}</span>)}
+      <div className="archive-find-view">
+        {view === 'stacked' ? <FindStack rows={rows} mark={mark}/> : view === 'calendar'
+          ? <FindCalendar rows={rows} start={start} end={end} mark={mark}
+              chosenMonth={month} setMonth={choice => changeChart({ ...chart, month: choice })}/>
+          : <FindBubbles rows={rows} mark={mark}/>}
       </div>
-      <div className="archive-find-scroll">
-        <div className="archive-find-columns" onPointerLeave={() => setHovered(undefined)}
-          style={{ minWidth: 'calc(' + rows.length + ' * var(--day-width))' }}
-          role="group" aria-label={t('archive.dailyFinds')}>
-          {rows.map(row => {
-            const dayLabel = row.day.slice(5).replace('-', '/')
-            return <button type="button" key={row.day} disabled={row.day === selectedDay}
-              aria-current={row.day === selectedDay ? 'date' : undefined}
-              data-preview={preview?.day === row.day} aria-label={t('archive.showFindDay', row)}
-              onClick={() => select(row.day)} onPointerEnter={() => setHovered(row.day)}
-              onFocus={() => { setHovered(undefined); setFocused(row.day) }} onBlur={() => setFocused(undefined)}>
-              <span className="archive-find-slot" aria-hidden="true">
-                <span className="archive-find-column" style={{ height: 25 * row.total / step + '%' }}>
-                  <b>{row.total}</b>
-                  <span className="archive-find-stack">
-                    {findKinds.filter(({ key }) => row[key] > 0).map(({ key }) =>
-                      <i key={key} className={'archive-' + key} style={{ flexGrow: row[key] }}/>)}</span>
-                </span>
-              </span>
-              <time dateTime={row.day}>{dayLabel}{showYear && <small>{row.day.slice(0, 4)}</small>}</time>
-            </button>
+    </> : <small>{t('archive.findChartEmpty')}</small>}
+  </div>
+}
+
+function FindDate({ day, showYear }: { day: string; showYear: boolean }) {
+  return <time dateTime={day}>{day.slice(5).replace('-', '/')}{showYear && <small>{day.slice(0, 4)}</small>}</time>
+}
+
+function FindStack({ rows, mark }: { rows: FindDay[]; mark: FindMark }) {
+  const step = chartStep(rows.reduce((peak, row) => Math.max(peak, row.total), 0))
+  const showYear = rows[0].day.slice(0, 4) !== rows.at(-1)?.day.slice(0, 4)
+  return <div className="archive-find-plot">
+    <div className="archive-find-axis" aria-hidden="true">
+      {[4, 3, 2, 1, 0].map(i => <span key={i}>{i * step}</span>)}
+    </div>
+    <div className="archive-find-scroll">
+      <div className="archive-find-columns" style={{ minWidth: 'calc(' + rows.length + ' * var(--day-width))' }}
+        role="group" aria-label={t('archive.findChart.stacked')}>
+        {rows.map(row => <button key={row.day} {...mark(row)}>
+          <span className="archive-find-slot" aria-hidden="true">
+            <span className="archive-find-column" style={{ height: 25 * row.total / step + '%' }}>
+              <b>{row.total}</b>
+              <span className="archive-find-stack">
+                {findKinds.filter(({ key }) => row[key] > 0).map(({ key }) =>
+                  <i key={key} className={'archive-' + key} style={{ flexGrow: row[key] }}/>)}</span>
+            </span>
+          </span>
+          <FindDate day={row.day} showYear={showYear}/>
+        </button>)}
+      </div>
+    </div>
+  </div>
+}
+
+function FindCalendar({ rows, start, end, chosenMonth, setMonth, mark }: {
+  rows: FindDay[]; start: string; end: string; chosenMonth?: string; setMonth: (month: string) => void; mark: FindMark
+}) {
+  const first = start.slice(0, 7), last = end.slice(0, 7)
+  const month = chosenMonth && chosenMonth >= first && chosenMonth <= last ? chosenMonth : rows.at(-1)!.day.slice(0, 7)
+  const [year, number] = month.split('-').map(Number)
+  const firstDay = new Date(Date.UTC(year, number - 1, 1))
+  const before = (firstDay.getUTCDay() + 6) % 7
+  const days = new Date(Date.UTC(year, number, 0)).getUTCDate()
+  const peak = rows.reduce((max, row) => Math.max(max, row.total), 0)
+  const byDay = new Map(rows.map(row => [row.day, row]))
+  function moveMonth(offset: number) {
+    setMonth(new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7))
+  }
+  return <div className="archive-calendar">
+    <div className="archive-calendar-head">
+      <div className="archive-calendar-month">
+        <IconButton icon={ChevronLeft} label={t('archive.findPreviousMonth')} disabled={month <= first} onClick={() => moveMonth(-1)}/>
+        <strong aria-live="polite">{t('archive.findMonth', { year, month: number })}</strong>
+        <IconButton icon={ChevronRight} label={t('archive.findNextMonth')} disabled={month >= last} onClick={() => moveMonth(1)}/>
+      </div>
+      <div className="archive-calendar-scale" role="img" aria-label={t('archive.findHeatScale', { n: peak })}>
+        <small>0</small>{[0, 1, 2, 3, 4].map(level => <i key={level} data-heat={level} aria-hidden="true"/>)}<small>{peak}</small>
+      </div>
+    </div>
+    <div className="archive-calendar-grid" role="group" aria-label={t('archive.findChart.calendar')}>
+      {['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map(day => <small key={day}>{t('archive.weekday.' + day)}</small>)}
+      {Array.from({ length: before }, (_, index) => <span key={'blank-' + index} aria-hidden="true"/>)}
+      {Array.from({ length: days }, (_, index) => {
+        const date = index + 1
+        const day = month + '-' + String(date).padStart(2, '0')
+        const row = byDay.get(day)
+        return row ? <button key={day} className="archive-calendar-day" data-heat={Math.ceil(4 * row.total / peak)} {...mark(row)}>
+          <time dateTime={day}>{date}</time><b aria-hidden="true">{row.total}</b>
+        </button> : <time key={day} className="archive-calendar-day" dateTime={day}
+          data-heat={day >= start && day <= end ? 0 : undefined}>{date}</time>
+      })}
+    </div>
+  </div>
+}
+
+function FindBubbles({ rows, mark }: { rows: FindDay[]; mark: FindMark }) {
+  const peak = rows.reduce((max, row) => Math.max(max, row.specials, row.eggs, row.manual), 0)
+  const showYear = rows[0].day.slice(0, 4) !== rows.at(-1)?.day.slice(0, 4)
+  return <div className="archive-bubbles" role="group" aria-label={t('archive.findChart.bubbles')}>
+    <div className="archive-bubble-labels" aria-hidden="true">
+      {findKinds.map(kind => <span key={kind.key} className={'archive-' + kind.key}><i/>{t(kind.label)}</span>)}
+    </div>
+    <div className="archive-bubble-scroll">
+      <div className="archive-bubble-columns" style={{ minWidth: 'calc(' + rows.length + ' * var(--day-width))' }}>
+        {rows.map(row => <div className="archive-bubble-column" key={row.day}>
+          {findKinds.map(kind => {
+            const count = row[kind.key]
+            const diameter = Math.max(8, 38 * Math.sqrt(count / peak))
+            return count ? <button key={kind.key} className={'archive-' + kind.key} {...mark(row, kind)}>
+              <i style={{ width: diameter, height: diameter }} aria-hidden="true"/>
+            </button> : <span key={kind.key} aria-hidden="true"/>
           })}
-        </div>
+          <FindDate day={row.day} showYear={showYear}/>
+        </div>)}
       </div>
     </div>
   </div>
@@ -251,6 +351,7 @@ export default function ExplorationArchive() {
   const [previousRange, setPreviousRange] = useState<DateRange>()
   const [tab, setTab] = useState<Tab>('overview')
   const [routeMetric, setRouteMetric] = useState<RouteMetric>('final')
+  const [findChart, setFindChart] = useState<FindChartView>({ view: 'stacked' })
   const [data, setData] = useState<ExplorationReport>()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -272,6 +373,11 @@ export default function ExplorationArchive() {
     setPreviousRange(previous)
     setPeriod(nextPeriod)
     update(range)
+  }
+  function openFindDay(day: string, kind = filter.kind) {
+    const previous = previousRange ?? { period, from: filter.from, to: filter.to }
+    changeRange({ period: -1, from: day, to: day, kind },
+      kind === filter.kind ? previous : { kind: filter.kind, ...previous })
   }
   function refresh() { update(period < 0 ? {} : dates(period)) }
   useEffect(() => {
@@ -389,8 +495,8 @@ export default function ExplorationArchive() {
             {['pending', 'caught', 'missed', 'manual'].map(k => <option value={k} key={k}>{t('archive.' + k)}</option>)}
           </select>
         </div>
-        {data.findDays.length > 0 && <FindChart days={data.findDays} selectedDay={filter.from === filter.to ? filter.from : null}
-          select={day => changeRange({ period: -1, from: day, to: day }, { period, from: filter.from, to: filter.to })}/>}
+        <FindChart days={data.findDays} today={data.today} filter={filter} chart={findChart}
+          changeChart={setFindChart} select={openFindDay}/>
         {data.finds.items.map(row => {
           const d = row.discovery
           return <div className="archive-find" key={d.id}>
@@ -408,7 +514,6 @@ export default function ExplorationArchive() {
             </div>
           </div>
         })}
-        {!data.finds.total && <p>{t('archive.none')}</p>}
         {data.finds.total > 25 && <div className="archive-controls">
           <button className="button" disabled={filter.page === 1} onClick={() => update({ page: filter.page - 1 })}>{t('archive.prev')}</button>
           {filter.page} / {Math.ceil(data.finds.total / 25)}
