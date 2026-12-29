@@ -234,7 +234,8 @@ public sealed partial class GameSession
 
     private bool LeavePull(Scene scene, RunContext run, bool locked, bool distant = false)
     {
-        string detail = $"slot={_plan!.PullSlot} shots={_shots} locked={locked} remaining={_pullUntil - run.NowMs}ms";
+        string detail = $"slot={_plan!.PullSlot} shots={_shots} locked={locked} remaining={_pullUntil - run.NowMs}ms " +
+            $"edge={_edge} stopChase={_stopChase} high={TargetAboveView} star={FarmView.Star} hp={FarmView.Enemy(matchStar: true)?.FillText ?? "-"}";
         run.Release();
         ResetApproach();
         _battleStart = 0;
@@ -328,8 +329,12 @@ public sealed partial class GameSession
         bool locked = ConfirmFarmLock(frame);
         cancel.ThrowIfCancellationRequested();
         if (!IsCurrent(frame)) return true;
-        bool done = now >= _pullUntil || slot != 0 && _shots >= (_edge ? 2 : 4) && frame.CapturedMs >= _pullAt;
-        if (done) return LeavePull(scene, run, locked);
+        if (slot != 0 && _shots >= (_edge ? 2 : 4))
+        {
+            if (FarmGuard.LastShotPending(locked, frame.CapturedMs, _pullAt, now, _pullUntil)) return true;
+            return LeavePull(scene, run, locked);
+        }
+        if (now >= _pullUntil) return LeavePull(scene, run, locked);
         // A switch animation briefly hides both the lock and the active badge.
         bool ranged = _shots == 0 && slot > 0;
         int active = ranged ? PartyHealth.Active(frame) : 0;

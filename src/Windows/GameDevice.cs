@@ -546,7 +546,7 @@ public sealed partial class GameDevice : IGameDevice
                 _latest = frame?.Retain();
             }
             _status = new(client.Handle, state, mode, client.Width, client.Height,
-                client.Handle != 0 && client.Foreground, Fps: fps, CaptureId: captureId);
+                client.Handle != 0 && client.Foreground, Fps: fps, CaptureId: captureId) { Content = _latest?.Content };
         }
     }
 

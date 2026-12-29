@@ -104,6 +104,19 @@ test('fixed nests default on only in the egg task and preserve independent layer
   assert.equal(readMapLayers('egg', { eggSites: false, tpSites: false }).eggSites, true)
 })
 
+test('effective scan rings are opt-in on maps with fixed sites and independent of coverage', () => {
+  for (const page of Object.keys(available)) {
+    const saved = { mapLayerVersion, coverage: false, specialSites: true, eggSites: true }
+    const previous = readMapLayers(page, saved)
+    const supported = available[page].includes('specialSites') || available[page].includes('eggSites')
+    assert.equal(mapLayers(page).scanRings, false)
+    assert.equal(previous.scanRings, false)
+    const enabled = readMapLayers(page, { ...saved, scanRings: true })
+    assert.deepEqual(enabled, { ...previous, scanRings: supported })
+    assert.deepEqual(mapLayers(page, { ...enabled, scanRings: false }), previous)
+  }
+})
+
 test('task markers replace fixed eggs only while visible, keeping selected and focused nests', () => {
   const plan = { sites: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], stops: [{ id: 'c' }, { id: 'a' }], taken: [{ id: 'd' }] }
   const all = eggMarkers(plan, true, true, '')

@@ -18,6 +18,7 @@ internal sealed class LockSweep
     public bool ByDifference { get; private set; }
     private long _sent, _settle, _capture, _sequence = -1;
     private bool _changed, _sawStar;
+    private long? _starAt;
     private double? _turnFrom, _origin;
     public int Probes { get; private set; }
     public int Pixels { get; private set; }
@@ -30,12 +31,15 @@ internal sealed class LockSweep
         _origin = _turnFrom = _probeYaw = null;
         ByDifference = ByTurn = _retryTurn = false;
         _changed = _sawStar = false;
+        _starAt = null;
     }
 
     public static SweepDecision Decide(int probes, long elapsed, bool star, bool supported,
-        bool changed, int feedbackMs, bool accumulated = false, bool cameraReady = false)
+        bool changed, int feedbackMs, bool accumulated = false, bool cameraReady = false, long? sinceStar = null)
     {
-        if (accumulated || star && (supported || changed)) return SweepDecision.Engage;
+        bool recent = sinceStar is >= 0 and <= 240;
+        if (accumulated || star && (supported || changed || recent)) return SweepDecision.Engage;
+        if (recent) return SweepDecision.Wait;
         int wait = cameraReady ? (changed ? 210 : 135) : changed ? 560 : 285;
         if (star || elapsed < Math.Max(wait, feedbackMs + 100)) return SweepDecision.Wait;
         return probes >= 4 && !cameraReady ? SweepDecision.Empty : SweepDecision.Turn;
@@ -56,9 +60,10 @@ internal sealed class LockSweep
             bool accumulated = elapsed >= 75 && frame.CapturedMs - _sampleAt >= 40 && Difference(frame, camera);
             if (!_live && !star) return elapsed >= 2000 ? SweepDecision.Frozen : SweepDecision.Wait;
             var result = Decide(Probes, elapsed, star, _sawStar || target, _changed, feedbackMs, accumulated,
-                _probeYaw.HasValue && camera.HasValue);
+                _probeYaw.HasValue && camera.HasValue, frame.CapturedMs - _starAt);
             ByDifference = !star && accumulated;
             _sawStar = star;
+            if (star) _starAt = frame.CapturedMs;
             if (result != SweepDecision.Turn) return result;
             _sent = 0;
             _turnFrom = camera;
@@ -105,6 +110,7 @@ internal sealed class LockSweep
         if (Probes >= 4) return SweepDecision.Empty;
         if (Probes == 0) _origin = camera;
         Baseline(frame, camera);
+        _starAt = null;
         _sawStar = ByDifference = ByTurn = false;
         _turnFrom = null;
         _sent = now;

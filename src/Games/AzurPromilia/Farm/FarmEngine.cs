@@ -4,7 +4,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
-public enum FarmStep { Running, Done, Shiny, Review, Failed, ReturnToStation, ReenterStation, RestartLine }
+public enum FarmStep { Running, Done, Shiny, Review, Failed, FlightFailed, ReturnToStation, ReenterStation, RestartLine }
 
 /// <summary>What the engine does once a mount, a landing, a fight or a recovery has finished.</summary>
 internal enum Next { Line, FightHere, RecoveryClimb }
@@ -99,13 +99,10 @@ public sealed partial class FarmEngine : IDisposable
     private long _mountAt, _mountStartedAt, _lostTickAt;
 
     private readonly LandingSettle _settle = new();
-    private long? _landingCheckAt;
     private LandingScan? _landingScan;
     private LandingScan? _approach;
     private bool _brakedShort;
     private Next _landNext;
-    private int _landTries;
-    private long _landAt;
 
     private bool _lastEscape;
     private bool _remount;
@@ -149,6 +146,7 @@ public sealed partial class FarmEngine : IDisposable
     public bool Departed => _mode != Mode.Origin;
     // Where this line's goals start counting when it is one of several run one after another.
     public int GoalOffset { get; init; }
+    public int SkipStations { get; init; }
     public int Count => Math.Max(0, _route.Points.Length - 1);
     public int SpotsCleared { get; private set; }
     public int SpotsSkipped { get; private set; }
@@ -201,7 +199,7 @@ public sealed partial class FarmEngine : IDisposable
             if (_game.BlockedReason != null) _bossEvidence.Reset(keepPhase: true);
             else _bossEvidence.Hide(frame?.CapturedMs ?? run.NowMs, run.NowMs - _lastRAt <= 4500);
             _lowMobAt = null;
-            if (_mode == Mode.Land) _settle.Reset();
+            if (_mode == Mode.Land) _settle.LoseView();
             if (_mode == Mode.Fight && _game.BlockedReason == "session.blocked")
             {
                 run.Log.Add("farmShiny.reviewHud", run.Live.Overlay);
@@ -391,7 +389,7 @@ public sealed partial class FarmEngine : IDisposable
         _sweepLock.Reset();
         _landingScan?.Resume(now);
         _approach?.Resume(now);
-        if (_mode == Mode.Land) ResetLandingCheck();
+        if (_mode == Mode.Land) _settle.Reset();
         if (_mode == Mode.Fight)
         {
             long credit = Math.Max(0, now - _lastStepAt) + _combatGap.Reset(_lastStepAt);
@@ -491,7 +489,7 @@ public sealed partial class FarmEngine : IDisposable
             return Failed(run, "nav.flightLost");
         }
         else if (_flying) _notFlyingStreak = 0;
-        bool combat = _route.CombatStop(point);
+        bool combat = _index > SkipStations && _route.CombatStop(point);
         var target = point.Position;
         // Lead steering, but confirm arrival on the measured position.
         double distance = _steerHere.DistanceTo(target);
@@ -728,7 +726,8 @@ public sealed partial class FarmEngine : IDisposable
         _script.Clear();
         _keys.Forget();
         run.Fail(key, detail);
-        return FarmStep.Failed;
+        return key is "farmShiny.dismountFailed" or "farmShiny.landingTimeout" or "farmShiny.mountFailed"
+            or "farmShiny.stopFailed" or "nav.stillMounted" or "nav.flightLost" ? FarmStep.FlightFailed : FarmStep.Failed;
     }
 
     /// <summary>A tap on a party slot. Its keys are key names of their own, not entries of the binding table.</summary>

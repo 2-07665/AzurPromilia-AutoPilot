@@ -52,15 +52,16 @@ public sealed partial class FarmEngine
                 if (afterTap is { Slot: > 0 } open) return Choose(now, open, false);
                 return NoMount(run, now);
             case MountPhase.AfterEscape:
-                _mountAttempt++;
                 if (_flying) return Mounted(run, now);
+                _mountAttempt++;
                 return Launch(run, now);
             case MountPhase.Confirm:
                 if (_flying) return Mounted(run, now);
                 if (now - _mountAt < 750) return FarmStep.Running;
                 if (!_fromLong) return NoMount(run, now);
                 // A slot was chosen and nothing took off: repeat the jump sequence.
-                (_fromLong, _mountAttempt) = (false, 1);
+                _fromLong = false;
+                _mountAttempt++;
                 return Launch(run, now);
             case MountPhase.LongHold:
                 _probes = 0;
@@ -88,10 +89,17 @@ public sealed partial class FarmEngine
 
     private FarmStep Launch(RunContext run, long now)
     {
+        if (run.Live.Mounted) return MountFailed(run, "nav.stillMounted");
         if (!RecordGround(run)) return Failed(run, "nav.heightUnavailable");
+        LogMount(run, "before");
         TripleJump(run, now);
         return FarmStep.Running;
     }
+
+    private void LogMount(RunContext run, string phase) =>
+        run.Stage("farmShiny.launchCheck", $"point={_index} attempt={_mountAttempt} phase={phase} " +
+            $"mounted={run.Live.Mounted} flying={_flying} combat={_inCombat} located={_located} " +
+            $"elapsed={run.NowMs - _mountStartedAt}ms");
 
     private void TripleJump(RunContext run, long now)
     {
@@ -111,17 +119,18 @@ public sealed partial class FarmEngine
 
     private FarmStep NoMount(RunContext run, long now)
     {
-        if (_mountAttempt < 3)
+        if (run.Live.Mounted) return MountFailed(run, "nav.stillMounted");
+        if (!FreshFix(now, _mountAt) || _inCombat)
+            return now - _mountAt < 3500 ? FarmStep.Running : MountFailed(run, "farmShiny.mountFailed");
+        LogMount(run, "unconfirmed");
+        if (_mountAttempt == 1)
         {
-            // Step away from whatever blocks the mount: backwards first, then sideways.
-            run.Send(Hold(_mountAttempt == 1 ? "backward" : "right", 520));
+            run.Send(Hold("backward", 520));
             _script.Wait(640);
             _mountPhase = MountPhase.AfterEscape;
             return FarmStep.Running;
         }
-        // Without the wheel title the wheel cannot be read, so the three presses are trusted.
-        if (_vision.Templates.WheelHeader is null) return Mounted(run, now);
-        if (_longDone) return MountFailed(run, "farmShiny.mountFailed");
+        if (_vision.Templates.WheelHeader is null || _longDone) return MountFailed(run, "farmShiny.mountFailed");
         (_longDone, _longAttempt) = (true, 1);
         LongPress(now);
         return FarmStep.Running;
@@ -155,6 +164,7 @@ public sealed partial class FarmEngine
     private FarmStep Mounted(RunContext run, long now)
     {
         if (!_flying) return MountFailed(run, "farmShiny.mountFailed");
+        LogMount(run, CheckingArrival ? "hover" : "confirmed");
         bool recovery = _mountNext == Next.RecoveryClimb;
         (_airborne, _notFlyingStreak, _slotTwo) = (true, 0, false);
         _flightDashAt = _scanSwitchAt = now;
@@ -167,25 +177,18 @@ public sealed partial class FarmEngine
     {
         run.Release();
         _keys.Forget();
-        run.Log.Add(key);
+        LogMount(run, "failed");
         if (_picture is { } picture) MountFailure?.Invoke(picture);
         return Failed(run, key);
     }
 
     // ---- Landing ----
 
-    private void ResetLandingCheck()
-    {
-        _settle.Reset();
-        _landingCheckAt = null;
-        _landTries = 0;
-    }
-
     private void StartLand(RunContext run, long now)
     {
         EndFlight(run, now);
         (_mode, _landNext) = (Mode.Land, Next.FightHere);
-        ResetLandingCheck();
+        _settle.Reset();
         _keys.Stop(run);
         _script.Clear();
         run.Release();
@@ -307,39 +310,35 @@ public sealed partial class FarmEngine
             _script.Add(new(InputKind.ReleaseAll), 50);
         }
         if (_script.Tick(now, run)) return FarmStep.Running;
-        _landingCheckAt ??= now;
-        bool worldVisible = scene.Page == "ap.world" && scene.Overlay == null && scene.MiniMap != null;
+        bool worldVisible = scene.Page == "ap.world" && scene.Overlay == null && scene.MiniMap != null &&
+            _picture is { } current && _game.IsCurrent(current);
         if (Mixed && _walkingEntry && worldVisible && _located && !scene.Mounted && !scene.Flying)
         {
             StartFight(run, now);
             return FarmStep.Running;
         }
-        if (!worldVisible)
-            _settle.Reset();
-        else if (_settle.Ready(capturedMs, scene.Mounted || Mixed && scene.Flying))
+        var decision = _settle.Observe(now, capturedMs, worldVisible, scene.Mounted);
+        if (decision == LandingDecision.Wait) return FarmStep.Running;
+        string detail = $"point={_index + 1} attempt={_settle.Attempts} phase={decision} " +
+            $"mounted={scene.Mounted} flying={scene.Flying} visible={worldVisible} located={_located} " +
+            $"staleFlightHint={scene.Hits.ContainsKey("staleFlightHint")} " +
+            $"afterAttempt={(decision == LandingDecision.Dismount ? _settle.Attempts - 1 : _settle.Attempts)} age={now - capturedMs}ms";
+        if (decision == LandingDecision.StillMounted) return Failed(run, "farmShiny.dismountFailed", detail);
+        if (decision == LandingDecision.Timeout) return Failed(run, "farmShiny.landingTimeout", detail);
+        run.Stage("farmShiny.landing", detail);
+        if (decision == LandingDecision.Landed)
         {
             _airborne = false;
             if (_landNext == Next.Line) return EndStation(run);
             _landed = true;
             StartFight(run, now, _settle.Since);
-            return FarmStep.Running;
         }
-        if (now - _landingCheckAt >= 6000)
+        else if (decision == LandingDecision.Dismount)
         {
-            run.Release();
-            run.Log.Add("farmShiny.reviewHud", "landing");
-            return FarmStep.Review;
+            _walkingEntry = false;
+            run.Send(Tap("mount", 55));
+            _script.Wait(110);
         }
-        // Never treat an exhausted dismount retry budget as evidence of landing.
-        if (!worldVisible || !(scene.Mounted || Mixed && scene.Flying) || _landTries >= 3)
-            return FarmStep.Running;
-        _walkingEntry = false;
-        if (_landTries > 0 && now - _landAt < 650) return FarmStep.Running;
-        _landTries++;
-        run.Log.Add("farmShiny.landing", $"point={_index + 1} attempt={_landTries} flying={scene.Flying} mounted={scene.Mounted}");
-        run.Send(Tap("mount", 55));
-        _landAt = now + 55;
-        _script.Wait(110);
         return FarmStep.Running;
     }
 

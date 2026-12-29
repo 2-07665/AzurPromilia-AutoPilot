@@ -1,11 +1,11 @@
 import { useWorkspace } from './workspace'
 import { useState } from 'react'
-import { CheckCheck, ChevronDown, ChevronsDown, GitBranch, GripHorizontal, Mic, Plus, Route, Search, Sprout, Egg } from 'lucide-react'
+import { CheckCheck, ChevronDown, ChevronsDown, GitBranch, GripHorizontal, Mic, Plus, Route, Search, Sprout } from 'lucide-react'
 import { t } from './text'
 import { icons } from './WorkflowRows'
 import { utilityKinds, type Kind, type Row } from './workflowPlan'
 
-const upcoming = { egg: Egg, check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
+const upcoming = { check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
   breakLoop: GitBranch, nextLoop: GitBranch }
 type Item = Kind | keyof typeof upcoming
 const groups: { key: string; items: Item[] }[] = [
@@ -13,7 +13,7 @@ const groups: { key: string; items: Item[] }[] = [
   { key: 'routes', items: ['check', 'record', 'follow'] },
   { key: 'control', items: ['loop', 'wait', 'condition', 'breakLoop', 'nextLoop'] },
   { key: 'finish', items: ['gather', 'shutdown'] },
-  { key: 'home', items: [...utilityKinds] },
+  { key: 'home', items: utilityKinds.filter(kind => kind !== 'egg') },
 ]
 const available = (item: Item): item is Kind => Object.hasOwn(icons, item)
 

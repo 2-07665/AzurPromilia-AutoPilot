@@ -43,16 +43,48 @@ public sealed record EggReceipt(string Card, string Loot, PixelRect Center, Pixe
         Loot.Length != 0 && before.Loot.Length == 0 ? Side : null;
 }
 
-internal sealed record EggWords(string[] Egg, string[] Loot, string[] Deny)
+internal sealed record EggWords(string[] Egg, string[] Loot, string[] Deny, PixelRect PickupRows = default,
+    string? MinePickup = null, string? MineTitle = null, PixelRect MineArea = default)
 {
     internal static EggWords Load(string content, string locale) => JsonFile.Read<EggWords>(
         Path.Combine(content, "visual", locale == "ja-JP" ? locale : "zh-CN", "egg.json"));
+
+    internal bool MineVisible(IReadOnlyList<TextHit> hits, PixelRect area) =>
+        MineTitle is { Length: > 0 } && InteractionRows.Lines(hits, area)
+            .Any(line => line.Score >= .7 && ChineseText.Simplify(line.Text).Contains(MineTitle, StringComparison.Ordinal));
+
+    // A mine and an egg share the pickup glyph. Only the highlighted row gives a selection
+    // anchor. Use the egg's vertical displacement from that row for a single wheel notch.
+    internal EggPrompt MineChoice(EggPrompt prompt, IReadOnlyList<TextHit> hits, PixelRect area, PixelRect content)
+    {
+        if (!prompt.Selected || content.Height <= 0) return default;
+        foreach (var line in InteractionRows.Lines(hits, area))
+        {
+            bool egg = MinePickup is { Length: > 0 } ? line.Text.Contains(MinePickup) : Egg.Any(line.Text.Contains);
+            if (!egg || line.Score < .65) continue;
+            double delta = (line.Bounds.Center.Y - content.Y) * 1080d / content.Height - prompt.IconY;
+            int offset = (int)Math.Round(delta / EggPrompt.Pitch);
+            if (Math.Abs(delta - offset * EggPrompt.Pitch) <= 14) return prompt with { Offset = offset };
+        }
+        return default;
+    }
 
     internal string? Match(IReadOnlyList<TextHit> hits, PixelRect area, bool loot) =>
         InteractionRows.Lines(hits.Where(h => h.Score >= .5), area)
             .Where(l => loot || Math.Abs(l.Bounds.Center.X - area.Center.X) < area.Width * .32)
             .Select(l => l.Text).FirstOrDefault(t => Egg.Any(t.Contains) &&
                 !Deny.Any(t.Contains) && (!loot || Loot.Any(t.Contains)));
+
+    // A retry requires a fresh, complete name on the card's centred label.
+    // Never fill missing text from the receipt or accept a pickup/loot notice.
+    internal bool SameCard(IReadOnlyList<TextHit> hits, PixelRect area, string expected)
+    {
+        var lines = InteractionRows.Lines(hits, area);
+        if (lines is not [{ Score: >= .70 } line] || Math.Abs(line.Bounds.Center.X - area.Center.X) > area.Width * .12 ||
+            Math.Abs(line.Bounds.Center.Y - area.Center.Y) > area.Height * .22) return false;
+        string text = line.Text.Normalize(System.Text.NormalizationForm.FormKC).Replace('.', '·');
+        return ExtractName(text) == text && text.Replace('-', '·') == expected.Replace('-', '·');
+    }
 
     public string? Name(string line, string? previous = null)
     {

@@ -159,7 +159,8 @@ static async Task<int> Inspect(string[] args)
             {
                 scene = await sensor!.ObserveAsync(frame, Option(args, "--previous"), Option(args, "--target"), CancellationToken.None,
                     args.Contains("--boss-detail") ? TeleportRead.Boss :
-                    args.Contains("--node-options") ? TeleportRead.Options : TeleportRead.None);
+                    args.Contains("--node-options") ? TeleportRead.Options : TeleportRead.None,
+                    farm: args.Contains("--farm"));
                 if (atlas != null)
                 {
                     mini = atlas.LocateMini(frame, scene, anchor, args.Contains("--wide"));

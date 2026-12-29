@@ -23,7 +23,12 @@ internal static partial class Program
         Check(room.Plan(eligible.Contains) == CodexHouses.Search.Skip &&
             other.Plan(eligible.Contains) == CodexHouses.Search.Read, "pass completed houses and stop at the first unknown one");
         room.ObserveTop(null, more: false);
-        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Read, "a failed name read is not an empty house");
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Read && !room.NeedsLowerRead(eligible.Contains),
+            "missing names leave the top pending without inventing a lower row");
+        room.ObserveTop([], more: true);
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Scroll, "empty slots above a visible lower row do not end the search");
+        room.ObserveTop(["A", "B", "C", "D", "E", "F"], more: false);
+        Check(room.Plan(eligible.Contains) == CodexHouses.Search.Skip, "a blank lower edge ends the search even with many names");
         houses.Clear();
         Check(houses.Find([11, 21]) == null, "a fresh search does not reuse stale house contents");
 

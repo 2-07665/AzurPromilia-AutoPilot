@@ -106,6 +106,11 @@ internal static partial class Program
             FarmGuard.PullStepMs(1, false, false, false, true) == 0 &&
             FarmGuard.PullStepMs(4, false, false, false, false) == 0,
             "stationary first shot and at most one step per retry, never high, circling or at a fence");
+        Check(FarmGuard.LastShotPending(true, 1349, 1000, 1400, 6000) &&
+            !FarmGuard.LastShotPending(true, 1350, 1000, 1400, 6000) &&
+            !FarmGuard.LastShotPending(false, 1000, 1000, 1050, 6000) &&
+            !FarmGuard.LastShotPending(true, 1050, 1000, 1100, 1100),
+            "only a surviving lock gets final shot grace within the existing pull budget");
         Check(!FarmGuard.PullComplete(80, true, 0, 1000, 0, null, null) &&
             !FarmGuard.PullComplete(80, true, 1, 1239, 1240, null, null) &&
             FarmGuard.PullComplete(80, true, 1, 1240, 1240, null, null),
@@ -135,6 +140,10 @@ internal static partial class Program
             !FarmGuard.AboveView(960, 160) && !FarmGuard.AboveView(1800, 420) && !FarmGuard.AboveView(960, 951),
             "high stars stop forward steps even outside the narrower jump window");
         static Target Bar(int dx, int y, int total = 100) => new(960 + dx, y, 1, 1, 50, total);
+        Check(FarmGuard.FinishLockCheck(5000, 1, Bar(0, 400)) && FarmGuard.FinishLockCheck(5499, 2, Bar(0, 400)) &&
+            !FarmGuard.FinishLockCheck(5500, 1, Bar(0, 400)) && !FarmGuard.FinishLockCheck(5200, 0, null) &&
+            !FarmGuard.FinishLockCheck(5200, 1, Bar(0, 50) with { FixedBar = true }),
+            "finish a late lock check only for a matching floating bar within the half-second grace");
         Check(Target.LockedBar([Bar(0, 563)], 960, 550) == null &&
             Target.LockedBar([Bar(3, 562)], 960, 550) == Bar(3, 562) &&
             Target.LockedBar([Bar(0, 800), Bar(6, 472)], 960, 550) == Bar(6, 472),
@@ -324,6 +333,36 @@ internal static partial class Program
             !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
             "launch requires a recent position from this mount attempt, never the previous leg");
         var settle = new LandingSettle();
+        Check(FarmGuard.RetryLaunch(1, 4600, 4550, 1000, true) &&
+            !FarmGuard.RetryLaunch(2, 4600, 4550, 1000, true) &&
+            !FarmGuard.RetryLaunch(1, 4600, 4550, 1000, false) &&
+            !FarmGuard.RetryLaunch(1, 4600, 4499, 1000, true) &&
+            !FarmGuard.RetryLaunch(1, 5200, 4600, 1000, true) &&
+            !FarmGuard.RetryLaunch(1, 5700, 5650, 1000, true), "one launch retry only on recent ground evidence");
+        LandingDecision At(long ms, bool mounted = true, bool visible = true) =>
+            settle.Observe(ms, ms, visible, mounted);
+        Check(At(0) == LandingDecision.Dismount && At(770) == LandingDecision.Wait &&
+            At(1399) == LandingDecision.Wait && At(1400) == LandingDecision.Dismount &&
+            At(2800) == LandingDecision.Dismount && At(4500) == LandingDecision.Wait &&
+            At(4600) == LandingDecision.StillMounted && settle.Attempts == 3, "three spaced presses and a final observation");
+        settle.Reset();
+        Check(At(0) == LandingDecision.Dismount && At(1400) == LandingDecision.Dismount &&
+            At(2800) == LandingDecision.Dismount && At(4380, false) == LandingDecision.Released &&
+            At(6000, false) == LandingDecision.Wait && At(6880, false) == LandingDecision.Landed,
+            "a late release gets its own full landing window");
+        settle.Reset();
+        Check(At(0) == LandingDecision.Dismount && At(1200, false) == LandingDecision.Released &&
+            At(1600) == LandingDecision.Wait && At(1750, false) == LandingDecision.Wait &&
+            At(4220, false, false) == LandingDecision.Wait && At(6001, false) == LandingDecision.Wait &&
+            At(7200, false) == LandingDecision.Timeout && settle.Attempts == 1,
+            "a flicker cannot remount and losing view cannot extend confirmation forever");
+        settle.Reset();
+        Check(At(0) == LandingDecision.Dismount && At(210, false) == LandingDecision.Released &&
+            At(1400) == LandingDecision.Wait && At(1540) == LandingDecision.Dismount &&
+            At(3000) == LandingDecision.Dismount && At(4220, false) == LandingDecision.Released &&
+            At(6300, false) == LandingDecision.Wait && At(6720, false) == LandingDecision.Landed,
+            "confirmed remount cannot consume the next landing window");
+        settle.Reset();
         Check(!settle.Ready(0, true) && !settle.Ready(100, false) && !settle.Ready(2599, false) &&
             settle.Ready(2600, false), "Opening waits 2.5 seconds from the first unmounted observation");
         Check(!settle.Ready(2700, true) && !settle.Ready(3000, false) && !settle.Ready(5499, false),
@@ -346,6 +385,10 @@ internal static partial class Program
         Check(LockSweep.Decide(4, 290, false, false, false, 0, cameraReady: true) == SweepDecision.Turn &&
             LockSweep.Decide(4, 290, false, false, false, 0) == SweepDecision.Empty,
             "only verify the last turn when its movement can be measured, never request a fifth probe");
+        Check(LockSweep.Decide(4, 360, false, false, false, 0, sinceStar: 110) == SweepDecision.Wait &&
+            LockSweep.Decide(4, 420, true, false, false, 0, sinceStar: 170) == SweepDecision.Engage &&
+            LockSweep.Decide(4, 491, false, false, false, 0, sinceStar: 241) == SweepDecision.Empty,
+            "a flickering lock can recover on the same heading but a lone star cannot hold the sweep");
         var search = new LockSearch();
         Check(FarmGuard.StarRadiusSquared(960, 555) == 0 && FarmGuard.StarRadiusSquared(1620, 555) == 1 &&
             FarmGuard.StarRadiusSquared(960, 159) > 1, "v92 edge loss uses a 660 by 395 ellipse");
@@ -371,6 +414,10 @@ internal static partial class Program
         search.Start();
         Check(Probe(10, true) == LockAction.Wait && Probe(5010) == LockAction.Leave,
             "Never toggle an expired lock back on");
+        search.Start();
+        Check(Probe(0, true) == LockAction.Wait && Probe(5050, true, true) == LockAction.Engage &&
+            Probe(5070, false, true) == LockAction.Leave && Probe(5090, true, true, true) == LockAction.Unlock,
+            "live lock plus target survives a late sample without reviving stale locks or exhausted spots");
         search.Start();
         Probe(10, true);
         search.Delay(2000);

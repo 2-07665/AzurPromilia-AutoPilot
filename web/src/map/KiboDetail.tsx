@@ -218,7 +218,7 @@ function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
 function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery; locate: Locate }) {
   const { farmShiny } = useWorkspace()
   const lineId = farmLineId(item)
-  const name = data.routeName || (lineId && farmShiny.routes.find(line => line.id === lineId)?.name)
+  const name = data.routeName || (lineId && farmShiny.catalog.find(line => line.id === lineId)?.name)
   return <>
     {!item.sceneImage && <Evidence data={data.evidence} locate={locate}/>}
     {item.kind !== 'discovery.egg' && item.kind !== 'discovery.suspectEgg' && <div className="related-sites">

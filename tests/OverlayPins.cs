@@ -9,6 +9,14 @@ internal static partial class Program
 {
     private static void OverlayPins()
     {
+        Check(OverlayRegion.ReceiptBlank(new(0, 0, 1280, 720)) == new Pixel(640, 597) &&
+            OverlayRegion.ReceiptBlank(new(0, 0, 1920, 1080)) == new Pixel(960, 896) &&
+            OverlayRegion.ReceiptBlank(new(0, 0, 2560, 1440)) == new Pixel(1280, 1195),
+            "receipt clicks stay below the instruction across common resolutions");
+        Check(OverlayRegion.ReceiptBlank(new(240, 90, 1920, 1080)) == new Pixel(1200, 986) &&
+            OverlayRegion.ReceiptBlank(new(0, 0, 3440, 1440)) == new Pixel(1720, 1195) &&
+            OverlayRegion.ReceiptBlank(new(7, 13, 2021, 1137)) == new Pixel(1017, 956),
+            "receipt clicks follow the active game area with bars, ultrawide and odd window sizes");
         Check(OverlayRegion.UidBounds(new(0, 0, 1920, 1080)) == new PixelRect(104, 1042, 232, 38) &&
             OverlayRegion.UidBounds(new(-1280, 36, 1280, 720)) is { X: -1211, Right: -1056, Bottom: 756 } &&
             OverlayRegion.UidBounds(new(0, 0, 2560, 1080)) is { X: 104, Right: 448, Bottom: 1080 },
@@ -89,6 +97,10 @@ internal static partial class Program
         direct.ExcludeInputWait(7200);
         direct.World(62000);
         Check(!direct.Expired(68099) && direct.Expired(68100), "input outage excludes only the suspended landing time");
+        Check(!OverlayRegion.LoadingView("ap.unknown", "ap.subscription", false, false, true) &&
+            !OverlayRegion.LoadingView("ap.unknown", "ap.monthlyReceipt", false, false, true) &&
+            !OverlayRegion.LoadingView("ap.unknown", "ap.receipt", false, false, true),
+            "an identified subscription or receipt takes priority over a pending teleport");
         Check(OverlayRegion.LoadingView("ap.unknown", "ap.unknown", false, false) &&
             OverlayRegion.LoadingView("ap.map", null, false, false, true) &&
             !OverlayRegion.LoadingView("ap.map", null, false, false) &&

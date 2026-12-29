@@ -11,7 +11,7 @@ import { latLng, mapPanes, planStroke } from './Drawing'
 import { plannedColor } from '../routeSketch'
 import { TerrainMap } from './TerrainMap'
 import { TaskMapControls, useTaskMap } from './TaskMap'
-import { KiboSites, useKibo } from './KiboCatalog'
+import { KiboSites, useKibo, useSiteVisits } from './KiboCatalog'
 import { eggMarkers } from './mapLayers'
 import './canvas.css'
 import './workspace.css'
@@ -26,7 +26,8 @@ function EggMap({ atlas, data, current, focus, hovered, toggle, showRecord, jump
 }) {
   const view = useTaskMap(atlas, 'egg')
   const { map, box, prefs: { layers } } = view
-  const { sites, visited, observed } = useKibo(layers.eggSites ? atlas?.id : undefined)
+  const { sites, mapId } = useKibo(layers.eggSites ? atlas?.id : undefined)
+  const { visited, observed } = useSiteVisits(mapId, layers.scanRings)
   const reveal = layers.nests ? '' : focus
   const markers = useMemo(() => eggMarkers(data, layers.nests, layers.taken, reveal), [data, layers.nests, layers.taken, reveal])
   const fixed = useMemo(() => ({

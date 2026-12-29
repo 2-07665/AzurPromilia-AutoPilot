@@ -7,10 +7,10 @@ import { RoutePreview } from './RoutePreview'
 import { HeightReadout } from './Jobs'
 import { Dialog, notify, report, useAction } from './ui'
 import { mapName, t, time } from './text'
-import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
+import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, routeIssue, row, runnable, workflowFile, workflowSelection, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
 import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
-import { WorkflowRows } from './WorkflowRows'
+import { WorkflowRows, WorkflowTaskDialog } from './WorkflowRows'
 import './workflow.css'
 
 const fresh = (): Plan => ({ id: crypto.randomUUID(), name: t('wf.mine'), rows: [] })
@@ -35,6 +35,7 @@ export default function Workflow() {
     }
   }, [pluginFocus, setPluginFocus])
   const [picker, pick] = useState<string>()
+  const [draft, setDraft] = useState<Row>()
   const [edit, setEdit] = useState<'rename' | 'new' | 'remove'>()
   const [name, rename] = useState('')
   const [timer, setTimer] = useState(false)
@@ -80,11 +81,27 @@ export default function Workflow() {
   }
   function add(kind: Kind) {
     const item = row(kind)
+    if (kind !== 'condition' && kind !== 'loop' && kind !== 'shutdown') {
+      setDraft(item)
+      return
+    }
+    append(item)
+  }
+  function append(item: Row) {
+    const { kind } = item
     update(insert(plan.rows, item, kind === 'shutdown' ? '' : target))
-    if (kind !== 'patrol') expand([...open, item.id])
+    if (kind !== 'patrol' && kind !== 'farm_shiny') expand([...open, item.id])
     if (kind === 'loop' || kind === 'condition') pick(item.id)
     if (kind === 'shutdown') pick('')
     requestAnimationFrame(() => document.getElementById('wf-' + item.id)?.scrollIntoView({ block: 'nearest' }))
+  }
+  function applyTask(item: Row) {
+    setDraft(undefined)
+    if (!all.some(r => r.id === item.id)) return append(item)
+    const replace = (rows: Row[]): Row[] => rows.map(r => r.id === item.id ? item : {
+      ...r, body: replace(r.body), ...(r.alternate && { alternate: replace(r.alternate) }),
+    })
+    update(replace(plan.rows))
   }
   async function exportPlan() {
     const started = performance.now()
@@ -118,8 +135,8 @@ export default function Workflow() {
       const imported = readWorkflow(text, plans)
       const tasks = flatten(imported.plan.rows)
       count = tasks.length
-      const missing = tasks.some(r => r.kind === 'patrol' && r.route && !patrol.routes.some(s => s.id === r.route && !s.previewOnly)
-        || r.lines?.some(id => !farmShiny.routes.some(s => s.id === id && !s.previewOnly)))
+      const missing = tasks.some(r => r.kind === 'patrol' && routeIssue(r, patrol.catalog) ||
+        r.kind === 'farm_shiny' && routeIssue(r, farmShiny.catalog))
       result = addPlan(imported.plan) ? 'memoryOnly' : 'ok'
       setTimer(!!imported.clock)
       setClock(imported.clock)
@@ -152,7 +169,7 @@ export default function Workflow() {
   }
   async function execute() {
     try {
-      const { jobs, workflow } = compile(plan, patrol.jobs(), timer ? clock : '', patrol.routes,
+      const { jobs, workflow } = compile(plan, patrol.jobs(), timer ? clock : '', home?.routes,
       { lines: farmShiny.checked, loop: farmShiny.loop })
       pick(undefined)
       await start(jobs, workflow)
@@ -163,9 +180,11 @@ export default function Workflow() {
     run(async () => viewDetails({ id, page, items: await request('flowLogs', { id, page }) }))
   }
   const records = past ? history() : []
-  const idleRoutes = current?.kind === 'worldLevel' ? [] : current?.kind === 'farm_shiny'
-    ? current.lines?.flatMap(id => farmShiny.routes.filter(r => r.id === id)) ?? farmShiny.checked.filter(r => !current.map || r.mapId === current.map)
-    : current?.kind === 'patrol' && current.route ? patrol.routes.filter(r => r.id === current.route) : patrol.checked.filter(r => !current?.map || r.mapId === current.map)
+  const routeRows = all.filter(s => s.kind === 'patrol' || s.kind === 'farm_shiny')
+  const shown = current ?? routeRows.find(r => r.id === open.at(-1)) ?? routeRows.find(r => r.enabled)
+  const source = shown?.kind === 'farm_shiny' ? farmShiny : patrol
+  const idleRoutes = shown && (shown.kind === 'farm_shiny' || shown.kind === 'patrol')
+    ? workflowSelection(shown, shown.sourcePack && home ? home.routes : source.catalog, source.checked) : []
   const maps = current?.kind === 'worldLevel' ? mapName(current.map) : [...new Set(idleRoutes.map(r => mapName(r.mapId)))].join('、') || mapName(home?.atlas.id)
   const state = flow && data ? data.state === 'done' ? data.status : 'task.' + data.state : 'wf.pending'
   function entry(e: ModuleLog) {
@@ -184,7 +203,7 @@ export default function Workflow() {
   const lines = past ? records.map(r => <span key={r.id}>{[time(r.started, true) + (r.finished ? ' → ' + time(r.finished, true) + ' · ' + Math.max(0, Math.round((Date.parse(r.finished)-Date.parse(r.started))/1000)) + ' s' : ''), r.name, t(r.status), t('wf.finished', { done: r.done, total: r.total, skipped: r.skipped })].join(' · ')}<br />{summary(r.report)[0]} {r.report && <button onClick={() => loadDetails(r.id,0)}>{t('wf.details')}</button>}</span>)
     : [...summary(flow?.report), ...logs.slice().reverse().map(l => [time(l.time), t(l.key), l.detail].join(' '))]
   return <section className="wf" onKeyDown={e => {
-    if (e.key === 'Escape' && showing && !edit) { e.preventDefault(); pick(undefined) }
+    if (e.key === 'Escape' && showing && !edit && !draft) { e.preventDefault(); pick(undefined) }
   }}>
     <header className="wf-tabs">
       <div>{plans.map(p => <button key={p.id} disabled={locked} aria-pressed={p === plan}
@@ -209,7 +228,7 @@ export default function Workflow() {
       <div className="wf-editor">
         <RoutePreview root={list} />
         <div className="wf-scroll" ref={list}>
-          <WorkflowRows list={plan.rows} set={update} locked={locked} pick={pick} current={active ? current?.id : undefined}
+          <WorkflowRows list={plan.rows} set={update} locked={locked} pick={pick} editTask={setDraft} current={active ? current?.id : undefined}
             open={open} toggle={id => expand(open.includes(id) ? open.filter(v => v !== id) : [...open, id])} />
           {!all.length && <div className="wf-empty">{showing ? <small>{t('wf.pickHint')}</small> : <>
             <ListOrdered /><b>{t('wf.first')}</b><small>{t('wf.firstHint')}</small>
@@ -261,6 +280,8 @@ export default function Workflow() {
         </div>
       </aside>
     </div>
+    {draft && !locked && <WorkflowTaskDialog item={draft} adding={!all.some(r => r.id === draft.id)}
+      close={() => setDraft(undefined)} save={applyTask} />}
     {details && <Dialog title={t('wf.details')} close={() => viewDetails(undefined)} busy={busy} footer={<>
       <button disabled={busy || !details.page} onClick={() => loadDetails(details.id,details.page-1)}>{t('wf.prevPage')}</button>
       <button disabled={busy || details.items.length <= 50} onClick={() => loadDetails(details.id,details.page+1)}>{t('wf.nextPage')}</button>

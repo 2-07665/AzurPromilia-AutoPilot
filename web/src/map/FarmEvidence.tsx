@@ -21,7 +21,7 @@ function SceneDialog({ item, close }: { item: Discovery; close: () => void }) {
   const { farmShiny } = useWorkspace()
   const relief = useRelief()
   const line = farmLineId(item)
-  const name = line && farmShiny.routes.find(row => row.id === line)?.name
+  const name = line && farmShiny.catalog.find(row => row.id === line)?.name
   return createPortal(<div className="farm-photo-overlay" onKeyDown={e => e.stopPropagation()}>
     <Dialog title={t('find.sceneDetail')} className="farm-photo-dialog" close={close} focusBody
       footer={<button className="button" onClick={close}>{t('common.close')}</button>}>

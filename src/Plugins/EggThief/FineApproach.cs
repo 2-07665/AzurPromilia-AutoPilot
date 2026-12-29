@@ -10,6 +10,85 @@ internal enum ViewSource { Camera, Arrow, Mouse, Motion, Probe, Weak }
 public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded = false)
 {
     private const double DismountShift = .52;
+    private const double Gap = DismountShift + .18;
+
+    // Use the last horizontal leg in world coordinates, even after a turn or a vertical hold.
+    internal static double? Inbound(AtlasInfo map, Waypoint[] points)
+    {
+        var end = points[^1].Position;
+        for (int i = points.Length - 2; i >= 0; i--)
+        {
+            var start = points[i].Position;
+            if (start != end) return map.DistanceMeters(start, end) >= 1 ? Geometry.Bearing(start, end) : null;
+        }
+        return null;
+    }
+
+    internal (double Ahead, double Side) Project(WorldPoint here, WorldPoint nest, double inbound)
+    {
+        double angle = Geometry.Turn(inbound, Geometry.Bearing(here, nest)) * Math.PI / 180;
+        double meters = atlas.DistanceMeters(here, nest);
+        return (meters * Math.Cos(angle), meters * Math.Sin(angle));
+    }
+
+    internal static bool FacingIn(double? inbound, double? heading) =>
+        inbound is double axis && heading is double arrow && Math.Abs(Geometry.Turn(axis, arrow)) <= 30;
+
+    // A small disc around the nest, extended only on the inbound side. Neither
+    // the camera nor a lateral pulse can rotate the extension toward a cliff.
+    internal bool InZone(WorldPoint here, WorldPoint latest, WorldPoint nest, double? inbound,
+        double core = .32, double reach = .75)
+    {
+        bool Inside(WorldPoint at)
+        {
+            double d = atlas.DistanceMeters(at, nest);
+            if (d <= core) return true;
+            if (inbound is not double axis || d > reach) return false;
+            var (ahead, side) = Project(at, nest, axis);
+            return ahead > 0 && Math.Abs(side) <= Math.Min(.18, ahead * .45);
+        }
+        return Inside(here) && Inside(latest);
+    }
+
+    // The high stop only needs to put the vertical descent over the nest.
+    // The low stop gets its own three fixes and makes the stricter release decision.
+    internal static bool CanDescend(double error, bool narrow, bool inZone) =>
+        error <= (narrow ? .65 : 1.10) || inZone;
+
+    internal static bool AtCore(double error, bool reliable) => error <= (reliable ? .40 : .32);
+
+    internal WorldPoint LineUp(WorldPoint here, WorldPoint nest, double? inbound)
+    {
+        if (inbound is not double axis) return nest;
+        var (ahead, side) = Project(here, nest, axis);
+        // Aim through the inbound gap only with room to converge. No sideways
+        // target or reverse tap to manufacture a gap once we are close.
+        return ahead - Gap > Math.Abs(side)
+            ? Geometry.Offset(nest, axis + 180, Gap * atlas.UnitsPerMeter) : nest;
+    }
+
+    // A repeated XY hands off to Center before descent. A horizontal finish hands
+    // straight to Hover. Never anticipate a bend, a lift or a stationary target.
+    internal static bool BrakeForAlignment(AtlasInfo map, Waypoint[] points, int index, WorldPoint here,
+        bool direct = false)
+    {
+        if (index <= 0 || index >= points.Length ||
+            points[index] is not { Kind: WaypointKind.Stop, Travel: Travel.Air, AltitudeSeconds: 0 } stop ||
+            index < points.Length - 1 && points[index + 1].Position != stop.Position) return false;
+        var from = points[index - 1].Position;
+        double length = from.DistanceTo(stop.Position);
+        double distance = here.DistanceTo(stop.Position);
+        // At 12 m/s the old 0.6 m band was only 50 ms wide. A direct approach
+        // can brake across a broader corridor without relaxing the release point.
+        double units = map.UnitsPerMeter;
+        bool straight = direct && index == points.Length - 2;
+        double lead = straight ? Math.Min(1.70 * units, length * .10) : Math.Min(.60 * units, length * .05);
+        if (length <= 2 * (stop.Radius + lead) || distance <= stop.Radius || distance > stop.Radius + lead)
+            return false;
+        // Only extend the incoming side. A lateral miss or overshoot still uses the normal stop.
+        double width = straight ? 1.50 * units : Math.Min(.80 * units, stop.Radius * .5);
+        return Geometry.Distance(here, from, stop.Position) <= width;
+    }
 
     public static WorldPoint LandingPoint(AtlasInfo map, WorldPoint nest, double[]? landingOffsetPx) =>
         landingOffsetPx is [var x, var y]
@@ -162,16 +241,40 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
             : turned));
 
     // The measured dismount shift follows the character arrow, even after a camera turn.
-    // Keep the original error budget on the predicted landing, never widen it for side drift.
+    internal static (double Ahead, double Side, double Error) Landing(double distance, double bearing, double heading)
+    {
+        double angle = Geometry.Turn(heading, bearing) * Math.PI / 180;
+        double side = distance * Math.Sin(angle), ahead = distance * Math.Cos(angle) - DismountShift;
+        return (ahead, side, Math.Sqrt(side * side + ahead * ahead));
+    }
+
     public bool AlignedLanding(double distance, double bearing, double? camera, double? heading, bool narrow)
     {
         if (!airborne || heading is not double forward || camera is not double view ||
             Math.Abs(Geometry.Turn(view, bearing)) > 30 || distance < .45 ||
             distance > (narrow ? .84 : 1.0)) return false;
-        double angle = Geometry.Turn(forward, bearing) * Math.PI / 180;
-        double across = distance * Math.Sin(angle), ahead = distance * Math.Cos(angle) - DismountShift;
-        double limit = narrow ? .32 : .52;
-        return ahead >= -.10 && across * across + ahead * ahead <= limit * limit;
+        var landing = Landing(distance, bearing, forward);
+        return landing.Ahead >= -.10 && landing.Error <= (narrow ? .32 : .52);
+    }
+
+    // Use the same fixes as Stable. A noisy bearing near the centre can reverse the chosen side.
+    internal double? HoverArrow(WorldPoint here, WorldPoint nest)
+    {
+        if (!airborne || _window.Count != 3) return null;
+        var latest = _window.Last();
+        if (atlas.DistanceMeters(latest.At, here) > .12 ||
+            Math.Abs(Geometry.Turn(Geometry.Bearing(here, nest), Geometry.Bearing(latest.At, nest))) > 12)
+            return null;
+        return StableArrow(_window.ElementAt(1).Heading, latest.Heading, null, null);
+    }
+
+    // Already inside the preferred gap. Another W would carry the rider even farther past the nest.
+    // Require a tighter landing radius on both the median and the latest fix.
+    internal bool CloseLanding(WorldPoint here, WorldPoint latest, WorldPoint nest, double heading)
+    {
+        bool Safe(WorldPoint from) => Landing(atlas.DistanceMeters(from, nest), Geometry.Bearing(from, nest), heading)
+            is { Ahead: >= -.12 and <= 0, Error: <= .20 };
+        return airborne && Safe(here) && Safe(latest);
     }
 
     // Keep a little of the final approach in front of the rider. Never move outwards
@@ -193,6 +296,10 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
 
     public (string[] Keys, int Ms) Step(WorldPoint position, WorldPoint target, double? camera, int attempt, bool narrow,
         bool reliableView = false)
+        => Apply(position, Plan(position, target, camera, attempt, narrow, reliableView));
+
+    internal (int Eighth, int Ms, double? Facing) Plan(WorldPoint position, WorldPoint target, double? camera,
+        int attempt, bool narrow, bool reliableView)
     {
         double distance = atlas.DistanceMeters(position, target);
         double? facing = reliableView && camera.HasValue ? camera : _observedCamera ?? camera;
@@ -205,7 +312,33 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         bool close = !airborne && distance <= (narrow ? .38 : .75);
         bool search = close && (distance < .18 || attempt == 0 && distance <= .38 && (probe || Math.Abs(turn) < 45));
         if (search) eighth = 4;
-        if (probe && !search) _probeStart ??= position;
+        int ms = close ? (narrow ? 30 : 40) : probe ? (narrow ? 45 : 65) :
+            (int)Math.Clamp(720 * distance / _rate, narrow ? 32 : 45, airborne ? 260 : narrow ? 90 : 185);
+        return (eighth, ms, facing);
+    }
+
+    internal bool WouldCross(WorldPoint here, WorldPoint nest, (int Eighth, int Ms, double? Facing) pulse)
+    {
+        if (!airborne || pulse.Facing is not double view) return false;
+        double heading = view + pulse.Eighth * 45;
+        var (ahead, side) = Project(here, nest, heading);
+        return ahead > 0 && Math.Abs(side) <= .20 && ahead < _rate * pulse.Ms / 1000 + DismountShift;
+    }
+
+    internal bool HoldBeforeCrossing(WorldPoint here, WorldPoint latest, WorldPoint nest, double? inbound,
+        double? heading, (int Eighth, int Ms, double? Facing) pulse)
+    {
+        if (heading is not double arrow || !FacingIn(inbound, heading) ||
+            !InZone(here, latest, nest, inbound, reach: .80)) return false;
+        bool Safe(WorldPoint at) => Landing(atlas.DistanceMeters(at, nest), Geometry.Bearing(at, nest), arrow)
+            is { Ahead: >= -.17, Error: <= .32 };
+        return Safe(here) && Safe(latest) && WouldCross(here, nest, pulse) && WouldCross(latest, nest, pulse);
+    }
+
+    internal (string[] Keys, int Ms) Apply(WorldPoint position, (int Eighth, int Ms, double? Facing) pulse)
+    {
+        var (eighth, ms, facing) = pulse;
+        if (facing == null && eighth == 0) _probeStart ??= position;
         else _probeStart = null;
         _axis = eighth * 45;
         _last = position;
@@ -213,8 +346,7 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne, bool justLanded
         _afterForward = !airborne && eighth == 0;
         _beforeForward = _afterForward ? _window.LastOrDefault().Heading : null;
         _window.Clear();
-        _lastMs = close ? (narrow ? 30 : 40) : probe ? (narrow ? 45 : 65) :
-            (int)Math.Clamp(720 * distance / _rate, narrow ? 32 : 45, airborne ? 260 : narrow ? 90 : 185);
+        _lastMs = ms;
         return (Directions[(eighth + 8) % 8], _lastMs);
     }
 }

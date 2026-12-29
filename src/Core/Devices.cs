@@ -59,7 +59,10 @@ public sealed record DeviceStatus(
     double Fps = 0,
     long InputErrors = 0,
     int HeldCount = 0,
-    long CaptureId = 0);
+    long CaptureId = 0)
+{
+    public PixelRect? Content { get; init; }
+}
 
 public readonly record struct InputAction(
     InputKind Kind,

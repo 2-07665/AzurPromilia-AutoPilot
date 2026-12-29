@@ -60,6 +60,35 @@ public sealed class EggReader : IDisposable
         return EggPrompt.FromIcons(icons[..count]);
     }
 
+    private ValueTask<IReadOnlyList<TextHit>> LabelText(Frame frame, PixelRect area, CancellationToken token) =>
+        _game.RecheckText(frame, area, token) is { Count: > 0 } local
+            ? ValueTask.FromResult(local) : _game.ReadHudText(frame, area, _game.Settings.GameLocale, token);
+
+    public async ValueTask<bool> MineOpen(Frame frame, CancellationToken token)
+    {
+        var box = _words.MineArea;
+        var area = new Area("right", box.X, box.Y, box.Width, box.Height).Bounds(frame.Content);
+        if (area.Width == 0 || area.Height == 0) return false;
+        return _words.MineVisible(await LabelText(frame, area, token).ConfigureAwait(false), area);
+    }
+
+    public async ValueTask<EggPrompt> MinePrompt(Frame frame, CancellationToken token)
+    {
+        var icon = Prompt(frame);
+        if (!icon.Selected) return default;
+        var box = _words.PickupRows;
+        var area = Area(frame.Content, box.X, box.Y, box.Width, box.Height);
+        if (area.Width == 0 || area.Height == 0) return default;
+        return _words.MineChoice(icon, await LabelText(frame, area, token).ConfigureAwait(false), area, frame.Content);
+    }
+
+    public async ValueTask<bool> SameCard(Frame frame, string name, CancellationToken token)
+    {
+        var area = Area(frame.Content, 768, 685, 384, 96);
+        if (area.Width == 0 || area.Height == 0) return false;
+        return _words.SameCard(await LabelText(frame, area, token).ConfigureAwait(false), area, name);
+    }
+
     private async ValueTask<string> ReadLine(Frame frame, PixelRect region, bool loot, CancellationToken token)
     {
         var hits = await _game.ReadHudText(frame, region, _game.Settings.GameLocale, token).ConfigureAwait(false);

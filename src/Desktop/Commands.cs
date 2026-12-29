@@ -724,8 +724,12 @@ internal sealed partial class Workbench
                         var packs = workshop.ActiveVersions();
                         var viewedAt = DateTimeOffset.UtcNow;
                         var runView = _engine.View();
-                        var devStatus = _device.Status;
                         int images = body.GetProperty("images").GetInt32();
+                        using var frame = images > 0 && _child && !Automating ? _local.Acquire() : null;
+                        var devStatus = _device.Status;
+                        var idleFrame = frame != null && frame.CaptureId == devStatus.CaptureId && frame.WindowId == devStatus.WindowId &&
+                            frame.WindowId == ChildGame?.WindowId ? frame : null;
+                        if (idleFrame != null) devStatus = devStatus with { Capture = idleFrame.Source, Content = idleFrame.Content };
                         RecentLog.Snapshot snapshot;
                         Task<Diagnostics.MarkResult>[] marks;
                         lock (_markBoundary)
@@ -738,7 +742,8 @@ internal sealed partial class Workbench
                         var atlas = ResolveDiagnosticAtlas(context.MapId);
                         var shots = await Task.WhenAll(marks).ConfigureAwait(false);
                         bool complete = _diagnostics.Export(file, images, context.State,
-                            _settings, atlas, devStatus, VersionText, packs, _text, chests, snapshot: snapshot, marks: shots, viewedAt: viewedAt);
+                            _settings, atlas, devStatus, VersionText, packs, _text, chests,
+                            snapshot: snapshot, marks: shots, viewedAt: viewedAt, idleFrame: idleFrame);
                         return new { path = file, complete };
                     }
                     return null;
