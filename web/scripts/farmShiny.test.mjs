@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendJobs, compile, farmPreferences, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, groundDraft, playlistForExport, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
-import { editorGroup, editorRoutes } from '../src/routes.ts'
+import { editorGroup, editorRoutes, routesFor } from '../src/routes.ts'
 import { markForm, readFormChecks, scanStart } from '../src/map/patrolTime.ts'
 import { transferRoute, editGroups, readGroups, routeSections, sortedRoutes, restoreOrder, selectRoutes, reorderRoutes } from '../src/map/routeOrder.ts'
 import { parseQueue } from '../src/queueMemory.ts'
@@ -16,6 +16,72 @@ const lines = [
   { id: 'x', name: 'preview', mapId: 'sprout-valley', mapVersion: '1', revision: 'r', source: 'local', pointCount: 3, flight: true, previewOnly: true, manualStart: false, purpose: 'farm_shiny' },
 ]
 const farm = { lines, loop: { rounds: 3, multi: true, cooldownMin: 10 } }
+
+test('spatial S upgrades keep the page rotation for direct runs and both workflow selections', () => {
+  const spatial = { ...lines[0], spatialVersion: 1 }
+  const settings = { smart: false, delay: 250, axis: ['2', 'E', 'attack'], shinyAxis: true, findAction: 'skip' }
+  const loop = { ...farm.loop, settings }
+  const catalog = [spatial, lines[2], { ...lines[3], mapId: 'felis', spatialVersion: 1 }]
+  const direct = farmJobs(catalog, loop)
+  assert.deepEqual(direct.map(j => j.farmSettings), [settings, { findAction: 'skip' }])
+  for (const selection of [{ routeIds: ['a1'] }, { lines: ['a1'], rounds: 1 }]) {
+    const step = { ...row('farm_shiny'), ...selection }
+    const { jobs } = compile(plan(step), [], '', catalog, { lines: [spatial], loop })
+    assert.deepEqual(jobs[0].farmSettings, direct[0].farmSettings)
+  }
+  assert.equal(farmJobs([spatial], { ...loop, settings: { ...settings, shinyAxis: false } })[0].farmSettings.shinyAxis, false)
+})
+
+test('same-kind workflow steps own their routes, map batches and timing independently of the page', () => {
+  const first = { ...row('farm_shiny'), routeIds: ['b1', 'a2', 'a1'], loopSource: 'custom', rounds: 3, intervalSec: 117 }
+  const second = { ...row('farm_shiny'), routeIds: ['a1'], loopSource: 'custom', rounds: 5, intervalSec: 0 }
+  const third = { ...row('farm_shiny'), routeIds: ['a2'], loopSource: 'workflow', repeats: 2, gap: 15 }
+  const mixed = { ...lines[1], purpose: 'farm_mixed' }
+  const catalog = [lines[0], mixed, lines[2]]
+  const loop = { ...farm.loop, rounds: 0, settings: { smart: true, delay: 140, findAction: 'skip' } }
+  const steps = plan(first, second, third)
+  const { jobs, workflow } = compile(steps, [], '', catalog, { lines: [], loop })
+  assert.deepEqual(jobs.map(j => [j.lines, j.rounds, j.intervalSec]), [
+    [['b1'], 3, 117], [['a2', 'a1'], 3, 117], [['a1'], 5, undefined], [['a2'], 1, undefined],
+  ])
+  assert.deepEqual(workflow.groups.flatMap(g => g.steps.map(s => [s.count, s.repeats, s.gap])), [[2,1,0], [1,1,0], [1,2,15]])
+  assert.deepEqual(jobs[1].farmSettings, loop.settings)
+  assert.deepEqual(jobs[2].farmSettings, { findAction: 'skip' })
+  assert.deepEqual(compile(steps, [], '', catalog, { lines: [mixed], loop: { ...loop, rounds: 8 } }).jobs, jobs)
+  const packed = playlistForExport(plan(first, second), [], catalog, [], loop)
+  assert.deepEqual(packed.routes.map(s => s.id), ['b1', 'a2', 'a1'])
+  assert.ok(packed.jobs.every(j => !j.farmSettings && !j.party))
+})
+
+test('workflow selection and loop can follow the farm page separately', () => {
+  const own = { ...row('farm_shiny'), routeIds: ['b1'], loopSource: 'task' }
+  const linked = { ...row('farm_shiny'), loopSource: 'custom', rounds: 2, intervalSec: 35 }
+  const { jobs } = compile(plan(own, linked, row('farm_shiny')), [], '', lines, { lines: [lines[1]], loop: farm.loop })
+  assert.deepEqual(jobs.map(j => [j.lines, j.rounds, j.intervalSec]), [[['b1'], 3, 600], [['a2'], 2, 35], [['a2'], 3, 600]])
+  assert.throws(() => compile(plan(own), [], '', lines, { lines: [], loop: { ...farm.loop, rounds: 0 } }), /wf.farmShinyUnbounded/)
+})
+
+test('adding a page selection saves one step across maps and never merges separate same-map batches', () => {
+  const data = { plans: [plan()], selected: 'plan' }
+  const batches = farmJobs([lines[2], lines[1], lines[0]], farm.loop)
+  const saved = appendJobs(data, batches)
+  assert.ok(valid(saved))
+  assert.equal(saved.plans[0].rows.length, 1)
+  assert.deepEqual(saved.plans[0].rows[0].routeIds, ['b1', 'a2', 'a1'])
+  const expected = structuredClone(batches)
+  batches[1].lines.reverse()
+  assert.deepEqual(compile(saved.plans[0], [], '', lines, { lines: [], loop: defaultFarmLoop }).jobs, expected)
+  const separate = appendJobs(data, [batches[1], batches[1]])
+  assert.equal(separate.plans[0].rows.length, 2)
+  assert.notEqual(separate.plans[0].rows[0].routeIds, separate.plans[0].rows[1].routeIds)
+})
+
+test('unavailable independent selections fail without substituting any checked lines', () => {
+  const catalog = [...lines, { ...lines[0], id: 'p', purpose: 'patrol' }]
+  for (const routeIds of [['a1', 'lost'], ['x'], ['p'], ['a1', 'a1']])
+    assert.throws(() => compile(plan({ ...row('farm_shiny'), routeIds }), [], '', catalog, farm), /wf.missingRoutes/)
+  assert.throws(() => compile(plan({ ...row('farm_shiny'), routeIds: [] }), [], '', catalog, farm), /wf.chooseRoutes/)
+})
 
 test('normal party slots survive workflow and queue, without changing S batches or line defaults', () => {
   const party = { pull: 2, entry: 0, main: 1 }
@@ -163,6 +229,15 @@ test('a legacy ground line with stations opens in the farm editor without changi
   assert.equal(editorGroup(ground.purpose, ground.farmStations), 'shiny')
   assert.deepEqual(editorRoutes([ground, patrol], 'felis', 'shiny'), [ground])
   assert.deepEqual(editorRoutes([ground, patrol], 'felis', 'patrol'), [patrol])
+  const library = [ground, patrol, lines[0], { ...lines[1], purpose: 'farm_mixed' }]
+  assert.deepEqual(routesFor(library, 'patrol'), [patrol])
+  assert.deepEqual(routesFor(library, 'farm_shiny').map(r => r.id), ['g','a1','a2'])
+  assert.deepEqual(routesFor(library, 'farm'), [ground, patrol])
+  const sourcePack = { id: 'legacy', version: '1.0.0' }
+  const fixed = fromJob({ plugin: 'patrol', routeId: ground.id, sourcePack, rounds: 1, resume: false })
+  const exported = playlistForExport(plan(fixed), [], library, [], defaultFarmLoop)
+  assert.deepEqual(exported.routes, [ground])
+  assert.deepEqual(exported.jobs[0].sourcePack, sourcePack)
   assert.equal(ground.purpose, 'patrol')
 })
 

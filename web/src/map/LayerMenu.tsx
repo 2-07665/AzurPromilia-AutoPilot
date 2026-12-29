@@ -12,7 +12,7 @@ export function LayerMenu({ prefs, open, toggle, catalog, choose, picking, sourc
 }) {
   const { page, layers, set, reset } = prefs
   function show(key: Layer) {
-    if (!available[page].includes(key)) return false
+    if (key === 'scanRings' || !available[page].includes(key)) return false
     if (picking && key !== 'image' && key !== 'player') return false
     if (source === 'patrol' && key === 'farmShiny' || source === 'farm' && (key === 'special' || key === 'manual')) return false
     return true
@@ -48,7 +48,10 @@ export function LayerMenu({ prefs, open, toggle, catalog, choose, picking, sourc
               {layers.specialSites && <i className="site-symbol special visited"/>}
               {layers.eggSites && <i className="site-symbol egg visited"/>}
               {t('kibo.visited')}
-              <i className="site-symbol special observed"/>{t('kibo.effective')}
+              <button type="button" className="scan-ring-toggle" role="switch" aria-checked={layers.scanRings}
+                title={t('kibo.effectiveHint')} onClick={() => set({ ...layers, scanRings: !layers.scanRings })}>
+                {t('kibo.effective')}
+              </button>
             </div>}
           {section === 'base' && !picking && catalog && choose && <>
             {layers.bossSites && <div className="boss-key">{(['world', 'elite', 'minor'] as const).map(tier =>

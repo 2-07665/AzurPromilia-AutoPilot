@@ -262,6 +262,7 @@ export type Snapshot = {
   farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
+  childLetterbox?: boolean
   activeLine?: string
   discoveryRevision?: number
   takenNests?: Record<string, string[]>
@@ -321,6 +322,7 @@ export type Snapshot = {
     inputErrors: number
     heldCount: number
     captureId?: number
+    content?: { x: number; y: number; width: number; height: number } | null
   }
   spatial?: SpatialFix | null
   heightObservation?: {
@@ -474,11 +476,13 @@ export type ExplorationReport = {
     attempts: number; settled: number; firstDone: number; done: number; failed: number; partial: number
     stopped: number; unavailable: number; interrupted: number; running: number
     median?: number; p90?: number; failureMs: number; timed: number; scans: number; scansPerHour?: number
+    days: { day: string; runs: number }[]
   }[]
   finds: PageResult<{ discovery: Discovery; state: string; timestamp: number; searches?: number }>
+  findDays: { day: string; specials: number; eggs: number; manual: number }[]
   scans: {
     activeMs: number; flightMeters: number; frames: number; specialSites: number; eggSites: number
-    hits: number; unmatched: number; openSearch: number; skipped: number; since?: string
+    hits: number; unmatched: number; skipped: number; since?: string
   }
 }
 type PageQuery = { page: number; size: number }

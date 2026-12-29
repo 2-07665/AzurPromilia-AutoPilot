@@ -648,7 +648,7 @@ public sealed partial class GameSession
                 _farmView?.ResetRing();
                 Defense.Begin(_watchedBoss.HasValue ? _plan.Defense : RingAction.Off, run.NowMs);
             }
-            run.Log.Add("farm.enter", $"limit={fightLimit / 1000}s defense={_plan.Defense}");
+            run.Log.Add("farm.enter", $"limit={fightLimit / 1000}s defense={_plan.Defense} output={_plan.OutputSummary}");
             _lookStep = 0;
             if (!opening) _sequence.Restart();
             if (_battleStart == 0) _battleStart = run.NowMs;

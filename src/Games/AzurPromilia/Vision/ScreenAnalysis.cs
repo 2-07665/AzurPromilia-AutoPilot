@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Farm;
 using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
@@ -25,7 +26,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private InteractionRow[] interactions = [];
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
-        bool probeRevive, bool pendingCard = false, RevivalProbe? revival = null, bool stationaryProbe = false)
+        bool probeRevive, bool pendingCard = false, RevivalProbe? revival = null, bool stationaryProbe = false,
+        bool farm = false)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         bool worldLevel = target == "ap.worldLevel";
@@ -291,6 +293,14 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         if (page is not ("ap.mail" or "ap.daily") || overlay is not null) hits.Remove("claim");
         if (overlay != "ap.reconnect") hits.Remove("reconnect");
         if (overlay is not ("ap.settlement" or "ap.blocker")) hits.Remove("dismiss");
+        // Height hints can persist after dismount (#117). Reconcile both keycap
+        // and OCR hits before the session publishes movement or checks combat.
+        if (farm && page == "ap.world" && overlay == null && mini != null && !hits.ContainsKey("mounted") &&
+            hits.TryGetValue("flying", out var hint) && OnFootControls())
+        {
+            hits.Remove("flying");
+            hits["staleFlightHint"] = hint;
+        }
         return Scene(page, layers);
     }
 
@@ -532,6 +542,12 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (best > 4.5 && Verify(x, y, size) is { } adjusted) return adjusted;
         }
         return null;
+    }
+
+    internal bool OnFootControls()
+    {
+        using var game = pixels.Crop(content);
+        return SkillIcons.OnFootControls(game);
     }
 
     internal PixelRect? FlightKeys()

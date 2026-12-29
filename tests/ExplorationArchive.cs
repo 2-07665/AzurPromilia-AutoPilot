@@ -19,8 +19,8 @@ internal static partial class Program
         var reset = GameDay.Start(day.AddDays(1));
         ArchiveAttempt Attempt(long id, string status) => new(id, reset.AddMinutes(-1), "patrol", "line", "felis",
             "line", "v1", status, 1000, 10, 10, id, 0, 1, 0, false);
-        DiscoveryMeasurement Find(long id, string kind, string? review = null) =>
-            new(new(id, reset.AddSeconds(-1), kind, new(10 * id, 5), "felis", "patrol:1", "", review, "patrol"), 0, null);
+        DiscoveryMeasurement Find(long id, string kind, string? review = null, DateTimeOffset? at = null) =>
+            new(new(id, at ?? reset.AddSeconds(-1), kind, new(10 * id, 5), "felis", "patrol:1", "", review, "patrol"), 0, null);
         var data = new ArchiveData("", [""], [
             Attempt(1, "task.failed"),
             Attempt(2, "task.done") with { Batch = 1, Retry = 1, Started = reset, Duration = 2000 },
@@ -38,12 +38,28 @@ internal static partial class Program
         Check(report.Routes.Length == 3 && route is { Settled: 4, Attempts: 7, Done: 2, FirstDone: 1,
             Partial: 2, Stopped: 1, Unavailable: 1, Median: 2000, P90: 3000 },
             "archive groups retries across reset, isolates versions and separates legacy attempts");
+        var routeDays = Report(filter with { To = day.AddDays(1) }).Routes
+            .Single(r => r.Version == "v1" && !r.Legacy).Days;
+        Check(route.Days.SequenceEqual([new(day, 6)]) && routeDays.SequenceEqual([new(day, 6), new(day.AddDays(1), 1)]) &&
+            Report(filter with { From = day.AddDays(1), To = null }).Routes.Single().Days.SequenceEqual([new(day.AddDays(1), 1)]),
+            "route chart counts each retried trip once on its starting game day and honors the date filter");
         Check(report.Total is { Attempts: 9, Specials: 2, Eggs: 1, Caught: 1, Missed: 1, Pending: 1, Manual: 1 } &&
             report.Days.Single().Day == day && report.Maps.Single().Totals == report.Total,
             "archive totals exclude false positives and suspects, separating unreviewed and manual finds");
         Check(Report(filter with { From = day.AddDays(1), To = null }).Total.Attempts == 1 &&
             Report(filter with { State = "missed" }).Finds.Items.Single().Discovery.Id == 2 &&
             Report(filter with { Map = "charlulu" }).Days.Length == 0, "archive date, review and map filters");
+        var chartData = data with
+        {
+            Finds = [.. data.Finds, .. Enumerable.Range(20, 26)
+                .Select(id => Find(id, "discovery.manual", at: reset))]
+        };
+        var chartPage = resources.Summarize(chartData,
+            filter with { To = day.AddDays(1), Page = 2, Kind = "discovery.manual" }, map => new(map, "", []));
+        Check(Report(filter with { State = "missed" }).FindDays.Single() == new ExplorationFindDay(day, 1, 0, 0) &&
+            chartPage.Finds.Total == 27 && chartPage.Finds.Items.Count == 2 && chartPage.FindDays.SequenceEqual([
+                new(day.AddDays(1), 0, 0, 26), new(day, 0, 0, 1)
+            ]), "find chart follows detail filters across the game-day boundary and counts all pages");
 
         static KiboSite Site(string id, double x, string kind = "special") => new(id, kind, "", "", x, 100, 1, false, null, []);
         var map = new KiboMap("felis", "1", [Site("a", 100), Site("b", 130), Site("c", 160), Site("egg", 110, "egg")]);
@@ -72,11 +88,11 @@ internal static partial class Program
                 new(3, day, "1", 1000, 1, 100, true, [Visit("a", 7000), Visit("c", 7000)])]
         };
         var scans = resources.Summarize(history, filter, _ => map);
-        Check(scans.Scans is { SpecialSites: 3, Hits: 1, OpenSearch: 1, FlightMeters: 6 } &&
+        Check(scans.Scans is { SpecialSites: 3, Hits: 1, FlightMeters: 6 } &&
             scans.Finds.Items.Single().Searches == 2 && scans.Routes.Single().Scans == 4,
-            "per-day sites, retry coverage, matched intervals and remaining observed misses");
+            "per-day sites, retry coverage and matched intervals");
         history.Finds.Clear();
-        Check(resources.Summarize(history, filter, _ => map).Scans is { Hits: 0, OpenSearch: 3 },
+        Check(resources.Summarize(history, filter, _ => map).Scans is { Hits: 0, SpecialSites: 3 },
             "revoking a hit restores its valid negative observation");
 
         var farm = new ArchiveData("", [""], [Attempt(1, "task.done") with { Plugin = "farm_shiny" },

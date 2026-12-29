@@ -52,7 +52,7 @@ public sealed class CombatOverlayReader : IDisposable
             var hp = PartyHealth.Read(frame);
             if (Math.Max(hp.First, Math.Max(hp.Second, hp.Third)) <= 0) return [];
         }
-        if (screen.FlightKeys() is { } flying)
+        if (screen.FlightKeys() is { } flying && !screen.OnFootControls())
         {
             Add(flying, "boxes.flight");
             ReadParty(frame, null);

@@ -1,7 +1,53 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
 
 namespace Apap.Plugins.ShinyFarm;
+
+internal enum CampView { Wait, Probe, Land, MissingMap, StillMounted }
+
+// An S station normally owns its own landing. A pending respawn can put
+// the wait ahead of that landing, including on a return from healing.
+internal sealed class RespawnView
+{
+    private readonly ConfirmTracker _mounted = new(2, 2);
+    private long? _missingAt;
+    private bool _landed;
+
+    public void Interrupt()
+    {
+        _mounted.Reset();
+        _missingAt = null;
+    }
+
+    public void Reset()
+    {
+        Interrupt();
+        _landed = false;
+    }
+
+    public CampView Observe(long captured, long due, bool minimap, bool mounted)
+    {
+        if (!minimap)
+        {
+            _mounted.Reset();
+            if (captured < due + 10000) return CampView.Wait;
+            _missingAt ??= captured;
+            return captured - _missingAt >= 6000 ? CampView.MissingMap : CampView.Wait;
+        }
+        _missingAt = null;
+        if (!mounted)
+        {
+            _mounted.Reset();
+            return CampView.Probe;
+        }
+        if (!_mounted.ConfirmCurrent(true, captured, 120)) return CampView.Wait;
+        if (_landed) return CampView.StillMounted;
+        _mounted.Reset();
+        _landed = true;
+        return CampView.Land;
+    }
+}
 
 // Owned by one selection of lines, across its rounds and retries. The key is the authored
 // centre, never the player's position or a vertex visited while searching a circuit.

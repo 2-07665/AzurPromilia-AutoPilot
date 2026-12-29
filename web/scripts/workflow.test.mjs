@@ -3,9 +3,66 @@ import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { appendJobs, compile, copy, flatten, fromJob, insert, playlistForExport, readWorkflow, row, seedAction, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
 import { parseQueue } from '../src/queueMemory.ts'
+import { listedRoutes, sortedRoutes, transferRoute } from '../src/map/routeOrder.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
+
+test('independent selections are copied and exchanged inside both branches, without sharing mutable arrays', () => {
+  const item = { ...row('farm_shiny'), routeIds: ['a', 'b'], loopSource: 'custom', rounds: 3, intervalSec: 120 }
+  const patrol = { ...row('patrol'), routeIds: ['c'], rounds: 2, resume: true }
+  const branch = { ...row('condition'), body: [item], alternate: [patrol] }
+  const duplicate = copy(branch)
+  duplicate.body[0].routeIds.pop()
+  duplicate.alternate[0].routeIds.push('d')
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(branch, duplicate), '')), []).plan
+  const [first, second] = saved.rows
+  assert.deepEqual(first.body[0].routeIds, ['a', 'b'])
+  assert.deepEqual(first.alternate[0].routeIds, ['c'])
+  assert.deepEqual(second.body[0].routeIds, ['a'])
+  assert.deepEqual(second.alternate[0].routeIds, ['c', 'd'])
+  assert.equal(second.body[0].intervalSec, 120)
+  assert.equal(second.body[0].loopSource, 'custom')
+  assert.notEqual(first.body[0].id, second.body[0].id)
+})
+
+test('independent route fields reject ambiguous sources, malformed ids and invalid custom loops on import', () => {
+  const item = { ...row('farm_shiny'), routeIds: ['a'], loopSource: 'custom', rounds: 1, intervalSec: 86400 }
+  assert.ok(check(item))
+  for (const routeIds of [[], ['a','a'], [' '], [1], 'a', Array.from({length:257}, (_, i) => String(i))])
+    assert.ok(!check({ ...item, routeIds }))
+  const file = workflowFile(plan(item), '')
+  for (const change of [{ route: 'b' }, { map: 'felis' }, { lines: ['x'] }, { kind: 'mail' }, { kind: 'patrol' },
+    { rounds: 0 }, { intervalSec: -1 }, { intervalSec: 86401 }, { loopSource: 'task' }, { sourcePack: { id: 'a' } }])
+    assert.throws(() => readWorkflow(JSON.stringify({ ...file, plan: plan({ ...item, ...change }) }), []), /wf.badFile/)
+})
+
+test('multi-route patrol stays one step alongside legacy single and linked patrols', () => {
+  const routes = [{ id: 'a', mapId: 'felis' }, { id: 'b', mapId: 'sprout-valley' }, { id: 'f', purpose: 'farm_shiny' }]
+  const fixed = { ...row('patrol'), routeIds: ['b', 'a'], rounds: 2, resume: true, confirm: true }
+  const page = [{ plugin: 'patrol', routeId: 'a', rounds: 7, resume: false, category: 'daily' }]
+  const { jobs, workflow } = compile(plan(fixed, { ...row('patrol'), route: 'b' }, row('patrol')), page, '', routes)
+  assert.deepEqual(jobs.map(j => [j.routeId, j.rounds, j.resume]), [['b',2,true], ['a',2,true], ['b',1,false], ['a',7,false]])
+  assert.deepEqual(workflow.groups.map(g => [g.steps[0].count, g.steps[0].confirm]), [[2,true], [1,false], [1,false]])
+  assert.throws(() => compile(plan({ ...fixed, routeIds: ['f'] }), page, '', routes), /wf.missingRoutes/)
+})
+
+test('local regrouping does not change the IDs, content or order of a fixed workshop playlist', () => {
+  const catalog = ['p','q','a','b'].map((id, i) => ({ id, name: id, mapId: 'felis', source: i ? 'workshop' : 'builtin',
+    purpose: i < 2 ? 'patrol' : 'farm_shiny', previewOnly: false }))
+  const saved = plan({ ...row('patrol'), routeIds: ['p','q'], rounds: 1 },
+    { ...row('farm_shiny'), routeIds: ['b','a'], loopSource: 'custom', rounds: 2 })
+  const before = structuredClone(playlistForExport(saved, [], catalog, [], { rounds: 1 }))
+  const groups = [{ mapId: 'felis', name: 'Custom', ids: ['q'] }]
+  const changed = transferRoute(catalog.slice(0, 2), ['p','q'], groups, 'felis', 'p', 'Custom')
+  const reordered = sortedRoutes(catalog, changed.order)
+  assert.deepEqual(changed.checked, ['q','p'])
+  assert.deepEqual(listedRoutes(reordered, ['p','b']).routes.map(r => r.id), ['q','a'])
+  const after = playlistForExport(saved, [], reordered, [], { rounds: 1 })
+  assert.deepEqual(after.routes.map(r => r.id), ['p','q','b','a'])
+  assert.deepEqual(after, before)
+  assert.throws(() => playlistForExport(saved, [], reordered.slice(1), [], { rounds: 1 }), /wf.missingRoutes/)
+})
 
 function hub(...modules) {
   const item = row('home')

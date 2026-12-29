@@ -184,7 +184,8 @@ function Header({ appearance }: { appearance: AppearanceProps }) {
   useEffect(() => {
     if (uidFailure) notify(t('settings.uidOverlayFailed'))
   }, [uidFailure])
-  const warning = uidFailure ? t('settings.uidOverlayFailed') : display.warning && t(display.warning)
+  const warningKey = uidFailure ? 'settings.uidOverlayFailed' : data?.childLetterbox ? 'display.letterbox' : display.warning
+  const warning = warningKey && t(warningKey)
   if (cloudMode && !cloud.ready) status = cloud.labelKey
   else if (cloudMode && starting) status = 'cloud.wait.scene'
   const indicator = ['vision.recognized', 'session.connected'].includes(status) ? 'good'

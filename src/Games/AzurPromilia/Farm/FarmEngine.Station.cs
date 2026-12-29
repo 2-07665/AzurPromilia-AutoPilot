@@ -52,7 +52,7 @@ public sealed partial class FarmEngine
         _script.Clear();
         _keys.Forget();
         run.Release();
-        ResetLandingCheck();
+        _settle.Reset();
         _walkingEntry = fight && !run.Live.Mounted && !run.Live.Flying;
         if (run.Live.Flying)
         {

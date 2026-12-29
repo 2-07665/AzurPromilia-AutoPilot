@@ -17,11 +17,13 @@ test('missing, minimized and invalid dimensions remain pending without an alert'
   }
 })
 
-test('allow one pixel of height rounding while keeping the minimum size strict in all modes', () => {
+test('allow up to two pixels of height rounding while keeping the minimum size strict in all modes', () => {
   for (const [child, cloud] of [[true, false], [false, true], [false, false]]) {
     for (const [width, height, expected] of [[1280, 720, ''], [1920, 1080, ''], [2560, 1440, ''],
       [2021, 1137, ''], [1366, 768, ''], [1281, 720, ''], [1920, 1079, ''], [1920, 1081, ''],
-      [1920, 1078, 'display.ratio'], [1920, 1082, 'display.ratio'], [1920, 1200, 'display.ratio'],
+      [1920, 1078, ''], [1920, 1082, ''], [1920, 1077, 'display.ratio'], [1920, 1083, 'display.ratio'],
+      [1366, 770, ''], [1366, 766, 'display.ratio'], [1920, 1200, 'display.ratio'],
+      [1278, 720, 'display.small'], [1280, 718, 'display.small'], [1280, 717, 'display.both'],
       [1279, 720, 'display.small'], [1280, 719, 'display.small'], [1024, 576, 'display.small'],
       [1024, 768, 'display.both']]) {
       const display = gameDisplay(child, cloud, { width, height })

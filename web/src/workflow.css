@@ -40,13 +40,57 @@
 .wf-body>button { width: 100%; border: 1px dashed var(--line); color: var(--green-text); margin-block: 5px; }
 
 .wf-current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.wf-row fieldset, .wf-recipes { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; }
-.wf-row fieldset { border: 0; padding: 10px 18px 15px; margin: 0; min-width: 0; font-size: 13px; }
+.wf :is(.wf-row,.wf-task-dialog) fieldset, .wf-recipes { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; }
+.wf :is(.wf-row,.wf-task-dialog) fieldset { border: 0; padding: 0; margin: 0; min-width: 0; font-size: 13px; }
+.wf .wf-row fieldset { padding: 10px 18px 15px; }
 .wf-actions { margin-left: auto; flex-wrap: wrap; }
 .wf-row fieldset button, .wf-notice button { color: var(--green-text); }
-.wf-row fieldset select { width: auto; max-width: 230px; }
-.wf-row fieldset input[type=number] { width: 83px; }
-.wf-row fieldset :is(select,input) { min-height: 0; }
+.wf fieldset select { width: auto; max-width: 230px; }
+.wf fieldset input[type=number] { width: 83px; }
+.wf fieldset :is(select,input) { min-height: 0; }
+.wf .wf-configure { color: var(--green-text); background: var(--tint); font-weight: 600; }
+.wf-linked-lines { max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; }
+.wf .wf-task-dialog { width: min(704px,100%); display: flex; flex-direction: column; overflow: hidden; }
+.wf-task-dialog :is(header,footer) { flex: none; }
+.wf-task-dialog .dialog-body { min-height: 0; overflow: auto; outline: none; }
+.wf-task-dialog footer small { margin-right: auto; color: var(--sub); }
+.wf-task-dialog fieldset label { flex-wrap: wrap; }
+.wf-task-dialog fieldset :is(input[type=number],select) { height: 34px; padding-block: 4px; }
+.wf-routes { flex-basis: 100%; display: grid; min-width: 0; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.wf-route-bar, .wf-source { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-route-bar strong { color: var(--green-text); font-weight: 600; }
+.wf-source { background: var(--muted); border-radius: 10px; padding: 3px; gap: 2px; }
+.wf-source button { padding: 6px 13px; border-radius: 8px; color: var(--sub); }
+.wf-source button[aria-pressed=true] { color: var(--green-text); background: var(--panel); box-shadow: 0 1px 3px #17253414; font-weight: 600; }
+.wf-route-query { flex: 1 1 165px; min-width: 0; position: relative; color: var(--sub); }
+.wf-route-query svg { position: absolute; left: 10px; pointer-events: none; }
+.wf .wf-route-query input { padding: 5px 10px 5px 32px; height: 34px; width: 100%; }
+.wf-route-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,262px),1fr)); gap: 3px;
+  align-content: start; padding: 5px; border: 1px solid var(--line); border-radius: 11px; max-height: clamp(130px, 30vh, 278px);
+  overflow: auto; overscroll-behavior: contain; }
+.wf .wf-route-list label { flex-wrap: nowrap; min-width: 0; padding: 8px; border-radius: 7px; cursor: pointer; }
+.wf-route-list label:hover { background: var(--hover); }
+.wf-route-list label:has(:checked) { background: var(--tint); }
+.wf-route-list label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.wf-route-list .route-group { grid-column: 1/-1; min-width: 0; padding: 0 8px; gap: 7px;
+  background: var(--muted); border-radius: 7px; color: var(--ink); }
+.wf .wf-route-list .route-group button { padding: 6px 0; font-weight: 600; }
+.wf-route-list>small { grid-column: 1/-1; padding: 18px; text-align: center; }
+.wf-route-tools button { padding: 2px; color: var(--green-text); }
+.wf-route-tools button:enabled:hover { text-decoration: underline; }
+.wf-route-lost { color: var(--red); display: flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
+.wf-task-dialog .wf-hint { line-height: 1.55; }
+.wf-task-dialog .wf-schedule { width: 100%; }
+.wf-task-dialog .wf-schedule summary { color: var(--green-text); cursor: pointer; }
+.wf .wf-task-dialog .wf-schedule label { display: inline-flex; margin: 9px 18px 0 0; }
+@container (height < 630px) {
+  .wf .wf-task-dialog :is(header,footer) { padding-block: 9px; }
+  .wf .wf-task-dialog fieldset { row-gap: 8px; }
+  .wf .wf-task-dialog .dialog-body { padding-bottom: 10px; }
+  .wf-routes { gap: 7px; padding-bottom: 8px; }
+  .wf-route-list { max-height: clamp(104px, 28cqh, 155px); }
+  .wf .wf-route-list label { padding: 6px; }
+}
 .smelt-plans { width: 100%; min-width: 0; display: grid; gap: 8px; }
 .smelt-plans summary { cursor: pointer; color: var(--green-text); }
 .smelt-order { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }

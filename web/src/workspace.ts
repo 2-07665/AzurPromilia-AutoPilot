@@ -322,10 +322,12 @@ export function useWorkspaceState() {
   }
   function enqueue(jobs: Job[]) {
     if (!jobs.length) return false
-    const next = appendJobs(latestLibrary.current.data, jobs)
+    const current = latestLibrary.current.data
+    const next = appendJobs(current, jobs)
+    const size = (data: Library) => data.plans.find(plan => plan.id === data.selected)?.rows.length ?? 0
     const issue = storePlans(next)
     if (issue) { report(new Error('wf.memoryOnly')); return false }
-    notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: jobs.length }))
+    notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: size(next) - size(current) }))
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {

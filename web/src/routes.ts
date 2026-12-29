@@ -9,7 +9,8 @@ export function routesFor(routes: Summary[] | undefined, purpose: Purpose | 'far
   const expected = purpose === 'farm' ? 'patrol' : purpose
   return (routes ?? []).filter(row => {
     if (mapId && row.mapId !== mapId) return false
-    if (purpose === 'farm_shiny' && row.farmStations) return true
+    // Legacy ground stations keep their original file format, but have only one list owner.
+    if (row.farmStations && (purpose === 'farm_shiny' || purpose === 'patrol')) return purpose === 'farm_shiny'
     if (purpose === 'farm_shiny' && row.purpose === 'farm_mixed') return row.previewOnly === false || !!row.previewReason
     return (row.purpose ?? 'patrol') === expected && (purpose !== 'farm' || !row.flight && !row.spatialVersion)
   })
@@ -20,7 +21,7 @@ export function editorGroup(purpose?: RoutePurpose, farmStations = false): 'shin
 }
 
 export function editorRoutes(routes: Summary[] | undefined, map: string | undefined, group: 'shiny' | 'patrol') {
-  if (group === 'patrol') return routesFor(routes, 'patrol', map).filter(line => !line.farmStations)
+  if (group === 'patrol') return routesFor(routes, 'patrol', map)
   return [...routesFor(routes, 'farm_mixed', map),
     ...routesFor(routes, 'farm_shiny', map).filter(line => line.purpose !== 'farm_mixed')]
 }

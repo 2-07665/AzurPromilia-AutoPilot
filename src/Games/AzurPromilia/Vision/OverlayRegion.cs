@@ -4,6 +4,10 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public static class OverlayRegion
 {
+    // Both receipt recognizers close below the instruction, clear of the reward icons.
+    internal static Pixel ReceiptBlank(PixelRect content) =>
+        new(content.Center.X, content.Y + (int)(content.Height * .83));
+
     public static PixelRect UidBounds(PixelRect content)
     {
         // Cover both width-scaled and height-scaled HUDs on ultrawide clients.

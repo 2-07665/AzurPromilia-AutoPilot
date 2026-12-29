@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text.Json;
+using Apap.Core;
 
 namespace Apap.Windows;
 
@@ -30,6 +31,19 @@ internal sealed class ChildWindowFit
 
     private int _stable, _attempts;
     private int _splashGrace = 5;
+    private (int Width, int Height, int DesktopWidth, int DesktopHeight) _size;
+    private long _sizeSince;
+
+    internal bool SizeStable(int width, int height, int desktopWidth, int desktopHeight, long nowMs)
+    {
+        var size = (width, height, desktopWidth, desktopHeight);
+        if (size != _size)
+        {
+            _size = size;
+            _sizeSince = nowMs;
+        }
+        return nowMs - _sizeSince >= 2000;
+    }
 
     internal bool CanMeasure(int width, int height)
     {
@@ -57,6 +71,66 @@ internal sealed class ChildWindowFit
         if (++_attempts <= 10) return WindowFit.Adjust;
         _attempts = 0;
         return WindowFit.Exhausted;
+    }
+}
+
+internal enum ChildPictureChange { None, Letterboxed, Recovered, StillLetterboxed }
+
+internal sealed class ChildPictureFit
+{
+    private const long ConfirmationMs = 2000;
+    private long? _barsSince, _lastPictureAt, _refreshAt;
+    private bool _awaitingResult;
+    internal bool Letterboxed { get; private set; }
+    internal bool CanRefresh(long capturedMs, long nowMs) => Letterboxed && !_refreshAt.HasValue &&
+        _barsSince is long since && capturedMs - since >= ConfirmationMs && nowMs - capturedMs <= ConfirmationMs;
+
+    internal void Refreshing(long nowMs)
+    {
+        _refreshAt = nowMs;
+        _awaitingResult = true;
+        NoPicture();
+    }
+
+    internal void NoPicture() => _barsSince = null;
+
+    internal ChildPictureChange Observe(int width, int height, PixelRect content, long capturedMs, long nowMs)
+    {
+        if (nowMs - capturedMs > ConfirmationMs)
+        {
+            NoPicture();
+            return ChildPictureChange.None;
+        }
+        if (_lastPictureAt is long previous)
+        {
+            if (capturedMs <= previous) return ChildPictureChange.None;
+            if (capturedMs - previous > ConfirmationMs) NoPicture();
+        }
+        _lastPictureAt = capturedMs;
+        if (_refreshAt is long refresh && capturedMs - refresh < ConfirmationMs) return ChildPictureChange.None;
+        // The reported fault has wide side bars and a nearly full-height picture.
+        // Top/bottom bars alone are common in cutscenes.
+        bool pillars = content.X >= width / 8 && width - content.Right >= width / 8 &&
+            height - content.Height <= height / 20;
+        if (!pillars)
+        {
+            NoPicture();
+            // A transition or a letterboxed cinematic does not confirm recovery.
+            if (!Letterboxed || width - content.Width > width / 20 || height - content.Height > height / 20)
+                return ChildPictureChange.None;
+            Letterboxed = _awaitingResult = false;
+            return ChildPictureChange.Recovered;
+        }
+        _barsSince ??= capturedMs;
+        if (capturedMs - _barsSince.Value < ConfirmationMs) return ChildPictureChange.None;
+        if (_awaitingResult)
+        {
+            _awaitingResult = false;
+            return ChildPictureChange.StillLetterboxed;
+        }
+        if (Letterboxed) return ChildPictureChange.None;
+        Letterboxed = true;
+        return ChildPictureChange.Letterboxed;
     }
 }
 

@@ -3,7 +3,7 @@ import { TerrainMap } from './TerrainMap'
 import History from '../History'
 import { FarmPanel } from './FarmPanel'
 import { useEffect, useState } from 'react'
-import { useActiveLine, useRunningMap, useRunningRoute } from '../bridge'
+import { useActiveLine, useRunningMap, useRunningPlugin, useRunningRoute } from '../bridge'
 import type { Atlas, Route, Summary, Point } from '../model'
 import { PatrolPanel } from './PatrolPanel'
 import { report, ViewBoundary } from '../ui'
@@ -21,7 +21,8 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   const records = useFoundEvents(visible && shiny)
   const line = useActiveLine()
   const runningRoute = useRunningRoute()
-  const running = shiny && line ? line : runningRoute
+  const plugin = useRunningPlugin()
+  const running = plugin === (page === 'map' ? 'patrol' : page) ? line || runningRoute : ''
   const liveMap = useRunningMap()
   const [view, setView] = useState<{ row: Summary; route: Route }>()
   const [station, locateStation] = useState<Point>()
@@ -41,19 +42,20 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   // 隐藏工作区或等待记录列表时，不抢先换回当前任务的底图。
   const atlas = !visible || (reviewing && !focus && !review.map) ? retained ?? target : target
   useEffect(() => { if (visible && atlas) retain(atlas) }, [visible, atlas])
-  const candidates = shiny || (!running && (page === 'farm' || page === 'map'))
-    ? routesFor(home?.routes, shiny ? 'farm_shiny' : page === 'farm' ? 'farm' : 'patrol', atlas?.id) : home?.routes
   const batch = shiny ? farmShiny : patrol
+  const candidates = shiny || page === 'map' ? batch.routes
+    : page === 'farm' ? routesFor(home?.routes, 'farm', atlas?.id) : home?.routes
+  const live = running && (shiny || page === 'map' ? batch.catalog : candidates)?.find(row => row.id === running && row.mapId === atlas?.id)
   const fallback = batch.checked.find(row => row.mapId === atlas?.id && !batch.hidden.includes(row.id))
   const selectedHere = !batch.hidden.includes(selected) && candidates?.some(row => row.id === selected && row.mapId === atlas?.id) &&
     (shiny || page !== 'map' || patrol.previewId === selected || patrol.checked.some(row => row.id === selected))
-  const routeId = reviewing ? '' : running || (selectedHere || page !== 'map' && !shiny ? selected : fallback?.id ?? '')
-  const summary = candidates?.find(row => row.id === routeId && row.mapId === atlas?.id)
+  const routeId = reviewing ? '' : live ? live.id : (selectedHere || page !== 'map' && !shiny ? selected : fallback?.id ?? '')
+  const summary = live || candidates?.find(row => row.id === routeId && row.mapId === atlas?.id)
   const route = editing ? ed.route : summary && view?.row === summary ? view.route : undefined
   const preview = usePlan(shiny || editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision,
     editing ? undefined : summary, editing ? ed.zoneBase : undefined)
   const hidden = page === 'map' && (patrol.hidden.includes(routeId) ||
-    (!running && patrol.previewId !== routeId && !patrol.checked.some(row => row.id === routeId)))
+    (!live && patrol.previewId !== routeId && !patrol.checked.some(row => row.id === routeId)))
 
   useEffect(() => {
     if (!summary || editing || !visible) return

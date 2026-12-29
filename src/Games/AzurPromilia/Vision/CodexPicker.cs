@@ -1,3 +1,4 @@
+using System.Buffers;
 using Apap.Core;
 using OpenCvSharp;
 
@@ -44,6 +45,89 @@ public static class CodexPicker
             Cv2.Resize(crop, small, new Size(cols, rows), 0, 0, InterpolationFlags.Area);
             using var gray = small.Gray();
             gray.AsSpan<byte>().CopyTo(stamp.AsSpan(offset));
+        }
+    }
+
+    // The scroll stops expose four nameplate rows at the top, five at the bottom.
+    // All measurements below use a 1600 x 900 client, without the window border.
+    private static readonly int[] TopRows = [295, 416, 537, 659];
+    private static readonly int[] BottomRows = [221, 342, 463, 584, 705];
+    private const int FirstColumn = 124, ColumnPitch = 121;
+
+    private static PixelRect HouseArea(Frame frame, int x, int y, int w, int h) =>
+        new((int)Math.Round(x * frame.Width / 1600d), (int)Math.Round(y * frame.Height / 900d),
+            Math.Max(1, (int)Math.Round(w * frame.Width / 1600d)), Math.Max(1, (int)Math.Round(h * frame.Height / 900d)));
+
+    private static (int[] Rows, int[] Masks, bool More) HouseGrid(Frame frame, Mat image)
+    {
+        using var ink = new Mat();
+        bool HasInk(int x, int y, int w, int h, int cutoff, double fraction)
+        {
+            using var cell = image.Crop(HouseArea(frame, x, y, w, h));
+            using var gray = cell.Gray();
+            Cv2.Threshold(gray, ink, cutoff, 255, ThresholdTypes.BinaryInv);
+            return Cv2.CountNonZero(ink) >= ink.Total() * fraction;
+        }
+
+        // Nameplates remain dark even for white creatures. Empty slots have only a white outline.
+        int[] Occupied(int[] rows, out int count)
+        {
+            int[] masks = new int[rows.Length];
+            count = 0;
+            for (int row = 0; row < rows.Length; row++)
+            for (int col = 0; col < 5; col++)
+            {
+                if (!HasInk(FirstColumn + col * ColumnPitch - 23, rows[row] - 7, 46, 14, 149, .44)) continue;
+                masks[row] |= 1 << col;
+                count++;
+            }
+            return masks;
+        }
+
+        var top = Occupied(TopRows, out int upper);
+        var bottom = Occupied(BottomRows, out int lower);
+        if (lower > upper) return (BottomRows, bottom, false);
+
+        // Check each exposed piece of the next row against the pale floor, including after gaps.
+        for (int col = 0; col < 5; col++)
+            if (HasInk(FirstColumn + col * ColumnPitch - 47, 698, 94, 42, 192, .01)) return (TopRows, top, true);
+        return (TopRows, top, false);
+    }
+
+    public static async Task<(List<(Pixel At, string Text)> Labels, bool Empty, bool More)> HouseLabels(
+        Frame frame, ReadText read, string locale, CancellationToken cancel)
+    {
+        using var image = frame.View();
+        var (rows, masks, more) = HouseGrid(frame, image);
+        var labels = new List<(Pixel, string)>();
+        for (int row = 0; row < rows.Length; row++)
+        {
+            // Split between columns 2 and 3. Even enlarged, each strip fits the OCR detector.
+            if ((masks[row] & 0b00011) != 0) await ReadStrip(row, 0, 64, 305).ConfigureAwait(false);
+            if ((masks[row] & 0b11100) != 0) await ReadStrip(row, 2, 305, 668).ConfigureAwait(false);
+        }
+        return (labels, masks.All(m => m == 0), more);
+
+        async Task ReadStrip(int row, int first, int left, int right)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var band = HouseArea(frame, left, rows[row] - 15, right - left, 30);
+            int w = (right - left) * 2, h = 60;
+            using var enlarged = new Frame(frame.WindowId, frame.Sequence, frame.CapturedMs, w, h, w * 4,
+                ArrayPool<byte>.Shared.Rent(w * h * 4), new(0, 0, w, h), frame.Source);
+            using (var crop = image.Crop(band))
+            using (var dest = enlarged.View())
+                Cv2.Resize(crop, dest, new Size(w, h), interpolation: InterpolationFlags.Cubic);
+            var hits = await read(enlarged, enlarged.Content, locale, cancel).ConfigureAwait(false);
+            foreach (var hit in hits.OrderBy(h => h.Bounds.X))
+            {
+                int col = first + hit.Bounds.Center.X / (ColumnPitch * 2);
+                if ((masks[row] & (1 << col)) == 0) continue;
+                // The topmost card after scrolling is clipped; keep its click inside the list.
+                var at = new Pixel((int)Math.Round((FirstColumn + col * ColumnPitch) * frame.Width / 1600d),
+                    (int)Math.Round(Math.Max(216, rows[row] - 34) * frame.Height / 900d));
+                labels.Add((at, hit.Text));
+            }
         }
     }
 

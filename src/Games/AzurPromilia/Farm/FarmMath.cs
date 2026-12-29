@@ -311,7 +311,8 @@ internal sealed class LockSearch
         }
         if (SawStar)
         {
-            if (target && now <= _deadline) return LockAction.Engage;
+            // A late capture can cross the timeout with both pieces of evidence still visible.
+            if (target && (star || now <= _deadline)) return LockAction.Engage;
             if (now < _deadline) return LockAction.Wait;
             if (_opening) return star ? LockAction.UnlockThenScan : LockAction.Scan;
             return star ? LockAction.Unlock : LockAction.Leave;
@@ -381,6 +382,9 @@ internal static class FarmGuard
     public static bool ShinyStep(Target? target, bool combo) =>
         target is { FixedBar: false, RequiresLock: false } bar && (combo || bar.CenterY < 400 && bar.TotalWidth < CloseWidth);
 
+    internal static bool FinishLockCheck(long elapsed, int hpFrames, Target? matched) =>
+        elapsed is >= 5000 and < 5500 && hpFrames is 1 or 2 && matched is { FixedBar: false };
+
     // Native S and mixed S make the same decision at one search position.
     // The caller counts this attempt before asking whether another is useful.
     public static FollowUp AfterFight(FightExit exit, int clears, int misses) => exit switch
@@ -434,6 +438,11 @@ internal static class FarmGuard
     public static int PullStepMs(int shots, bool moved, bool edge, bool high, bool circling) =>
         moved || edge || high || circling || shots is < 1 or >= 4 ? 0 : shots == 2 ? 480 : 440;
 
+    // Wait for the final projectile while the lock survives. Never fire an extra
+    // shot or extend the pull deadline, especially near the station boundary.
+    internal static bool LastShotPending(bool locked, long captured, long observeAfter, long now, long deadline) =>
+        now < deadline && captured - observeAfter < (locked ? 350 : 0);
+
     // A distant bar can already be visible at lock-on. Give the opening shot
     // its observation window. A new bar during the next step ends the pull.
     public static bool PullComplete(int? width, bool ranged, int shots, long captured, long observeAfter,
@@ -450,6 +459,9 @@ internal static class FarmGuard
 
     public static bool LaunchFix(long now, long captured, long started) =>
         captured >= started && now - captured is >= 0 and <= 500;
+
+    internal static bool RetryLaunch(int attempt, long now, long captured, long launch, bool onFoot) =>
+        attempt == 1 && onFoot && now - launch < 4700 && LaunchFix(now, captured, launch + 3500);
 
     // A lingering combo is evidence of combat, not proof the target is still in view.
     public static TargetState Target(bool bar, bool fighting, int misses, long absentMs)

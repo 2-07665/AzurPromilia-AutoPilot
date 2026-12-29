@@ -7,7 +7,6 @@ public sealed class CodexHouses
 {
     public const int Limit = 20;
     internal const int RowBytes = 640;
-    public static bool Empty(byte[] stamp) => !stamp.AsSpan(RowBytes).ContainsAnyInRange((byte)0, (byte)95);
     public enum Search { Read, Scroll, Skip }
 
     private readonly Dictionary<int, string> _titles = [];

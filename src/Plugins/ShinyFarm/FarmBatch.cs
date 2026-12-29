@@ -29,11 +29,14 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     private readonly IReadOnlySet<string> _held = journal.OpenLines(Id);
     private bool Held(Route line) => line.FindAction != "off" && _held.Contains(line.Id);
     private long? _finishedFrame;
-    public bool RouteBoundary => _line == null && _healing == null && _restarts == 0 && _index >= 0;
+    private bool Restarting => _restarts > 0 || _flightRetries > 0;
+    public bool RouteBoundary => _line == null && !Restarting && _index >= 0;
     private readonly string[] _versions = lines.Select(line => line.ContentKey()).ToArray();
     private FarmLine? _line;
     private (WorldPoint Pin, int Slots)? _healing;
     private int _index = -1, _goals, _finished, _restarts;
+    private int _flightRetries, _skipStations, _furthest;
+    private string? _partialReason;
     private bool _gaveUp, _worked, _departed;
 
     public string Label => LineLabel(lines);
@@ -52,7 +55,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         var line = _line;
         if (line == null)
         {
-            int next = _restarts > 0 || _healing != null ? _index : _index + 1;
+            int next = Restarting ? _index : _index + 1;
             while (next < lines.Count && Held(lines[next]))
             {
                 run.Stage("farmShiny.avoided", LineDetail(next));
@@ -64,39 +67,63 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                 return StepResult.Continue;
             _index = next;
             // Each line counts its goals from where the lines before it stopped.
-            if (_restarts == 0 && _healing == null) _goals += _finished;
+            if (!Restarting) _goals += _finished;
             run.Update(new(GoalIndex: _goals, CompletedActions: run.Live.CompletedActions, ActiveLine: lines[next].Id));
             run.Stage("farmShiny.lineStart", $"map={MapId} offset={_goals} {LineDetail(next)}");
             var game = session();
             bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !Held(l));
-            try { line = _line = new FarmLine(lines[next], _versions[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last); }
+            try { line = _line = new FarmLine(lines[next], _versions[next], game, journal, shots, atlas, station, cooldowns, onCleared, _goals, _healing, last, _skipStations); }
             catch { game.Dispose(); throw; }
             _healing = null;
         }
         var result = await line.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         _departed |= line.Departed;
-        if (line.RetryFromStart)
+        if (line.RetryFromStart || line.FlightFailed)
         {
-            if (++_restarts <= 3)
+            cancel.ThrowIfCancellationRequested();
+            bool retry = line.FlightFailed
+                ? lines[_index].Points[0].Teleport.HasValue && _flightRetries < 2
+                : _restarts < 3;
+            if (retry)
             {
-                _healing = line.HealingRetry;
-                run.Stage(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");
+                if (line.FlightFailed)
+                {
+                    _flightRetries++;
+                    _partialReason ??= line.PartialReason;
+                    _skipStations = Math.Max(_skipStations, line.SkipStations);
+                    _furthest = Math.Max(_furthest, line.Reached);
+                    run.Stage("farmShiny.retryFlight", $"retry={_flightRetries}/2 reason={run.FailureReason} " +
+                        $"reached={_furthest} skipStations={_skipStations} {LineDetail(_index)}");
+                }
+                else
+                {
+                    _restarts++;
+                    _healing = line.HealingRetry;
+                    run.Stage(_healing == null ? "farm.retryStart" : "farm.retryHeal", $"retry={_restarts} {LineDetail(_index)}");
+                }
                 _finishedFrame = frame?.Sequence;
                 line.Finish("retry");
                 line.Dispose();
                 _line = null;
                 return StepResult.Continue;
             }
-            result = run.Unavailable("farm.deathLimit");
+            if (!line.FlightFailed) result = run.Unavailable("farm.deathLimit");
             run.Warn("farmShiny.lineFailed");
         }
         if (result is StepResult.Continue or StepResult.Review) return result;
+        if (_partialReason != null && result == StepResult.Done && !line.FindSaved)
+        {
+            run.Fail(_partialReason);
+            result = StepResult.Partial;
+        }
+        _partialReason = null;
         if (result is not (StepResult.Done or StepResult.Partial))
             run.Stage("farmShiny.lineFailed", $"result={result} reached={line.Reached}/{line.Count} {LineDetail(_index)}");
-        _restarts = 0;
+        _restarts = _flightRetries = _skipStations = 0;
         _finishedFrame = frame?.Sequence;
         // A line that gave up counts the goals it dealt with, not the ones it never flew to.
-        _finished = result == StepResult.Done && !line.FindSaved ? line.Count : line.Reached;
+        _finished = result == StepResult.Done && !line.FindSaved ? line.Count : Math.Max(_furthest, line.Reached);
+        _furthest = 0;
         if (run.Live.GoalIndex != _goals + _finished)
             run.Update(run.Live with { GoalIndex = _goals + _finished });
         // A line that had goals ran. The first of them starts the interval before the next round.

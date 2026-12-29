@@ -6,9 +6,9 @@ import { useWorkspace } from './workspace'
 import './farm.css'
 
 export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; patch: (v: Partial<Row>) => void }) {
-  const { patrol } = useWorkspace()
+  const { home } = useWorkspace()
   const ownBattle = !direct && !r.sharedFarm
-  const available = routesFor(patrol.routes, 'farm').filter(s => !s.previewOnly)
+  const available = routesFor(home?.routes, 'farm').filter(s => !s.previewOnly)
   const routes = r.farmRoutes ?? (r.route ? [r.route] : [])
   const replace = (ids: string[]) => patch({ farmRoutes: ids, route: ids[0] ?? '' })
   function field(key: 'soft' | 'dwell' | 'delay', initial: number, min: number, max: number) {

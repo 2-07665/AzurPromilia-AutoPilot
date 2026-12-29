@@ -318,6 +318,19 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
         bool busy = fps is > 0 and < 12 || Environment.TickCount64 - frame.CapturedMs > 350;
         if (Environment.TickCount64 - _lastPreview < (busy ? 1800 : 600)) return null;
         _lastPreview = Environment.TickCount64;
+        var jpeg = Thumbnail(frame);
+        lock (_gate)
+        {
+            if (_previewStart != startId) return null;
+            _lastPreviewFrame = (frame.CaptureId, frame.Sequence);
+            if (_thumbs.Count == MaxPreviewThumbs) _thumbs.Dequeue();
+            _thumbs.Enqueue((frame.CaptureId, frame.Sequence, jpeg));
+        }
+        return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
+    }
+
+    private static byte[] Thumbnail(Frame frame)
+    {
         using var raw = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
         using var small = new Mat();
         int width = Math.Min(frame.Width, 480);
@@ -328,15 +341,7 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
         UidMask.Paint(bgr, new(content.X * width / frame.Width, content.Y * bgr.Height / frame.Height,
             (int)Math.Ceiling(content.Width * (double)width / frame.Width),
             (int)Math.Ceiling(content.Height * (double)bgr.Height / frame.Height)));
-        var jpeg = bgr.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, 80)]);
-        lock (_gate)
-        {
-            if (_previewStart != startId) return null;
-            _lastPreviewFrame = (frame.CaptureId, frame.Sequence);
-            if (_thumbs.Count == MaxPreviewThumbs) _thumbs.Dequeue();
-            _thumbs.Enqueue((frame.CaptureId, frame.Sequence, jpeg));
-        }
-        return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
+        return bgr.ToBytes(".jpg", [new ImageEncodingParam(ImwriteFlags.JpegQuality, 80)]);
     }
 
     public bool WritePackage(string path, RecentLog.Snapshot snapshot, Action<ZipArchive>? attachments = null)
@@ -402,7 +407,7 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
     public bool Export(string path, int images, RunView task, Settings settings, AtlasInfo atlas,
         DeviceStatus device, string version, object packs, Func<string, string> text, object? dailyChests = null,
         DateTimeOffset? markedAt = null, IncidentSnapshot? markedFrame = null, RecentLog.Snapshot? snapshot = null,
-        string? imageReason = null, MarkResult[]? marks = null, DateTimeOffset? viewedAt = null)
+        string? imageReason = null, MarkResult[]? marks = null, DateTimeOffset? viewedAt = null, Frame? idleFrame = null)
     {
         snapshot ??= log.MarkSession();
         int budget = Math.Clamp(images, 0, MaxIncidentSnapshots);
@@ -436,10 +441,23 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
                     foreach (var shot in _incidents.OrderByDescending(s => s.CapturedAt))
                         Add($"snapshots/hd-{incidents.Count + 1:D2}-{shot.Reason}.jpg", shot);
                 }
+            }
+            if (seen.Count < budget && idleFrame != null && !seen.Contains((idleFrame.CaptureId, idleFrame.Sequence)))
+            {
+                try
+                {
+                    thumbs.Add(Thumbnail(idleFrame));
+                    seen.Add((idleFrame.CaptureId, idleFrame.Sequence));
+                }
+                catch (OpenCVException)
+                {
+                    imageReason ??= "diagnostics.idlePreviewFailed";
+                }
+            }
+            lock (_gate)
                 if (settings.ShowPreview && _previewStart == task.StartId)
                     foreach (var thumb in _thumbs.Reverse())
                         if (seen.Count < budget && seen.Add((thumb.CaptureId, thumb.Sequence))) thumbs.Add(thumb.Image);
-            }
         }
         var lines = snapshot.Recent;
         var locale = task.GameLocale ?? settings.GameLocale;
