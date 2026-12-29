@@ -30,6 +30,11 @@ internal static partial class Program
         var both = Notifications.Requests(discord, brief with { Text = string.Join('\n', Enumerable.Repeat(new string('a', 99), 40)), Pictures = Pictures(1) }, now);
         Check(both.Count == 3 && !Body(both[0]()).Contains("files[0]") && Body(both[2]()).Contains("files[0]"), "pictures follow the last part of a long text");
 
+        var card = Json(Notifications.Requests(discord, brief with { Brief = "short" }, now)[0]());
+        string withCard = Body(Notifications.Requests(discord, brief with { Pictures = [new("p", [1], "near", 5)] }, now)[0]());
+        Check(card.GetProperty("content").GetString() == "**Title**\nshort" && withCard.Contains("\"footer\":{\"text\":\"near\"}"),
+            "discord shows captions on the cards and keeps the text short");
+
         var weCom = Notifications.Requests(new("1", "weCom", "https://qyapi.weixin.qq.com/x"), brief with { Pictures = Pictures(30) }, now);
         var image = Json(weCom[1]()).GetProperty("image");
         Check(weCom.Count == 16 && image.GetProperty("base64").GetString() == "AQIB" &&

@@ -81,7 +81,7 @@ public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph 
 {
     public KiboSite[] Teleports { get; internal init; } = [];
     public NearTeleport? NearestTeleport(WorldPoint point) => NearTeleport.Find(
-        Teleports.Select(t => (t.Label, new WorldPoint(t.X * Atlas.MetersPerPixel, t.Y * Atlas.MetersPerPixel))), point, Atlas.UnitsPerMeter);
+        Teleports.Concat(BossStarts).Select(t => (t.Label, new WorldPoint(t.X * Atlas.MetersPerPixel, t.Y * Atlas.MetersPerPixel))), point, Atlas.UnitsPerMeter);
     // Boss panels have their own name checks. Never offer these pins for healing.
     public KiboSite[] BossStarts { get; internal init; } = [];
     internal Lazy<TerrainGrid?>? Relief { get; init; }

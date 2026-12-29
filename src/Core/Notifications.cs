@@ -31,15 +31,22 @@ public sealed record NotifyOptions(NotifyTarget[] Targets, string[] Events)
             : throw new DataError("error.json");
 }
 
-public sealed record NotifyPicture(string Title, byte[] Jpeg);
+/// <summary>Group picks the card colour, so pictures of one map look alike.</summary>
+public sealed record NotifyPicture(string Title, byte[] Jpeg, string Caption = "", int Group = 0);
 
 /// <summary>What a feature hands over. Every service gets the same content in the richest form it accepts.</summary>
-public sealed record Notice(string Event, string Title, string Text, NotifyPicture[] Pictures);
+public sealed record Notice(string Event, string Title, string Text, NotifyPicture[] Pictures)
+{
+    // For a service that already shows every caption beside its picture.
+    public string? Brief { get; init; }
+}
 
 public static partial class Notifications
 {
     // Services limit a message differently. Discord counts characters and WeCom counts UTF-8 bytes.
     private const int DiscordText = 1900, DiscordPictures = 10, WeComBytes = 2000, WeComPictures = 15, WeComPictureBytes = 2 * 1024 * 1024;
+
+    private static readonly int[] Colours = [0x3BA55D, 0x5865F2, 0xE67E22, 0x9B59B6];
 
     [GeneratedRegex(@"^sctp(\d+)t\w+$", RegexOptions.IgnoreCase)] private static partial Regex ServerChan3();
     [GeneratedRegex(@"^SCT\w+$", RegexOptions.IgnoreCase)] private static partial Regex ServerChanTurbo();
@@ -80,7 +87,7 @@ public static partial class Notifications
         switch (target.Kind)
         {
             case "discord":
-                var texts = Split($"**{notice.Title}**\n{notice.Text}".TrimEnd(), DiscordText, s => s.Length);
+                var texts = Split($"**{notice.Title}**\n{notice.Brief ?? notice.Text}".TrimEnd(), DiscordText, s => s.Length);
                 var groups = notice.Pictures.Chunk(DiscordPictures).ToArray();
                 // The pictures follow the last part of the text.
                 for (int i = 0; i < texts.Count - 1 + Math.Max(1, groups.Length); i++)
@@ -122,7 +129,7 @@ public static partial class Notifications
                 requests.Add(() => Post(target.Address, new
                 {
                     @event = notice.Event, notice.Title, notice.Text, time = now,
-                    pictures = notice.Pictures.Select(p => new { p.Title, type = "image/jpeg", base64 = Convert.ToBase64String(p.Jpeg) })
+                    pictures = notice.Pictures.Select(p => new { p.Title, p.Caption, type = "image/jpeg", base64 = Convert.ToBase64String(p.Jpeg) })
                 }));
                 break;
             default: throw new DataError("notify.badAddress");
@@ -135,7 +142,8 @@ public static partial class Notifications
         var body = new
         {
             content, allowed_mentions = new { parse = Array.Empty<string>() },
-            embeds = pictures.Select((p, i) => new { title = p.Title, image = new { url = $"attachment://{i}.jpg" } })
+            embeds = pictures.Select((p, i) => new { title = p.Title, color = Colours[p.Group % Colours.Length],
+                footer = p.Caption.Length > 0 ? new { text = p.Caption } : null, image = new { url = $"attachment://{i}.jpg" } })
         };
         if (pictures.Length == 0) return Post(url, body);
         var form = new MultipartFormDataContent

@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { BellRing, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { desktop, request } from './bridge'
 import type { NotifyKind, NotifyOptions, NotifyTarget } from './model'
+import SpecialAlertSettings from './SpecialAlertSettings'
 import { t } from './text'
 import { Blank, Caption, Dialog, Field, IconButton, notify, report, Switch, useAction } from './ui'
 
 const kinds: NotifyKind[] = ['discord', 'weCom', 'feishu', 'serverChan', 'webhook']
-const events = ['patrol.report', 'patrol.empty']
 
 export default function NotificationSettings() {
   const [options, setOptions] = useState<NotifyOptions>()
@@ -35,7 +35,21 @@ export default function NotificationSettings() {
     const known = targets.some(item => item.id === draft.id)
     void save({ ...options, targets: known ? targets.map(item => item.id === draft.id ? draft : item) : [...targets, draft] })
   }
+  const on = (event: string) => !!options?.events.includes(event)
+  const toggle = (event: string, blocked = false) => <Switch label={t('notify.event.' + event)} help={t('notify.eventHelp.' + event)}
+    disabled={disabled || blocked} checked={on(event) && !blocked}
+    onChange={next => options && save({ ...options, events: next ? [...options.events, event] : options.events.filter(item => item !== event) })} />
   return <div className="page-scroll fill stack">
+    <section className="panel panel-section stack">
+      <Caption>{t('notify.whenFound')}</Caption>
+      <SpecialAlertSettings />
+      {toggle('special.find')}
+    </section>
+    <section className="panel panel-section stack">
+      <Caption>{t('notify.whenPatrolled')}</Caption>
+      {toggle('patrol.report')}
+      {toggle('patrol.empty', !on('patrol.report'))}
+    </section>
     <section className="panel panel-section stack">
       <Caption side={<button className="button compact" disabled={disabled || targets.length >= 10}
         onClick={() => setDraft({ id: crypto.randomUUID(), kind: 'discord', address: '', secret: '' })}>
@@ -51,12 +65,6 @@ export default function NotificationSettings() {
         <IconButton icon={Trash2} label={t('common.delete')} disabled={disabled}
           onClick={() => options && save({ ...options, targets: targets.filter(item => item.id !== target.id) })} />
       </div>)}
-    </section>
-    <section className="panel panel-section stack">
-      <Caption>{t('notify.events')}</Caption>
-      {events.map(event => <Switch key={event} label={t('notify.event.' + event)} help={t('notify.eventHelp.' + event)}
-        disabled={disabled} checked={!!options?.events.includes(event)}
-        onChange={on => options && save({ ...options, events: on ? [...options.events, event] : options.events.filter(item => item !== event) })} />)}
     </section>
     {draft && <Dialog title={t(targets.some(item => item.id === draft.id) ? 'notify.edit' : 'notify.add')} busy={busy}
       close={() => setDraft(undefined)} footer={<>
