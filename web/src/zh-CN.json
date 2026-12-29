@@ -1789,7 +1789,7 @@
   "notify.whenFound": "发现特殊奇波时",
   "notify.whenPatrolled": "巡航结束时",
   "notify.event.special.find": "发送消息",
-  "notify.eventHelp.special.find": "每次发现立即发送一条，附位置和图标截图。与提示音同时触发。",
+  "notify.eventHelp.special.find": "每次发现立即发送一条，附位置和图标截图，与提示音同时触发。同一只可能重复发送，位置不精确，以巡航报告为准。",
   "notify.event.patrol.report": "发送巡航报告",
   "notify.eventHelp.patrol.report": "巡航任务或工作流结束后发送一份汇总，按地图列出发现的特殊奇波、位置和图片。",
   "notify.event.patrol.empty": "没有发现时也发送",
