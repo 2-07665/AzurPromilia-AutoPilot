@@ -17,6 +17,21 @@ const lines = [
 ]
 const farm = { lines, loop: { rounds: 3, multi: true, cooldownMin: 10 } }
 
+test('spatial S upgrades keep the page rotation for direct runs and both workflow selections', () => {
+  const spatial = { ...lines[0], spatialVersion: 1 }
+  const settings = { smart: false, delay: 250, axis: ['2', 'E', 'attack'], shinyAxis: true, findAction: 'skip' }
+  const loop = { ...farm.loop, settings }
+  const catalog = [spatial, lines[2], { ...lines[3], mapId: 'felis', spatialVersion: 1 }]
+  const direct = farmJobs(catalog, loop)
+  assert.deepEqual(direct.map(j => j.farmSettings), [settings, { findAction: 'skip' }])
+  for (const selection of [{ routeIds: ['a1'] }, { lines: ['a1'], rounds: 1 }]) {
+    const step = { ...row('farm_shiny'), ...selection }
+    const { jobs } = compile(plan(step), [], '', catalog, { lines: [spatial], loop })
+    assert.deepEqual(jobs[0].farmSettings, direct[0].farmSettings)
+  }
+  assert.equal(farmJobs([spatial], { ...loop, settings: { ...settings, shinyAxis: false } })[0].farmSettings.shinyAxis, false)
+})
+
 test('same-kind workflow steps own their routes, map batches and timing independently of the page', () => {
   const first = { ...row('farm_shiny'), routeIds: ['b1', 'a2', 'a1'], loopSource: 'custom', rounds: 3, intervalSec: 117 }
   const second = { ...row('farm_shiny'), routeIds: ['a1'], loopSource: 'custom', rounds: 5, intervalSec: 0 }

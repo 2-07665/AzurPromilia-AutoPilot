@@ -25,6 +25,11 @@ internal static partial class Program
         var original = RoundTrip(route with { Purpose = RoutePurpose.FarmShiny, Points = [takeoff,
             absolute with { Kind = WaypointKind.Stop }, relative with { Kind = WaypointKind.Pass }] });
         var converted = RoundTrip(MixedRoute.Upgrade(original));
+        var rotation = new FarmOverrides(false, ["2", "E", "attack"], 250, ShinyAxis: true);
+        Check(BattlePlan.ShinyOutput(BattlePlan.Apply(converted, rotation)) is { Smart: false, Delay: 250 } active &&
+            active.Axis.SequenceEqual(["2", "E", "attack"]) &&
+            BattlePlan.ShinyOutput(BattlePlan.Apply(converted, rotation with { ShinyAxis = false })) == null,
+            "upgraded XYZ stops run the selected rotation only when S sharing is enabled");
         Check(converted.Id == original.Id && converted.Revision == original.Revision &&
             converted.Purpose == RoutePurpose.Mixed && converted.Points[1].Station?.Combat == "s" &&
             converted.Points[2].Station == null && converted.Points[2].Vertical == relative.Vertical &&

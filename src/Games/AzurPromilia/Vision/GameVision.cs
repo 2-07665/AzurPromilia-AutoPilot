@@ -88,7 +88,7 @@ public sealed partial class GameVision : IDisposable
         if (!local) millLabels.Clear();
         using var analysis = new ScreenAnalysis(frame, rules, readText, LocalReader, ocrEngine, graph, local ? millLabels : null, arrows);
         return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive, pendingCard,
-            farm || probeRevive ? Revival : null, stationaryProbe).ConfigureAwait(false);
+            farm || probeRevive ? Revival : null, stationaryProbe, farm).ConfigureAwait(false);
     }
 
     public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);

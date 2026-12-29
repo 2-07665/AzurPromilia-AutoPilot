@@ -226,6 +226,20 @@ internal static partial class Program
         var other = five with { Id = "other", Points = [same] };
         var named = same with { Station = same.Station! with { Mode = "boss" } };
         var bossLine = other with { Points = [named] };
+        var waitView = new RespawnView();
+        CampView View(long at, bool mounted = false, bool mini = true) => waitView.Observe(at, 60000, mini, mounted);
+        Check(View(500, true) == CampView.Wait && View(500, true) == CampView.Wait &&
+            View(1150) == CampView.Probe && View(1800, true) == CampView.Wait && View(2450, true) == CampView.Land &&
+            View(5500) == CampView.Probe && View(6150, true) == CampView.Wait && View(6800, true) == CampView.StillMounted,
+            "mounted arrival lands once before waiting, with distinct observations and no toggle loop");
+        waitView.Reset();
+        Check(View(70000, mini: false) == CampView.Wait && View(75000, mini: false) == CampView.Wait &&
+            View(75400) == CampView.Probe && View(76000, mini: false) == CampView.Wait,
+            "a recovered minimap clears the post-respawn gap");
+        waitView.Interrupt();
+        Check(View(95000, mini: false) == CampView.Wait && View(101000, mini: false) == CampView.MissingMap &&
+            View(101300, true) == CampView.Wait && View(101600, true) == CampView.Land,
+            "interruptions do not count as missing view and a new visit has a fresh landing budget");
         Check(bossLine.PreviewReason() == null && RoutePurpose.Accepts(bossLine, "farm_shiny") &&
             timers.ShinyBoss(named) == entry && timers.ShinyBoss(a) == null && timers.ShinyBoss(same) == null &&
             timers.ShinyBoss(same with { Station = same.Station! with { Mode = "auto" } }) == null &&
