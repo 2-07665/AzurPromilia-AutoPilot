@@ -154,6 +154,7 @@ function Overview() {
       <IconButton icon={RefreshCw} label={t('diagnostics.refresh')} disabled={busy || !desktop}
         onClick={() => run(async () => receive(await request('ping')))} />
     </div>}>{t('diagnostics.overview')}</Caption>
+    {data?.childLetterbox && <p role="status">{t('display.letterbox')}</p>}
     {data && data.plugin && <Progress data={data} />}
     <div className="diag-overview">
       <CapturePanel />
@@ -174,6 +175,7 @@ function Overview() {
         </Fact>}
         <Fact label={t('diagnostics.preferred')}>{home && t('capture.' + home.settings.device.capture)}</Fact>
         <Fact label={t('diagnostics.client')}>{device?.width ? t('unit.pixels', { width: device.width, height: device.height }) : null}</Fact>
+        <Fact label={t('diagnostics.content')}>{device?.content ? t('unit.contentBounds', device.content) : null}</Fact>
         <Fact label={t('diagnostics.capture')}>{device && (device.capture === 'cloud' || device.windowId) ? t('capture.' + device.capture) : null}</Fact>
         {cloudMode && captureId != null && <Fact label={t('diagnostics.captureId')}>{captureId}</Fact>}
         {fps != null && Number.isFinite(fps) && <Fact label={t('diagnostics.fps')}>{t('diagnostics.rate', { n: fps.toFixed(1) })}</Fact>}
