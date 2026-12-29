@@ -3,7 +3,7 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia;
 
 public sealed record ScanSummary(long ActiveMs, double FlightMeters, int Frames, int SpecialSites, int EggSites,
-    int Hits, int Unmatched, int OpenSearch, int Skipped, DateOnly? Since);
+    int Hits, int Unmatched, int Skipped, DateOnly? Since);
 
 public sealed partial class KiboResources
 {
@@ -74,7 +74,7 @@ public sealed partial class KiboResources
         var known = periods.Select(p => p.Run).ToHashSet();
         var complete = periods.Where(p => p.Complete).ToArray();
         return new(new(complete.Sum(p => p.ActiveMs), complete.Sum(p => p.FlightMeters), eligible.Values.Sum(p => p.Frames),
-            visits.Count, eggs.Count, hitIds.Count, unmatched, open,
+            visits.Count, eggs.Count, hitIds.Count, unmatched,
             skipped + attempts.Keys.Count(id => !known.Contains(id)),
             complete.Min(p => (DateOnly?)p.Day)), intervals);
     }
