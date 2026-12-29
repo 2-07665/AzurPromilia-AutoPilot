@@ -8,7 +8,6 @@ public sealed partial class GameSession : IDisposable
 {
     private readonly string? _modelRoot;
     private readonly GameVision _vision;
-    private readonly DeliveryPopup _delivery = new();
     private readonly HatchCard _card = new();
     private readonly MenuReturn _menu = new();
     private readonly PageRecovery _pageRecovery = new();
@@ -583,20 +582,10 @@ public sealed partial class GameSession : IDisposable
                 run.Log.Add("hatch.cardAllowed", $"{_card.Matches}/{_card.Samples}");
         }
         else _card.Reset();
-        var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
+        var delivery = _delivery.Observe(scene, frame.Content, run.NowMs);
         if (delivery != DeliveryPopup.Decision.Other)
         {
-            if (scene.Overlay == "ap.receipt" && delivery != DeliveryPopup.Decision.Review) ReceiptFrame = scene.FrameId;
-            Interrupt(run, delivery == DeliveryPopup.Decision.Review ? "session.needsReview" :
-                scene.Overlay == "ap.monthlyReceipt" ? "session.monthlyReceipt" :
-                scene.Overlay == "ap.subscription" ? "session.subscription" : "session.receipt");
-            _recovering = true;
-            _waitUntil = run.NowMs + 260;
-            if (delivery == DeliveryPopup.Decision.Close && _device().Foreground && IsCurrent(frame))
-            {
-                Act(run, scene, new(InputKind.Click, From: blank), 950);
-                _delivery.Clicked(run.NowMs, scene.Overlay == "ap.monthlyReceipt");
-            }
+            await HandleDeliveryAsync(frame, scene, delivery, run, cancel).ConfigureAwait(false);
             return null;
         }
         // Defeat can hide every HUD element at once. Never require a boss bar, prior wipe

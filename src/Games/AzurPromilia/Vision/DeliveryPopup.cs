@@ -30,10 +30,9 @@ internal sealed class DeliveryPopup
         _missingSince = null;
     }
 
-    public Decision Observe(Scene scene, PixelRect content, long now, out Pixel target)
+    public Decision Observe(Scene scene, PixelRect content, long now)
     {
-        target = default;
-        if (scene.InCombat || scene.Overlay is "ap.cost" or "ap.reconnect" ||
+        if (content.Width < 2 || content.Height < 2 || scene.InCombat || scene.Overlay is "ap.cost" or "ap.reconnect" ||
             scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("purchaseOffer"))
         {
             Reset();
@@ -49,10 +48,9 @@ internal sealed class DeliveryPopup
         if (scene.Overlay == "ap.monthlyReceipt")
         {
             _missingSince = null;
-            if (!scene.Hits.TryGetValue("monthlyReward", out var drop) || _monthlyClicks >= 3)
+            if (!scene.Hits.ContainsKey("monthlyReward") || _monthlyClicks >= 3)
                 return Decision.Review;
             if (_clickedAt is { } lastClick && now - lastClick < 950) return Decision.Wait;
-            target = new(drop.Center.X, drop.Center.Y + (int)Math.Round(60 * content.Height / 1080.0));
             return Decision.Close;
         }
         if (_monthlyClicks > 0)
@@ -77,7 +75,7 @@ internal sealed class DeliveryPopup
 
         _until = now + 5000;
         if (_clickedAt is { } clicked) return now - clicked > 3500 ? Decision.Review : Decision.Wait;
-        if (scene.Page != "ap.unknown" || scene.MiniMap != null || content.Width < 2 || content.Height < 2 ||
+        if (scene.Page != "ap.unknown" || scene.MiniMap != null ||
             !scene.Hits.TryGetValue("receiptTitle", out var title) ||
             !scene.Hits.TryGetValue("receiptBlank", out var hint) ||
             Math.Abs(title.Center.X - content.Center.X) > content.Width * .10 ||
@@ -98,8 +96,6 @@ internal sealed class DeliveryPopup
         }
         // The full receipt geometry was rechecked above. WGC need not present a new static image.
         if (now - _seenAt < 230) return Decision.Wait;
-        // Click below the instruction, never on the row of items.
-        target = new(content.Center.X, content.Y + (int)(content.Height * .83));
         return Decision.Close;
     }
 }
