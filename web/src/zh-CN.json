@@ -637,7 +637,7 @@
   "farmShiny.lockMotion": "连续画面变化确认锁定",
   "farmShiny.direction": "中键探测方向",
   "farm.fullSearch": "全面向扫描",
-  "farm.fullSearchHint": "原地搜索普通奇波时，最多向四个方向尝试锁定，锁定后立即战斗。关闭后只搜索正面。录制线路会先对准记录的镜头方向。",
+  "farm.fullSearchHint": "普通奇波据点原地搜索和战后补扫时，最多检查四个方向，锁定后立即战斗。关闭后只搜索正面。录制线路只在开场对准记录的镜头方向。",
   "farmRecord.probe": "使用编队界面判断战斗结束",
   "farmRecord.lockYaw": "锁定前镜头方向（正北 0°，顺时针）",
   "farmRecord.noYaw": "留空使用默认搜索",
