@@ -7,7 +7,7 @@ import { RoutePreview } from './RoutePreview'
 import { HeightReadout } from './Jobs'
 import { Dialog, notify, report, useAction } from './ui'
 import { mapName, t, time } from './text'
-import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, routeIssue, row, runnable, workflowFile, workflowSelection, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
+import { branchDepth, compile, copyRows, flatten, insert, invalidInfiniteFarm, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, routeIssue, row, runnable, workflowFile, workflowSelection, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
 import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
 import { WorkflowRows, WorkflowTaskDialog } from './WorkflowRows'
@@ -58,6 +58,10 @@ export default function Workflow() {
     if (active && current) document.getElementById('wf-' + current.id)?.scrollIntoView({ block: 'nearest' })
   }, [active, current?.id])
   function update(rows: Row[]) {
+    if (invalidInfiniteFarm(rows, farmShiny.loop) && !invalidInfiniteFarm(plan.rows, farmShiny.loop)) {
+      report(new Error('wf.farmShinyUnbounded'))
+      return
+    }
     if (flow) dismiss(flow.id)
     storePlans({ plans: plans.map(p => p === plan ? { ...p, rows } : p), selected: plan.id })
   }

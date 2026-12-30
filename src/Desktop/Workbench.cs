@@ -570,7 +570,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             var job = jobs[i];
             ValidateJob(job);
-            if (workflow != null && (job.Loop || job.Plugin == FarmBatch.Spec.Id && job.Rounds == 0)) throw new DataError("error.job");
+            if (workflow != null && job.Loop) throw new DataError("error.job");
             try
             {
                 jobs[i] = _library.CheckPlaylistSource(job);
@@ -595,6 +595,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (DataError error) { jobs[i] = jobs[i] with { StartError = error }; }
         }
+        workflow?.ValidateRounds(jobs);
         workflow?.ValidateRules(jobs, Plugins);
         // A plain queue in which nothing can start reports its first reason instead of starting.
         if (workflow == null && jobs.All(job => job.StartError != null)) throw jobs[0].StartError!;

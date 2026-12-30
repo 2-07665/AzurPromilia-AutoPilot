@@ -265,6 +265,7 @@ internal static partial class Program
         Job[] maps = [new("daily"), new("farm_shiny", Lines: ["A", "B"]), new("farm_shiny", Lines: ["C", "D"])];
         var held = new HashSet<string> { "B" };
         var lines = new FlowGroup(3, 10, [new("lines", 2, 1, 0, false, 0, false)]);
+        WorkflowRounds();
         Check(!maps[1].AllLinesHeld(held), "finding B leaves A in rotation");
         held.Add("A");
         Check(maps[1].AllLinesHeld(held) && !lines.AllLinesHeld(maps, 1, "farm_shiny", held),
