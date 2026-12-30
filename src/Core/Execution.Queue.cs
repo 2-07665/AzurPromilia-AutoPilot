@@ -21,14 +21,22 @@ public sealed partial class Engine
     }
 
     // The interval of a task that loops on its own. Whatever is already past is not waited for.
-    private async Task RoundInterval(RunContext run, int seconds, CancellationToken lifetime)
+    private async Task RoundInterval(RunContext run, int seconds, CancellationToken lifetime, Func<Job, IActivity> create)
     {
         long deadline = (run.FirstEndedMs ?? run.NowMs) + seconds * 1000L;
         run.Stage("task.interval", seconds.ToString());
-        long left;
-        while ((left = deadline - Environment.TickCount64) > 0)
+        long nextVisitCheck = 0;
+        while (run.NowMs < deadline)
         {
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
+            // Visits share the original cooldown; never restart the timer after returning home.
+            if (run.NowMs >= nextVisitCheck && run.NowMs < deadline)
+            {
+                await VisitAtBoundary(create, lifetime).ConfigureAwait(false);
+                nextVisitCheck = run.NowMs + 1000;
+            }
+            long left = deadline - run.NowMs;
+            if (left <= 0) break;
             run.Status("task.interval");
             await Task.Delay((int)Math.Min(left, 200), lifetime).ConfigureAwait(false);
         }

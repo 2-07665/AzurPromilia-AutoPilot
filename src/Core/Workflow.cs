@@ -83,6 +83,21 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
         return total + (Shutdown > 0 ? 1 : 0);
     }
 
+    // Validate after the step counts and job types. One step can span multiple maps.
+    public void ValidateRounds(Job[] jobs)
+    {
+        int first = Array.FindIndex(jobs, j => j.Rounds == 0);
+        if (first < 0) return;
+        var group = Groups[^1];
+        var step = group.Steps[^1];
+        var leader = jobs[first];
+        if (Shutdown != 0 || group.Rounds != 1 || group.Steps.Length != 1 || step.Repeats != 1 ||
+            step.Path is { Length: > 0 } || step.Inputs().Any(input => input.Key == "rounds") ||
+            first != jobs.Length - step.Count || jobs.Skip(first).Any(j => j.Rounds != 0 || j.Lines == null ||
+                j.Plugin != leader.Plugin || j.IntervalSec != leader.IntervalSec))
+            throw new DataError("wf.farmShinyUnbounded");
+    }
+
     public void ValidateRules(Job[] jobs, PluginSpec[] specs)
     {
         var prior = new Dictionary<string, OutputField[]>();
