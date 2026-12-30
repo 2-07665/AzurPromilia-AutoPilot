@@ -602,7 +602,7 @@ public sealed partial class Engine : IAsyncDisposable
                         break;
                     }
                 }
-                if (leader.IntervalSec > 0) await RoundInterval(clock, leader.IntervalSec, lifetime).ConfigureAwait(false);
+                if (leader.IntervalSec > 0) await RoundInterval(clock, leader.IntervalSec, lifetime, create).ConfigureAwait(false);
             }
             // Activity disposal has drained the route's evidence and released the input lease.
             // Finish the last selected line before a later module can read the journal.

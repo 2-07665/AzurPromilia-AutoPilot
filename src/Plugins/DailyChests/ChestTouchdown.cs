@@ -246,7 +246,7 @@ public sealed partial class ChestHandoffController
             {
                 _touchdownRelaunchRetried = true;
                 _touchdownRelaunchWaitSince = 0;
-                int retryMs = _options.JumpHoldMs;
+                int retryMs = _options.TouchdownRetryHoldMs;
                 _touchdownAscendStartMs = now;
                 _touchdownAscendEndMs = now + retryMs;
                 var panel = EffectiveFlightSpeed(now);

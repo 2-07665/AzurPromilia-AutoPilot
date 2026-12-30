@@ -7,7 +7,7 @@ import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
 import { scanStart } from './map/patrolTime'
 import { initialPlans, savePlans } from './workflowMemory'
-import { appendJobs, attendedIssue, compile, findPlan, flatten, runnable, type Library } from './workflowPlan'
+import { appendJobs, attendedIssue, compile, findPlan, flatten, invalidInfiniteFarm, runnable, type Library } from './workflowPlan'
 import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
 import { cloudView, type CloudPending } from './cloudView'
@@ -324,6 +324,11 @@ export function useWorkspaceState() {
     if (!jobs.length) return false
     const current = latestLibrary.current.data
     const next = appendJobs(current, jobs)
+    const selectedPlan = next.plans.find(plan => plan.id === next.selected)
+    if (selectedPlan && invalidInfiniteFarm(selectedPlan.rows, farmShiny.loop)) {
+      report(new Error('wf.farmShinyUnbounded'))
+      return false
+    }
     const size = (data: Library) => data.plans.find(plan => plan.id === data.selected)?.rows.length ?? 0
     const issue = storePlans(next)
     if (issue) { report(new Error('wf.memoryOnly')); return false }

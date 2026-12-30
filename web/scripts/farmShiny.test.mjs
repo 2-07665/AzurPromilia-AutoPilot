@@ -58,7 +58,7 @@ test('workflow selection and loop can follow the farm page separately', () => {
   const linked = { ...row('farm_shiny'), loopSource: 'custom', rounds: 2, intervalSec: 35 }
   const { jobs } = compile(plan(own, linked, row('farm_shiny')), [], '', lines, { lines: [lines[1]], loop: farm.loop })
   assert.deepEqual(jobs.map(j => [j.lines, j.rounds, j.intervalSec]), [[['b1'], 3, 600], [['a2'], 2, 35], [['a2'], 3, 600]])
-  assert.throws(() => compile(plan(own), [], '', lines, { lines: [], loop: { ...farm.loop, rounds: 0 } }), /wf.farmShinyUnbounded/)
+  assert.equal(compile(plan(own), [], '', lines, { lines: [], loop: { ...farm.loop, rounds: 0 } }).jobs[0].rounds, 0)
 })
 
 test('adding a page selection saves one step across maps and never merges separate same-map batches', () => {
@@ -145,12 +145,24 @@ test('the farm batch is the checked lines of its page, one batch per map', () =>
   assert.deepEqual(farmJobs([], farm.loop), [])
 })
 
-test('zero rounds runs the batch without an end on its own and cannot sit in a workflow step', () => {
+test('zero rounds keeps one infinite multi-map batch at the end of a workflow', () => {
   const unbounded = { rounds: 0, multi: false, cooldownMin: 10 }
   assert.deepEqual(farmJobs(lines, unbounded).map(job => job.rounds), [0, 0])
   assert.deepEqual(parseQueue(JSON.stringify([{ ...farmJobs(lines, unbounded)[0], intervalSec: 600 }])).jobs,
     [{ ...farmJobs(lines, unbounded)[0], intervalSec: 600 }])
-  assert.throws(() => compile(plan(row('farm_shiny')), [], '', [], { lines, loop: unbounded }), /wf.farmShinyUnbounded/)
+  const loop = { ...unbounded, multi: true, settings: { findAction: 'skip' } }
+  const data = appendJobs({ selected: 'plan', plans: [plan(row('daily'))] }, farmJobs(lines, loop))
+  assert.ok(valid(data))
+  const result = compile(data.plans[0], [], '', lines, { lines: [], loop })
+  assert.deepEqual(result.jobs.slice(1), farmJobs(lines, loop))
+  assert.deepEqual(result.workflow.groups.map(g => g.steps[0].count), [1, 2])
+  const task = row('farm_shiny')
+  const run = (...rows) => compile(plan(...rows), [], '', [], { lines, loop })
+  assert.equal(run(task, row('shutdown')).jobs.length, 2)
+  for (const rows of [[task, row('wait')], [task, row('daily')], [task, { ...row('shutdown'), enabled: true }],
+    [{ ...task, repeats: 2 }], [{ ...row('loop'), repeats: 1, body: [task] }], [{ ...row('condition'), alternate: [task] }]])
+    assert.throws(() => run(...rows), /wf.farmShinyUnbounded/)
+  assert.throws(() => playlistForExport(plan(task), [], lines, lines, loop), /wf.infiniteExport/)
   const workflow = compile(plan({ ...row('farm_shiny'), loopSource: 'workflow' }), [], '', [], { lines, loop: unbounded }).jobs
   assert.ok(workflow.every(job => job.rounds === 1))
 })

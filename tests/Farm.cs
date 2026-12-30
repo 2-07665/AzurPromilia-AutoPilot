@@ -80,9 +80,10 @@ internal static partial class Program
                 FarmGuard.AfterFight(FightExit.TimedOut, cleared, 1) == FollowUp.Leave,
                 "leash and timeout end this S search even if a previous fight cleared");
         Check(FarmGuard.AfterFight(FightExit.Cleared, 1, 0) == FollowUp.Residual &&
-            FarmGuard.AfterFight(FightExit.NoTarget, 1, 2) == FollowUp.Residual &&
+            FarmGuard.AfterFight(FightExit.NoTarget, 1, 1) == FollowUp.Residual &&
+            FarmGuard.AfterFight(FightExit.NoTarget, 1, 2) == FollowUp.Leave &&
             FarmGuard.AfterFight(FightExit.LostTarget, 1, 1) == FollowUp.Residual,
-            "after a clear S checks residual locks instead of starting another full turn");
+            "a past clear cannot override the separate consecutive miss limit");
         Check(FarmGuard.SlotWidth(64, 9) == 204 && FarmGuard.SlotWidth(7, 5) == 123 &&
             FarmGuard.SlotWidth(7, 5) >= FarmGuard.CloseWidth && FarmGuard.SlotWidth(90, 4) < FarmGuard.CloseWidth &&
             FarmGuard.SlotWidth(150, 5) == 150, "red fill is not the approach distance");
@@ -385,6 +386,16 @@ internal static partial class Program
         Check(LockSweep.Decide(4, 290, false, false, false, 0, cameraReady: true) == SweepDecision.Turn &&
             LockSweep.Decide(4, 290, false, false, false, 0) == SweepDecision.Empty,
             "only verify the last turn when its movement can be measured, never request a fifth probe");
+        Check(LockSweep.AfterTurn(0, false, 109, true) == SweepDecision.Wait &&
+            LockSweep.AfterTurn(3, false, 110, true) == SweepDecision.Turn &&
+            LockSweep.AfterTurn(-4, true, 110, true) == SweepDecision.Engage &&
+            LockSweep.AfterTurn(88, true, 110, true) == SweepDecision.Probe,
+            "retry a blocked camera once, then engage only if the live view stayed pinned");
+        Check(LockSweep.AfterTurn(0, true, 110, false) == SweepDecision.Wait &&
+            LockSweep.AfterTurn(0, true, 2000, false) == SweepDecision.Frozen &&
+            LockSweep.AfterTurn(40, false, 120, true) == SweepDecision.Turn &&
+            LockSweep.AfterTurn(50, true, 120, true) == SweepDecision.Probe,
+            "a frozen image cannot confirm a lock and a partial turn is corrected at most once");
         Check(LockSweep.Decide(4, 360, false, false, false, 0, sinceStar: 110) == SweepDecision.Wait &&
             LockSweep.Decide(4, 420, true, false, false, 0, sinceStar: 170) == SweepDecision.Engage &&
             LockSweep.Decide(4, 491, false, false, false, 0, sinceStar: 241) == SweepDecision.Empty,

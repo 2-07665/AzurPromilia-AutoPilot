@@ -407,8 +407,16 @@ export function routeIssue(r: Row, available: Summary[]) {
 function checkBatch(r: Row) {
   if (r.kind === 'farm_shiny' && r.sourcePack && !r.lines?.length) throw new Error('pack.routeUnavailable')
 }
+export function invalidInfiniteFarm(rows: Row[], page: FarmLoop) {
+  const last = rows.filter(runnable).at(-1)
+  return flatten(rows, true).some(r => r.kind === 'farm_shiny' && !r.lines &&
+    (r.loopSource ?? 'task') === 'task' && page.rounds === 0 &&
+    (r !== last || r.repeats !== 1 || r.bindings?.rounds || r.binding && r.target === 'rounds'))
+}
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
+  const page = farmShiny?.loop ?? defaultFarmLoop
+  if (invalidInfiniteFarm(plan.rows, page)) throw new Error('wf.farmShinyUnbounded')
   const byId = new Map(routes.map(s => [s.id, s]))
   const available = new Set<string>()
   const jobs: Job[] = []
@@ -442,7 +450,6 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
             ...(farmShiny?.loop.settings && { farmSettings: farmShiny.loop.settings }) })
           break
         }
-        const page = farmShiny?.loop ?? defaultFarmLoop
         const source = r.loopSource ?? 'task'
         const lines = farmShiny?.lines ?? []
         const catalog = r.routeIds ? routesFor(routes.length ? routes : lines, 'farm_shiny') : []
@@ -453,7 +460,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         const selected = r.routeIds ? workflowSelection(r, catalog, []) : lines
         const batch = farmJobs(selected, page, r.map, source === 'custom' ? r : source)
         if (!batch.length) throw new Error('wf.noFarmShinyLines')
-        if (batch.some(j => !j.rounds)) throw new Error('wf.farmShinyUnbounded')
+        if (source === 'custom' && !r.rounds) throw new Error('wf.specifyRounds')
         jobs.push(...batch)
         break
       }
@@ -520,6 +527,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 export function playlistForExport(plan: Plan, patrol: Job[], routes: Summary[], lines: Summary[],
   { rounds, multi, cooldownMin }: FarmLoop) {
   const { jobs } = compile(plan, patrol, '', routes, { lines, loop: { rounds, multi, cooldownMin } })
+  if (jobs.some(j => j.rounds === 0)) throw new Error('wf.infiniteExport')
   const byId = new Map(routes.map(route => [route.id, route]))
   // Match RoutePurpose.Named and the order in which the pack assigns filenames.
   const ids = new Set(jobs.flatMap(job => job.plugin === 'farm_shiny' ? job.lines ?? [] :

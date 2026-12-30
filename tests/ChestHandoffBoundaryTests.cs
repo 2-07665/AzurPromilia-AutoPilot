@@ -1,5 +1,6 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
 using Apap.Plugins.DailyChests;
 
 namespace Apap.Algorithms;
@@ -83,6 +84,14 @@ internal static partial class Program
         Check(calOpts.NudgeSettleMs >= 300, "WASD nudge settle leaves time for single-frame F prompt to appear before next step");
         Check(calOpts.TapMs == 60 && calOpts.WalkInteractTapMs == 90,
             "walking-stage interact tap uses 90ms while airborne/other taps stay at 60ms");
+        Check(TakeoffTiming.TapMs == 50 && TakeoffTiming.IntervalMs == 170 &&
+            TakeoffTiming.HoldMs == 500 && TakeoffTiming.TotalMs == 840 && calOpts.TouchdownRetryHoldMs == 650,
+            "chest relaunch shares the route timing while a single touchdown retry keeps its own hold");
+        (calOpts with { LaunchTimeoutMs = TakeoffTiming.TotalMs + 1 }).Validate();
+        bool rejectsShortLaunch = false;
+        try { (calOpts with { LaunchTimeoutMs = TakeoffTiming.TotalMs }).Validate(); }
+        catch (DataError) { rejectsShortLaunch = true; }
+        Check(rejectsShortLaunch, "launch timeout must leave time to observe the completed jump sequence");
 
         // CapCruiseToViewpoint prevents overhead sky structures (e.g. Felis City airship) from forcing sky-high climbs.
         const string airshipJson = """

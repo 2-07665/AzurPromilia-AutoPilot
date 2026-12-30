@@ -331,6 +331,8 @@ internal sealed class LockSearch
 
 internal static class FarmGuard
 {
+    internal const int RescanDelayMs = 1000;
+    internal const int MissLimit = 2;
     public const int CloseWidth = 112;
     public const int MeleeWindowMs = 3600;
     public const int ProbeIntervalMs = 1150;
@@ -391,8 +393,8 @@ internal static class FarmGuard
     {
         FightExit.TimedOut or FightExit.Leashed => FollowUp.Leave,
         FightExit.Cleared => FollowUp.Residual,
+        FightExit.NoTarget when misses >= MissLimit => FollowUp.Leave,
         _ when clears > 0 => FollowUp.Residual,
-        FightExit.NoTarget when misses >= 2 => FollowUp.Leave,
         _ => FollowUp.Retry
     };
 
